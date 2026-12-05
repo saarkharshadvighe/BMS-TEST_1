@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/contextual_users_sheet.dart';
+import '../widgets/tower_workspace_sheet.dart';
+import 'tower_details_screen.dart';
 import '../widgets/status_badge.dart';
 
 class HierarchyExplorerScreen extends StatefulWidget {
@@ -142,6 +144,23 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
     _scrollToEnd();
   }
 
+  void _openTowerWorkspace(Map<String, dynamic> tower) {
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute(
+            builder: (_) => TowerDetailsScreen(
+              tower: tower,
+              society: _selSoc,
+              organisation: _selOrg,
+              distributor: _selDist,
+            ),
+          ),
+        )
+        .then((_) {
+      if (_selSoc != null) _selectSociety(_selSoc!);
+    });
+  }
+
   void _openUsersDrawer(String title, String scopeType) {
     showGeneralDialog(
       context: context,
@@ -216,7 +235,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                       _kv('Location',
                           '${_selDist?['name'] ?? ''} > ${_selOrg?['name'] ?? ''} > ${_selSoc?['name'] ?? ''} > ${_selTower?['name'] ?? ''}'),
                       _kv('Device Type', d['deviceType'] ?? '-'),
-                      _kv('Master Address', d['masterAddress']),
+                      _kv('MAC Address', d['macAddress'] ?? d['masterAddress']),
                       _kv('Slave Address', d['slaveAddress']),
                       _kv('Data Address', d['dataAddress']),
                       _kv('Register Count', '${d['registerCount']}'),
@@ -358,7 +377,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                           child: TextFormField(
                             controller: master,
                             decoration:
-                                const InputDecoration(labelText: 'Master Address *'),
+                                const InputDecoration(
+                        labelText: 'MAC Address * (e.g. AA:BB:CC:DD:EE:FF)'),
                             validator: (v) =>
                                 (v == null || v.isEmpty) ? 'Required' : null,
                           ),
@@ -449,7 +469,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                     'name': name.text.trim(),
                     'deviceType': typeCtrl.text.trim(),
                     'description': desc.text.trim(),
-                    'masterAddress': master.text.trim(),
+                    'macAddress': master.text.trim(),
                     'slaveAddress': slave.text.trim(),
                     'fetchingInterval': int.parse(interval.text.trim()),
                     'fetchingIntervalUnit': unit,
@@ -675,12 +695,87 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                     itemBuilder: (ctx, i) {
                       final item = Map<String, dynamic>.from(filtered[i]);
                       final isSelected = item['id'] == selectedId;
+                      if (title == 'TOWERS') {
+                        return Container(
+                          margin: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            color: isSelected
+                                ? accent.withValues(alpha: 0.12)
+                                : (Theme.of(ctx).brightness == Brightness.dark
+                                    ? const Color(0xFF1E293B)
+                                    : Colors.grey.shade50),
+                            border: Border.all(
+                              color: isSelected
+                                  ? accent
+                                  : (Theme.of(ctx).brightness == Brightness.dark
+                                      ? Colors.white12
+                                      : Colors.grey.shade200),
+                              width: isSelected ? 1.5 : 1,
+                            ),
+                          ),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => onSelect(item),
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 40,
+                                    height: 40,
+                                    decoration: BoxDecoration(
+                                      color: accent.withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Icon(Icons.apartment_rounded,
+                                        color: accent, size: 22),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item['name'] ?? '',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                            color: isSelected ? accent : null,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          '${item['floors'] ?? 0}F • ${item['flats'] ?? 0} Flats • ${item['residentsCount'] ?? 0} Res • ${item['devicesCount'] ?? 0} Dev',
+                                          style: TextStyle(
+                                              fontSize: 11,
+                                              color: Colors.grey.shade600),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: Icon(Icons.open_in_new,
+                                        size: 16, color: accent),
+                                    tooltip: 'Open Tower Workspace',
+                                    onPressed: () => _openTowerWorkspace(item),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }
                       final subtitle = item['city'] ??
                           item['contact'] ??
                           (item['floors'] != null
                               ? '${item['floors']}F • ${item['flats'] ?? 0} flats'
-                              : item['masterAddress'] != null
-                                  ? '${item['masterAddress']} • ${item['slaveAddress']}'
+                              : (item['macAddress'] ?? item['masterAddress']) != null
+                                  ? '${item['macAddress'] ?? item['masterAddress']} • ${item['slaveAddress']}'
                                   : '');
                       return InkWell(
                         onTap: () => onSelect(item),
@@ -793,16 +888,6 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
             ? 'Select a distributor.'
             : 'No organisations registered yet.',
         onSelect: _selectOrganisation,
-        onUsers: _selDist == null
-            ? null
-            : () => _openUsersDrawer(_selDist!['name'], 'distributor'),
-        onAddUser: _selDist == null
-            ? null
-            : () => showAddUserWithScopeDialog(
-                  context,
-                  scopeLabel: _selDist!['name'],
-                  distributorId: _selDist!['id'],
-                ),
         width: colWidth.clamp(250.0, 420.0),
       ),
       _buildColumn(
@@ -815,17 +900,6 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
             ? 'Select an organisation.'
             : 'No societies registered yet.',
         onSelect: _selectSociety,
-        onUsers: _selOrg == null
-            ? null
-            : () => _openUsersDrawer(_selOrg!['name'], 'organisation'),
-        onAddUser: _selOrg == null
-            ? null
-            : () => showAddUserWithScopeDialog(
-                  context,
-                  scopeLabel: '${_selDist?['name']} > ${_selOrg!['name']}',
-                  distributorId: _selDist?['id'],
-                  organisationId: _selOrg!['id'],
-                ),
         width: colWidth.clamp(250.0, 420.0),
       ),
       _buildColumn(
@@ -837,19 +911,24 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         emptyText:
             _selSoc == null ? 'Select a society.' : 'No towers registered yet.',
         onSelect: _selectTower,
-        onUsers: _selSoc == null
+        onUsers: _selTower == null
             ? null
-            : () => _openUsersDrawer(_selSoc!['name'], 'society'),
-        onAddUser: _selSoc == null
+            : () => _openUsersDrawer(_selTower!['name'], 'tower'),
+        onAddUser: _selTower == null
             ? null
             : () => showAddUserWithScopeDialog(
                   context,
                   scopeLabel:
-                      '${_selDist?['name']} > ${_selOrg?['name']} > ${_selSoc!['name']}',
+                      '${_selDist?['name']} > ${_selOrg?['name']} > ${_selSoc?['name']} > ${_selTower!['name']}',
                   distributorId: _selDist?['id'],
                   organisationId: _selOrg?['id'],
-                  societyId: _selSoc!['id'],
+                  societyId: _selSoc?['id'],
+                  towerId: _selTower!['id'],
                 ),
+        onAddEntity: _selTower == null
+            ? null
+            : () => _openTowerWorkspace(_selTower!),
+        addEntityLabel: _selTower == null ? null : 'Workspace',
         width: colWidth.clamp(250.0, 420.0),
       ),
       if (_selTower != null)

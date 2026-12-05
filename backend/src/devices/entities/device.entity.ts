@@ -17,8 +17,17 @@ export class Device extends BaseAuditEntity {
   @Column({ name: 'device_type', nullable: true })
   deviceType: string;
 
-  @Column({ name: 'master_address' })
+  @Column({ name: 'mac_address', nullable: true })
+  macAddress: string;
+
+  @Column({ name: 'master_address', nullable: true })
   masterAddress: string;
+
+  @Column({ name: 'flat_id', nullable: true })
+  flatId: string | null;
+
+  @Column({ name: 'location_label', nullable: true })
+  locationLabel: string | null;
 
   @Column({ name: 'slave_address' })
   slaveAddress: string;

@@ -9,6 +9,9 @@ import { IsNull, Repository } from 'typeorm';
 import { Tower } from './entities/tower.entity';
 import { Society } from '../societies/entities/society.entity';
 import { Device } from '../devices/entities/device.entity';
+import { Flat } from '../flats/entities/flat.entity';
+import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
+import { AuditLog } from '../audit-logs/entities/audit-log.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
@@ -22,6 +25,12 @@ export class TowersService {
     private readonly socRepo: Repository<Society>,
     @InjectRepository(Device)
     private readonly deviceRepo: Repository<Device>,
+    @InjectRepository(Flat)
+    private readonly flatRepo: Repository<Flat>,
+    @InjectRepository(UserRoleAssignment)
+    private readonly assignRepo: Repository<UserRoleAssignment>,
+    @InjectRepository(AuditLog)
+    private readonly auditRepo: Repository<AuditLog>,
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
@@ -63,10 +72,18 @@ export class TowersService {
       const configuredCount = await this.deviceRepo.count({
         where: { towerId: t.id, configStatus: 'Configured', deletedAt: IsNull() },
       });
+      const residentsCount = await this.assignRepo.count({
+        where: { towerId: t.id, deletedAt: IsNull() },
+      });
+      const flatsCount = await this.flatRepo.count({
+        where: { towerId: t.id, deletedAt: IsNull() },
+      });
       results.push({
         ...t,
         devicesCount,
         configuredCount,
+        residentsCount,
+        flatsCount,
         connectionStatus: 'Not Connected',
       });
     }
@@ -114,6 +131,28 @@ export class TowersService {
     });
     const saved = await this.repo.save(entity);
 
+    // Auto-generate flat records if floors and flatsPerFloor are provided
+    const numFloors = Number(dto.floors ?? 0);
+    const numFlatsPerFloor = Number(dto.flatsPerFloor ?? 0);
+    if (numFloors > 0 && numFlatsPerFloor > 0) {
+      for (let floor = 1; floor <= numFloors; floor++) {
+        for (let unit = 1; unit <= numFlatsPerFloor; unit++) {
+          const flatNumber = `${floor}${unit.toString().padStart(2, '0')}`;
+          await this.flatRepo.save(
+            this.flatRepo.create({
+              towerId: saved.id,
+              floorNumber: floor,
+              flatNumber,
+              flatType: 'Residential',
+              occupancyStatus: 'Vacant',
+              createdBy: user.username,
+              updatedBy: user.username,
+            }),
+          );
+        }
+      }
+    }
+
     await this.auditLogsService.log({
       userId: user.userId,
       userName: user.username,
@@ -155,5 +194,106 @@ export class TowersService {
       updatedValues: saved,
     });
     return saved;
+  }
+
+  async getOverview(user: AuthUser, id: string) {
+    const tower = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!tower) throw new NotFoundException('Tower not found');
+    const soc = await this.socRepo.findOne({
+      where: { id: tower.societyId, deletedAt: IsNull() },
+    });
+    if (!soc) throw new NotFoundException('Parent society not found');
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+
+    const totalFlats = await this.flatRepo.count({
+      where: { towerId: id, deletedAt: IsNull() },
+    });
+    const occupiedFlats = await this.flatRepo.count({
+      where: { towerId: id, occupancyStatus: 'Occupied', deletedAt: IsNull() },
+    });
+    const vacantFlats = await this.flatRepo.count({
+      where: { towerId: id, occupancyStatus: 'Vacant', deletedAt: IsNull() },
+    });
+    const registeredResidents = await this.assignRepo.count({
+      where: { towerId: id, deletedAt: IsNull() },
+    });
+    const registeredDevices = await this.deviceRepo.count({
+      where: { towerId: id, deletedAt: IsNull() },
+    });
+    const assignedDevices = await this.deviceRepo
+      .createQueryBuilder('d')
+      .where('d.towerId = :id', { id })
+      .andWhere('d.deletedAt IS NULL')
+      .andWhere('(d.flatId IS NOT NULL OR d.locationLabel IS NOT NULL)')
+      .getCount();
+    const unassignedDevices = Math.max(0, registeredDevices - assignedDevices);
+
+    const recentActivities = await this.auditRepo.find({
+      where: { societyId: soc.id },
+      order: { createdAt: 'DESC' },
+      take: 10,
+    });
+
+    return {
+      tower,
+      floors: tower.floors ?? 0,
+      totalFlats: totalFlats > 0 ? totalFlats : (tower.flats ?? 0),
+      occupiedFlats,
+      vacantFlats,
+      registeredResidents,
+      registeredDevices,
+      assignedDevices,
+      unassignedDevices,
+      recentActivities,
+    };
+  }
+
+  async remove(user: AuthUser, id: string, force = false) {
+    const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!existing) throw new NotFoundException('Tower not found');
+    const soc = await this.socRepo.findOne({
+      where: { id: existing.societyId, deletedAt: IsNull() },
+    });
+    if (soc) {
+      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    }
+
+    const residentsCount = await this.assignRepo.count({
+      where: { towerId: id, deletedAt: IsNull() },
+    });
+    const flatsCount = await this.flatRepo.count({
+      where: { towerId: id, deletedAt: IsNull() },
+    });
+    const devicesCount = await this.deviceRepo.count({
+      where: { towerId: id, deletedAt: IsNull() },
+    });
+
+    if (!force && (residentsCount > 0 || flatsCount > 0 || devicesCount > 0)) {
+      throw new ConflictException({
+        message: `Tower "${existing.name}" has ${residentsCount} resident(s), ${flatsCount} flat(s), and ${devicesCount} device(s).`,
+        residentsCount,
+        flatsCount,
+        devicesCount,
+      });
+    }
+
+    existing.deletedAt = new Date();
+    existing.isEnabled = false;
+    existing.updatedBy = user.username;
+    await this.repo.save(existing);
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'DELETE',
+      entityType: 'tower',
+      entityId: existing.id,
+      distributorId: soc?.distributorId,
+      organisationId: soc?.organisationId,
+      societyId: soc?.id,
+      previousValues: existing,
+    });
+
+    return { deleted: true, id };
   }
 }

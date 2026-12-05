@@ -47,7 +47,7 @@ export class DevicesService {
     }
     if (search) {
       qb.andWhere(
-        '(dev.name LIKE :q OR dev.masterAddress LIKE :q OR dev.slaveAddress LIKE :q)',
+        '(dev.name LIKE :q OR dev.macAddress LIKE :q OR dev.masterAddress LIKE :q OR dev.slaveAddress LIKE :q)',
         { q: `%${search}%` },
       );
     }
@@ -106,13 +106,29 @@ export class DevicesService {
     };
   }
 
-  async create(user: AuthUser, dto: Partial<Device>) {
-    if (!dto.towerId) throw new BadRequestException('towerId is required');
-    if (!dto.name || !dto.masterAddress || !dto.slaveAddress || !dto.dataAddress) {
+  private normalizeMacAddress(raw?: string): string {
+    if (!raw) return '';
+    const trimmed = raw.trim().toUpperCase().replace(/-/g, ':');
+    const macRegex = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
+    if (!macRegex.test(trimmed)) {
       throw new BadRequestException(
-        'Device Name, Master Address, Slave Address, and Data Address are required',
+        'Invalid MAC Address format. Expected XX:XX:XX:XX:XX:XX (e.g. AA:BB:CC:DD:EE:FF)',
       );
     }
+    return trimmed;
+  }
+
+  async create(user: AuthUser, dto: Partial<Device>) {
+    if (!dto.towerId) throw new BadRequestException('towerId is required');
+    const rawMac = dto.macAddress || dto.masterAddress;
+    if (!dto.name || !rawMac || !dto.slaveAddress || !dto.dataAddress) {
+      throw new BadRequestException(
+        'Device Name, MAC Address, Slave Address, and Data Address are required',
+      );
+    }
+    const normalizedMac = this.normalizeMacAddress(rawMac);
+    dto.macAddress = normalizedMac;
+    dto.masterAddress = normalizedMac;
     if (!dto.fetchingInterval || Number(dto.fetchingInterval) <= 0) {
       throw new BadRequestException('Fetching Interval must be a positive number');
     }

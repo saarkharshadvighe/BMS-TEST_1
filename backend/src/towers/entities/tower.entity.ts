@@ -24,6 +24,12 @@ export class Tower extends BaseAuditEntity {
   @Column({ type: 'integer', nullable: true })
   flats: number;
 
+  @Column({ name: 'flats_per_floor', type: 'integer', nullable: true })
+  flatsPerFloor: number;
+
+  @Column({ name: 'icon_type', nullable: true })
+  iconType: string;
+
   @Column({ nullable: true })
   description: string;
 

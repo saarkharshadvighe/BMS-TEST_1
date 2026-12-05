@@ -5,6 +5,8 @@ import '../providers/theme_provider.dart';
 import '../screens/dashboard_screen.dart';
 import '../screens/hierarchy_explorer_screen.dart';
 import '../screens/devices_screen.dart';
+import '../screens/towers_screen.dart';
+import '../screens/residents_screen.dart';
 import '../screens/audit_logs_screen.dart';
 import '../screens/settings_screen.dart';
 
@@ -22,6 +24,8 @@ class _AppShellState extends State<AppShell> {
   static const _navItems = [
     (Icons.dashboard_outlined, 'Dashboard'),
     (Icons.account_tree_outlined, 'Hierarchy Explorer'),
+    (Icons.apartment_outlined, 'Towers & Flats'),
+    (Icons.people_outline, 'Residents'),
     (Icons.sensors_outlined, 'Device Management'),
     (Icons.history_outlined, 'Activity Logs'),
     (Icons.settings_outlined, 'Settings'),
@@ -33,13 +37,17 @@ class _AppShellState extends State<AppShell> {
         return DashboardScreen(onNavigate: (i) => setState(() => _selectedIndex = i));
       case 1:
         return HierarchyExplorerScreen(
-          onOpenSettings: () => setState(() => _selectedIndex = 4),
+          onOpenSettings: () => setState(() => _selectedIndex = 6),
         );
       case 2:
-        return const DevicesScreen();
+        return const TowersScreen();
       case 3:
-        return const AuditLogsScreen();
+        return const ResidentsScreen();
       case 4:
+        return const DevicesScreen();
+      case 5:
+        return const AuditLogsScreen();
+      case 6:
         return const SettingsScreen();
       default:
         return DashboardScreen(onNavigate: (i) => setState(() => _selectedIndex = i));

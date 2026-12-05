@@ -4,6 +4,7 @@ import { Distributor } from './distributors/entities/distributor.entity';
 import { Organisation } from './organisations/entities/organisation.entity';
 import { Society } from './societies/entities/society.entity';
 import { Tower } from './towers/entities/tower.entity';
+import { Flat } from './flats/entities/flat.entity';
 import { Device } from './devices/entities/device.entity';
 import { MasterController } from './devices/entities/master-controller.entity';
 import { SlaveController } from './devices/entities/slave-controller.entity';
@@ -19,6 +20,7 @@ import { DistributorsModule } from './distributors/distributors.module';
 import { OrganisationsModule } from './organisations/organisations.module';
 import { SocietiesModule } from './societies/societies.module';
 import { TowersModule } from './towers/towers.module';
+import { FlatsModule } from './flats/flats.module';
 import { DevicesModule } from './devices/devices.module';
 import { HierarchyModule } from './hierarchy/hierarchy.module';
 import { AuditLogsModule } from './audit-logs/audit-logs.module';
@@ -35,6 +37,7 @@ import { SeedService } from './database/seed.service';
         Organisation,
         Society,
         Tower,
+        Flat,
         Device,
         MasterController,
         SlaveController,
@@ -64,6 +67,7 @@ import { SeedService } from './database/seed.service';
     OrganisationsModule,
     SocietiesModule,
     TowersModule,
+    FlatsModule,
     DevicesModule,
     HierarchyModule,
     CommunicationModule,

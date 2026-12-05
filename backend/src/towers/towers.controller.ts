@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -37,6 +38,11 @@ export class TowersController {
     return this.service.findOne(user, id);
   }
 
+  @Get(':id/overview')
+  getOverview(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.getOverview(user, id);
+  }
+
   @Roles(
     RoleName.SUPER_ADMIN,
     RoleName.DISTRIBUTOR_ADMIN,
@@ -57,5 +63,20 @@ export class TowersController {
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
     return this.service.update(user, id, dto);
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+  )
+  @Delete(':id')
+  remove(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Query('force') force?: string,
+  ) {
+    return this.service.remove(user, id, force === 'true');
   }
 }

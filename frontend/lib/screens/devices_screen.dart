@@ -57,7 +57,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
               _detailRow('Society', d['societyName']),
               _detailRow('Tower', d['towerName']),
               const Divider(),
-              _detailRow('Master Address', d['masterAddress']),
+              _detailRow('MAC Address', d['macAddress'] ?? d['masterAddress']),
               _detailRow('Slave Address', d['slaveAddress']),
               _detailRow('Fetching Interval',
                   '${d['fetchingInterval']} ${d['fetchingIntervalUnit']}'),
@@ -100,7 +100,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
         (_towers.isNotEmpty ? _towers.first['id'] : null);
     final name = TextEditingController(text: existing?['name'] ?? '');
     final deviceType = TextEditingController(text: existing?['deviceType'] ?? '');
-    final masterAddr = TextEditingController(text: existing?['masterAddress'] ?? '');
+    final masterAddr = TextEditingController(
+        text: existing?['macAddress'] ?? existing?['masterAddress'] ?? '');
     final slaveAddr = TextEditingController(text: existing?['slaveAddress'] ?? '');
     final interval = TextEditingController(
         text: (existing?['fetchingInterval'] ?? 30).toString());
@@ -149,7 +150,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     TextFormField(
                       controller: masterAddr,
                       decoration: const InputDecoration(
-                        labelText: '2. Master Address *',
+                        labelText: '2. MAC Address * (AA:BB:CC:DD:EE:FF)',
                         helperText: 'Identifier or address of the master controller',
                       ),
                       validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
@@ -257,7 +258,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                   'towerId': towerId,
                   'name': name.text.trim(),
                   'deviceType': deviceType.text.trim(),
-                  'masterAddress': masterAddr.text.trim(),
+                  'macAddress': masterAddr.text.trim(),
                   'slaveAddress': slaveAddr.text.trim(),
                   'fetchingInterval': int.parse(interval.text.trim()),
                   'fetchingIntervalUnit': intervalUnit,
@@ -343,7 +344,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                         title: Text(d['name'] ?? '',
                             style: const TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(
-                            'Master: ${d['masterAddress']} • Slave: ${d['slaveAddress']} • Addr: ${d['dataAddress']} (${d['registerCount']} regs)'),
+                            'MAC: ${d['macAddress'] ?? d['masterAddress']} • Slave: ${d['slaveAddress']} • Addr: ${d['dataAddress']} (${d['registerCount']} regs)'),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [

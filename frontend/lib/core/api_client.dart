@@ -49,6 +49,14 @@ class ApiClient {
     return _handleResponse(res);
   }
 
+  Future<dynamic> delete(String path) async {
+    final res = await http.delete(
+      Uri.parse('${AppConstants.apiBaseUrl}$path'),
+      headers: _headers,
+    );
+    return _handleResponse(res);
+  }
+
   dynamic _handleResponse(http.Response res) {
     final decoded = res.body.isNotEmpty ? jsonDecode(res.body) : null;
     if (res.statusCode >= 200 && res.statusCode < 300) {
