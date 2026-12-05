@@ -1,0 +1,73 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { Distributor } from './distributors/entities/distributor.entity';
+import { Organisation } from './organisations/entities/organisation.entity';
+import { Society } from './societies/entities/society.entity';
+import { Tower } from './towers/entities/tower.entity';
+import { Device } from './devices/entities/device.entity';
+import { MasterController } from './devices/entities/master-controller.entity';
+import { SlaveController } from './devices/entities/slave-controller.entity';
+import { DeviceReading } from './devices/entities/device-reading.entity';
+import { User } from './users/entities/user.entity';
+import { Role } from './users/entities/role.entity';
+import { Permission } from './users/entities/permission.entity';
+import { UserRoleAssignment } from './users/entities/user-role-assignment.entity';
+import { AuditLog } from './audit-logs/entities/audit-log.entity';
+import { AuthModule } from './auth/auth.module';
+import { UsersModule } from './users/users.module';
+import { DistributorsModule } from './distributors/distributors.module';
+import { OrganisationsModule } from './organisations/organisations.module';
+import { SocietiesModule } from './societies/societies.module';
+import { TowersModule } from './towers/towers.module';
+import { DevicesModule } from './devices/devices.module';
+import { HierarchyModule } from './hierarchy/hierarchy.module';
+import { AuditLogsModule } from './audit-logs/audit-logs.module';
+import { CommunicationModule } from './communication/communication.module';
+import { SeedService } from './database/seed.service';
+
+@Module({
+  imports: [
+    TypeOrmModule.forRoot({
+      type: 'sqlite',
+      database: process.env.SQLITE_DB_PATH || 'saark_bms.sqlite',
+      entities: [
+        Distributor,
+        Organisation,
+        Society,
+        Tower,
+        Device,
+        MasterController,
+        SlaveController,
+        DeviceReading,
+        User,
+        Role,
+        Permission,
+        UserRoleAssignment,
+        AuditLog,
+      ],
+      synchronize: true,
+    }),
+    TypeOrmModule.forFeature([
+      Distributor,
+      Organisation,
+      Society,
+      Tower,
+      Device,
+      User,
+      Role,
+      UserRoleAssignment,
+    ]),
+    AuditLogsModule,
+    AuthModule,
+    UsersModule,
+    DistributorsModule,
+    OrganisationsModule,
+    SocietiesModule,
+    TowersModule,
+    DevicesModule,
+    HierarchyModule,
+    CommunicationModule,
+  ],
+  providers: [SeedService],
+})
+export class AppModule {}

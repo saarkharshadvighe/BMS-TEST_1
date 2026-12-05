@@ -1,0 +1,152 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
+import * as bcrypt from 'bcryptjs';
+import { User } from './entities/user.entity';
+import { UserRoleAssignment } from './entities/user-role-assignment.entity';
+import { AuthUser } from '../common/decorators/current-user.decorator';
+import { ScopeHelper } from '../common/helpers/scope.helper';
+import { RoleName } from '../common/enums/role.enum';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
+
+@Injectable()
+export class UsersService {
+  constructor(
+    @InjectRepository(User)
+    private readonly repo: Repository<User>,
+    @InjectRepository(UserRoleAssignment)
+    private readonly assignmentRepo: Repository<UserRoleAssignment>,
+    private readonly dataSource: DataSource,
+    private readonly auditLogsService: AuditLogsService,
+  ) {}
+
+  private sanitizeUser(u: User) {
+    const { passwordHash, ...rest } = u;
+    return rest;
+  }
+
+  async findAll(user: AuthUser, search?: string) {
+    const qb = this.repo
+      .createQueryBuilder('u')
+      .leftJoinAndSelect('u.assignments', 'a', 'a.deletedAt IS NULL')
+      .where('u.deletedAt IS NULL')
+      .orderBy('u.createdAt', 'DESC');
+
+    if (search) {
+      qb.andWhere('(u.fullName LIKE :q OR u.email LIKE :q OR u.username LIKE :q)', {
+        q: `%${search}%`,
+      });
+    }
+
+    if (!ScopeHelper.isSuperAdmin(user)) {
+      const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
+      const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
+      const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
+      if (socIds.length > 0) {
+        qb.andWhere('a.societyId IN (:...socIds)', { socIds });
+      } else if (orgIds.length > 0) {
+        qb.andWhere('a.organisationId IN (:...orgIds)', { orgIds });
+      } else if (distIds.length > 0) {
+        qb.andWhere('a.distributorId IN (:...distIds)', { distIds });
+      } else {
+        qb.andWhere('u.id = :uid', { uid: user.userId });
+      }
+    }
+
+    const list = await qb.getMany();
+    return list.map((u) => this.sanitizeUser(u));
+  }
+
+  async create(user: AuthUser, dto: any) {
+    if (!dto.fullName || !dto.email || !dto.username || !dto.password || !dto.role) {
+      throw new BadRequestException(
+        'fullName, email, username, password, and role are required',
+      );
+    }
+
+    ScopeHelper.assertCanAssignRole(user, dto.role as RoleName);
+
+    const existing = await this.repo.findOne({
+      where: [{ email: dto.email }, { username: dto.username }],
+    });
+    if (existing) {
+      throw new ConflictException('Email or username already exists');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.password, 10);
+
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const newUser = manager.create(User, {
+        fullName: dto.fullName,
+        email: dto.email,
+        contactNumber: dto.contactNumber,
+        username: dto.username,
+        passwordHash,
+        isEnabled: dto.isEnabled ?? true,
+        createdBy: user.username,
+        updatedBy: user.username,
+      });
+      const createdUser = await manager.save(User, newUser);
+
+      const assignment = manager.create(UserRoleAssignment, {
+        userId: createdUser.id,
+        role: dto.role,
+        distributorId: dto.distributorId || null,
+        organisationId: dto.organisationId || null,
+        societyId: dto.societyId || null,
+        towerId: dto.towerId || null,
+        createdBy: user.username,
+        updatedBy: user.username,
+      });
+      const createdAssignment = await manager.save(UserRoleAssignment, assignment);
+      createdUser.assignments = [createdAssignment];
+      return createdUser;
+    });
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'CREATE',
+      entityType: 'user',
+      entityId: saved.id,
+      distributorId: dto.distributorId,
+      organisationId: dto.organisationId,
+      societyId: dto.societyId,
+      updatedValues: {
+        id: saved.id,
+        username: saved.username,
+        email: saved.email,
+        role: dto.role,
+      },
+    });
+
+    return this.sanitizeUser(saved);
+  }
+
+  async updateStatus(user: AuthUser, id: string, isEnabled: boolean) {
+    const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!existing) throw new NotFoundException('User not found');
+
+    const prev = { isEnabled: existing.isEnabled };
+    existing.isEnabled = isEnabled;
+    existing.updatedBy = user.username;
+    const saved = await this.repo.save(existing);
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: isEnabled ? 'ACTIVATE' : 'DEACTIVATE',
+      entityType: 'user',
+      entityId: saved.id,
+      previousValues: prev,
+      updatedValues: { isEnabled: saved.isEnabled },
+    });
+
+    return this.sanitizeUser(saved);
+  }
+}
