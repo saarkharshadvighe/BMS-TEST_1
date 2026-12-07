@@ -147,7 +147,7 @@ erDiagram
         uuid tower_id FK
         string name
         string device_type
-        string master_address
+        string mac_address
         string slave_address
         int fetching_interval
         string fetching_interval_unit

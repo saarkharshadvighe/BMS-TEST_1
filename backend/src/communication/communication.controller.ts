@@ -19,4 +19,14 @@ export class CommunicationController {
   setSimulation(@Body('enabled') enabled: boolean) {
     return this.service.setSimulationMode(Boolean(enabled));
   }
+
+  @Get('broker-settings')
+  getBrokerSettings() {
+    return this.service.getBrokerSettings();
+  }
+
+  @Patch('broker-settings')
+  updateBrokerSettings(@Body() dto: any) {
+    return this.service.updateBrokerSettings(dto);
+  }
 }

@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/contextual_users_sheet.dart';
-import '../widgets/tower_workspace_sheet.dart';
 import 'tower_details_screen.dart';
+import '../widgets/modbus_controller_dialog.dart';
 import '../widgets/status_badge.dart';
 
 class HierarchyExplorerScreen extends StatefulWidget {
@@ -11,7 +11,8 @@ class HierarchyExplorerScreen extends StatefulWidget {
   const HierarchyExplorerScreen({super.key, this.onOpenSettings});
 
   @override
-  State<HierarchyExplorerScreen> createState() => _HierarchyExplorerScreenState();
+  State<HierarchyExplorerScreen> createState() =>
+      _HierarchyExplorerScreenState();
 }
 
 class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
@@ -64,7 +65,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
       final data = await context.read<AuthProvider>().api.get('/distributors');
       setState(() => _distributors = List<dynamic>.from(data));
       if (_distributors.isNotEmpty && _selDist == null) {
-        await _selectDistributor(Map<String, dynamic>.from(_distributors.first));
+        await _selectDistributor(
+            Map<String, dynamic>.from(_distributors.first));
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -224,7 +226,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                       label: d['configStatus'] ?? 'Configured',
                       color: const Color(0xFF10B981),
                     ),
-                    StatusBadge.connection(d['connectionStatus'] ?? 'Not Connected'),
+                    StatusBadge.connection(
+                        d['connectionStatus'] ?? 'Not Connected'),
                   ],
                 ),
                 const Divider(height: 24),
@@ -235,7 +238,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                       _kv('Location',
                           '${_selDist?['name'] ?? ''} > ${_selOrg?['name'] ?? ''} > ${_selSoc?['name'] ?? ''} > ${_selTower?['name'] ?? ''}'),
                       _kv('Device Type', d['deviceType'] ?? '-'),
-                      _kv('MAC Address', d['macAddress'] ?? d['masterAddress']),
+                      _kv('MAC ID', d['macAddress'] ?? d['masterAddress']),
                       _kv('Slave Address', d['slaveAddress']),
                       _kv('Data Address', d['dataAddress']),
                       _kv('Register Count', '${d['registerCount']}'),
@@ -248,7 +251,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                         decoration: BoxDecoration(
                           color: Colors.orange.withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: Colors.orange.withValues(alpha: 0.3)),
+                          border: Border.all(
+                              color: Colors.orange.withValues(alpha: 0.3)),
                         ),
                         child: const Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -292,214 +296,70 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
     );
   }
 
-  Future<void> _openAddDeviceDialog() async {
-    if (_selTower == null) return;
-    final formKey = GlobalKey<FormState>();
-    final name = TextEditingController();
-    final master = TextEditingController();
-    final slave = TextEditingController();
-    final interval = TextEditingController(text: '30');
-    String unit = 'seconds';
-    final dataAddr = TextEditingController();
-    final regCount = TextEditingController(text: '2');
-    final typeCtrl = TextEditingController();
-    final desc = TextEditingController();
-
-    await showDialog(
+  Future<void> _confirmDeleteDevice(Map<String, dynamic> d) async {
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: const Text('Register New Device'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Form(
-                key: formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF10B981).withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.location_on_outlined,
-                              size: 16, color: Color(0xFF10B981)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '${_selDist?['name']} > ${_selOrg?['name']} > ${_selSoc?['name']} > ${_selTower?['name']}',
-                              style: const TextStyle(
-                                  fontSize: 12, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    const Text('Basic Information',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    TextFormField(
-                      controller: name,
-                      decoration: const InputDecoration(labelText: 'Device Name *'),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: typeCtrl,
-                            decoration: const InputDecoration(labelText: 'Device Type'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: desc,
-                            decoration: const InputDecoration(labelText: 'Description'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    const Text('Communication Configuration',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: master,
-                            decoration:
-                                const InputDecoration(
-                        labelText: 'MAC Address * (e.g. AA:BB:CC:DD:EE:FF)'),
-                            validator: (v) =>
-                                (v == null || v.isEmpty) ? 'Required' : null,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: slave,
-                            decoration:
-                                const InputDecoration(labelText: 'Slave Address *'),
-                            validator: (v) =>
-                                (v == null || v.isEmpty) ? 'Required' : null,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: interval,
-                            keyboardType: TextInputType.number,
-                            decoration:
-                                const InputDecoration(labelText: 'Fetching Interval *'),
-                            validator: (v) => (int.tryParse(v ?? '') ?? 0) <= 0
-                                ? 'Must be > 0'
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: unit,
-                            decoration: const InputDecoration(labelText: 'Unit'),
-                            items: const [
-                              DropdownMenuItem(value: 'seconds', child: Text('Seconds')),
-                              DropdownMenuItem(
-                                  value: 'milliseconds', child: Text('Milliseconds')),
-                            ],
-                            onChanged: (v) => setDlgState(() => unit = v ?? 'seconds'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: dataAddr,
-                            decoration:
-                                const InputDecoration(labelText: 'Data Address *'),
-                            validator: (v) =>
-                                (v == null || v.isEmpty) ? 'Required' : null,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: regCount,
-                            keyboardType: TextInputType.number,
-                            decoration:
-                                const InputDecoration(labelText: 'Register Count *'),
-                            validator: (v) => (int.tryParse(v ?? '') ?? 0) <= 0
-                                ? 'Must be > 0'
-                                : null,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                try {
-                  await context.read<AuthProvider>().api.post('/devices', {
-                    'towerId': _selTower!['id'],
-                    'name': name.text.trim(),
-                    'deviceType': typeCtrl.text.trim(),
-                    'description': desc.text.trim(),
-                    'macAddress': master.text.trim(),
-                    'slaveAddress': slave.text.trim(),
-                    'fetchingInterval': int.parse(interval.text.trim()),
-                    'fetchingIntervalUnit': unit,
-                    'dataAddress': dataAddr.text.trim(),
-                    'registerCount': int.parse(regCount.text.trim()),
-                    'isEnabled': true,
-                  });
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  _selectTower(_selTower!);
-                } catch (e) {
-                  if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx)
-                        .showSnackBar(SnackBar(content: Text(e.toString())));
-                  }
-                }
-              },
-              child: const Text('Save Device'),
-            ),
-          ],
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Controller / Device'),
+        content: Text(
+          'Are you sure you want to delete "${d['name']}"? This will remove the controller and its sensor tank configuration.',
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
       ),
     );
+    if (confirmed != true || !mounted) return;
+    try {
+      await context.read<AuthProvider>().api.delete('/devices/${d['id']}');
+      if (!mounted) return;
+      if (_selDevice?['id'] == d['id']) {
+        setState(() => _selDevice = null);
+      }
+      if (_selTower != null) {
+        await _selectTower(_selTower!);
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Deleted "${d['name']}"')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  Future<void> _openAddDeviceDialog() async {
+    if (_selTower == null) return;
+    final ok = await showModbusControllerDialog(
+      context,
+      towerId: _selTower!['id'],
+      locationBreadcrumb:
+          '${_selDist?['name']} > ${_selOrg?['name']} > ${_selSoc?['name']} > ${_selTower?['name']}',
+    );
+    if (ok && mounted) {
+      await _selectTower(_selTower!);
+    }
   }
 
   Widget _buildBreadcrumbBar() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
-        border: Border(bottom: BorderSide(color: Colors.grey.withValues(alpha: 0.2))),
+        border: Border(
+            bottom: BorderSide(color: Colors.grey.withValues(alpha: 0.2))),
       ),
       child: Row(
         children: [
@@ -518,12 +378,14 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                   }, isLast: _selDist == null),
                   if (_selDist != null) ...[
                     const Icon(Icons.chevron_right, size: 16),
-                    _crumb(_selDist!['name'], () => _selectDistributor(_selDist!),
+                    _crumb(
+                        _selDist!['name'], () => _selectDistributor(_selDist!),
                         isLast: _selOrg == null),
                   ],
                   if (_selOrg != null) ...[
                     const Icon(Icons.chevron_right, size: 16),
-                    _crumb(_selOrg!['name'], () => _selectOrganisation(_selOrg!),
+                    _crumb(
+                        _selOrg!['name'], () => _selectOrganisation(_selOrg!),
                         isLast: _selSoc == null),
                   ],
                   if (_selSoc != null) ...[
@@ -539,29 +401,11 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
               ),
             ),
           ),
-          SizedBox(
-            width: 180,
-            height: 34,
-            child: TextField(
-              decoration: const InputDecoration(
-                hintText: 'Search...',
-                prefixIcon: Icon(Icons.search, size: 16),
-                contentPadding: EdgeInsets.symmetric(vertical: 0, horizontal: 8),
-              ),
-              onChanged: (v) => setState(() => _search = v.toLowerCase()),
-            ),
-          ),
           IconButton(
             icon: const Icon(Icons.refresh, size: 20),
             onPressed: _loadDistributors,
             tooltip: 'Refresh',
           ),
-          if (widget.onOpenSettings != null)
-            IconButton(
-              icon: const Icon(Icons.build_outlined, size: 18),
-              onPressed: widget.onOpenSettings,
-              tooltip: 'Workspace Settings',
-            ),
         ],
       ),
     );
@@ -596,6 +440,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
     VoidCallback? onAddUser,
     VoidCallback? onAddEntity,
     String? addEntityLabel,
+    void Function(Map<String, dynamic>)? onDeleteItem,
     required double width,
   }) {
     final filtered = _search.isEmpty
@@ -608,15 +453,17 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
     return Container(
       width: width,
       decoration: BoxDecoration(
-        border: Border(right: BorderSide(color: Colors.grey.withValues(alpha: 0.2))),
+        border: Border(
+            right: BorderSide(color: Colors.grey.withValues(alpha: 0.2))),
       ),
       child: Column(
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              border:
-                  Border(bottom: BorderSide(color: Colors.grey.withValues(alpha: 0.2))),
+              border: Border(
+                  bottom:
+                      BorderSide(color: Colors.grey.withValues(alpha: 0.2))),
             ),
             child: Row(
               children: [
@@ -626,7 +473,9 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                   child: Text(
                     '$title (${filtered.length})',
                     style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.5),
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
@@ -636,7 +485,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                     icon: const Icon(Icons.group_outlined, size: 14),
                     label: const Text('Users', style: TextStyle(fontSize: 11)),
                     style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
                       minimumSize: Size.zero,
                     ),
                   ),
@@ -657,8 +507,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                               style: const TextStyle(fontSize: 11)),
                           style: FilledButton.styleFrom(
                             backgroundColor: accent,
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
                             minimumSize: Size.zero,
                           ),
                         )
@@ -680,7 +530,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(icon, size: 36, color: accent.withValues(alpha: 0.4)),
+                          Icon(icon,
+                              size: 36, color: accent.withValues(alpha: 0.4)),
                           const SizedBox(height: 8),
                           Text(emptyText,
                               textAlign: TextAlign.center,
@@ -835,7 +686,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                                 height: 7,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: item['connectionStatus'] == 'Not Connected'
+                                  color: item['connectionStatus'] ==
+                                          'Not Connected'
                                       ? Colors.redAccent
                                       : (item['isEnabled'] == true
                                           ? Colors.green
@@ -843,6 +695,15 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                                 ),
                               ),
                               const SizedBox(width: 6),
+                              if (onDeleteItem != null)
+                                IconButton(
+                                  tooltip: 'Delete',
+                                  icon: const Icon(Icons.delete_outline,
+                                      size: 18, color: Colors.redAccent),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  onPressed: () => onDeleteItem(item),
+                                ),
                               const Icon(Icons.chevron_right,
                                   size: 16, color: Colors.grey),
                             ],
@@ -865,7 +726,9 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
     final isMobile = width < 700;
     final colWidth = isMobile
         ? width
-        : (width >= 1200 ? (width - 220) / 4 : (width >= 900 ? (width - 220) / 3 : width / 2));
+        : (width >= 1200
+            ? (width - 220) / 4
+            : (width >= 900 ? (width - 220) / 3 : width / 2));
 
     final columns = <Widget>[
       _buildColumn(
@@ -945,6 +808,17 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
           },
           onAddEntity: _openAddDeviceDialog,
           addEntityLabel: 'Device',
+          onUsers: () => _openUsersDrawer(_selTower!['name'], 'tower'),
+          onAddUser: () => showAddUserWithScopeDialog(
+            context,
+            scopeLabel:
+                '${_selDist?['name']} > ${_selOrg?['name']} > ${_selSoc?['name']} > ${_selTower!['name']}',
+            distributorId: _selDist?['id'],
+            organisationId: _selOrg?['id'],
+            societyId: _selSoc?['id'],
+            towerId: _selTower?['id'],
+          ),
+          onDeleteItem: _confirmDeleteDevice,
           width: colWidth.clamp(250.0, 420.0),
         ),
     ];
@@ -960,8 +834,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
-                          onPressed: () =>
-                              setState(() => _mobileLevel = (_mobileLevel - 1).clamp(0, 4)),
+                          onPressed: () => setState(() =>
+                              _mobileLevel = (_mobileLevel - 1).clamp(0, 4)),
                           icon: const Icon(Icons.arrow_back),
                           label: const Text('Back'),
                         ),

@@ -52,7 +52,10 @@ export class TowersService {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
-      if (socIds.length > 0) {
+      const towerIds = user.assignments.map((a) => a.towerId).filter(Boolean);
+      if (towerIds.length > 0) {
+        qb.andWhere('t.id IN (:...towerIds)', { towerIds });
+      } else if (socIds.length > 0) {
         qb.andWhere('s.id IN (:...socIds)', { socIds });
       } else if (orgIds.length > 0) {
         qb.andWhere('s.organisationId IN (:...orgIds)', { orgIds });

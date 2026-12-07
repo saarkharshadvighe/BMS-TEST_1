@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/responsive_form_page.dart';
 import '../widgets/status_badge.dart';
 
 class DistributorsScreen extends StatefulWidget {
@@ -51,189 +52,213 @@ class _DistributorsScreenState extends State<DistributorsScreen> {
         text: (existing?['organisationsLimit'] ?? 10).toString());
     bool isEnabled = existing?['isEnabled'] ?? true;
 
-    await showDialog(
+    await showResponsiveForm(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: Text(existing == null ? 'Add Distributor' : 'Edit Distributor'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Form(
-                key: formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextFormField(
-                      controller: name,
-                      decoration: const InputDecoration(labelText: 'Distributor Name *'),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+      title: existing == null ? 'Add Distributor' : 'Edit Distributor',
+      maxWidth: 520,
+      builder: (ctx, setDlgState, isMobile) => Form(
+        key: formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextFormField(
+              controller: name,
+              decoration:
+                  const InputDecoration(labelText: 'Distributor Name *'),
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: owner,
+              decoration: const InputDecoration(labelText: 'Owner Name *'),
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: address,
+              decoration: const InputDecoration(labelText: 'Address'),
+            ),
+            const SizedBox(height: 10),
+            if (isMobile) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: city,
+                      decoration: const InputDecoration(labelText: 'City'),
                     ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: owner,
-                      decoration: const InputDecoration(labelText: 'Owner Name *'),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: stateCtrl,
+                      decoration: const InputDecoration(labelText: 'State'),
                     ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: address,
-                      decoration: const InputDecoration(labelText: 'Address'),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: city,
-                            decoration: const InputDecoration(labelText: 'City'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: stateCtrl,
-                            decoration: const InputDecoration(labelText: 'State'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: pincode,
-                            decoration: const InputDecoration(labelText: 'Pincode'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: orgLimit,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                                labelText: 'Organisations Limit *'),
-                            validator: (v) => (int.tryParse(v ?? '') ?? 0) <= 0
-                                ? 'Must be > 0'
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: SwitchListTile(
-                            title: const Text('Is Enabled'),
-                            value: isEnabled,
-                            onChanged: (v) => setDlgState(() => isEnabled = v),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: logoUrl,
-                      decoration: const InputDecoration(labelText: 'Logo URL'),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: theme,
-                            decoration: const InputDecoration(labelText: 'Theme'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: otherTheme,
-                            decoration:
-                                const InputDecoration(labelText: 'Other Theme URL'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: website,
-                      decoration: const InputDecoration(labelText: 'Website'),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: contactAdmin,
-                            decoration:
-                                const InputDecoration(labelText: 'Contact Admin'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: contactSupport,
-                            decoration:
-                                const InputDecoration(labelText: 'Contact Support'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: contactEmail,
-                      decoration: const InputDecoration(labelText: 'Contact Email'),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: pincode,
+                decoration: const InputDecoration(labelText: 'Pincode'),
+              ),
+            ] else
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: city,
+                      decoration: const InputDecoration(labelText: 'City'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: stateCtrl,
+                      decoration: const InputDecoration(labelText: 'State'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: pincode,
+                      decoration: const InputDecoration(labelText: 'Pincode'),
+                    ),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: orgLimit,
+              keyboardType: TextInputType.number,
+              decoration:
+                  const InputDecoration(labelText: 'Organisations Limit *'),
+              validator: (v) =>
+                  (int.tryParse(v ?? '') ?? 0) <= 0 ? 'Must be > 0' : null,
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Is Enabled'),
+              value: isEnabled,
+              onChanged: (v) => setDlgState(() => isEnabled = v),
             ),
-            FilledButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                final body = {
-                  'name': name.text.trim(),
-                  'ownerName': owner.text.trim(),
-                  'address': address.text.trim(),
-                  'pincode': pincode.text.trim(),
-                  'city': city.text.trim(),
-                  'state': stateCtrl.text.trim(),
-                  'isEnabled': isEnabled,
-                  'logoUrl': logoUrl.text.trim(),
-                  'theme': theme.text.trim(),
-                  'otherThemeUrl': otherTheme.text.trim(),
-                  'website': website.text.trim(),
-                  'contactAdmin': contactAdmin.text.trim(),
-                  'contactSupport': contactSupport.text.trim(),
-                  'contactEmail': contactEmail.text.trim(),
-                  'organisationsLimit': int.parse(orgLimit.text.trim()),
-                };
-                try {
-                  final api = context.read<AuthProvider>().api;
-                  if (existing == null) {
-                    await api.post('/distributors', body);
-                  } else {
-                    await api.patch('/distributors/${existing['id']}', body);
-                  }
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  _load();
-                } catch (e) {
-                  if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx)
-                        .showSnackBar(SnackBar(content: Text(e.toString())));
-                  }
-                }
-              },
-              child: const Text('Save'),
+            const SizedBox(height: 6),
+            TextFormField(
+              controller: logoUrl,
+              decoration: const InputDecoration(labelText: 'Logo URL'),
+            ),
+            const SizedBox(height: 10),
+            if (isMobile) ...[
+              TextFormField(
+                controller: theme,
+                decoration: const InputDecoration(labelText: 'Theme'),
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: otherTheme,
+                decoration:
+                    const InputDecoration(labelText: 'Other Theme URL'),
+              ),
+            ] else
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: theme,
+                      decoration: const InputDecoration(labelText: 'Theme'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: otherTheme,
+                      decoration:
+                          const InputDecoration(labelText: 'Other Theme URL'),
+                    ),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: website,
+              decoration: const InputDecoration(labelText: 'Website'),
+            ),
+            const SizedBox(height: 10),
+            if (isMobile) ...[
+              TextFormField(
+                controller: contactAdmin,
+                decoration:
+                    const InputDecoration(labelText: 'Contact Admin'),
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: contactSupport,
+                decoration:
+                    const InputDecoration(labelText: 'Contact Support'),
+              ),
+            ] else
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: contactAdmin,
+                      decoration:
+                          const InputDecoration(labelText: 'Contact Admin'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: contactSupport,
+                      decoration:
+                          const InputDecoration(labelText: 'Contact Support'),
+                    ),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: contactEmail,
+              decoration: const InputDecoration(labelText: 'Contact Email'),
             ),
           ],
         ),
       ),
+      onSubmit: (ctx) async {
+        if (!formKey.currentState!.validate()) return;
+        final body = {
+          'name': name.text.trim(),
+          'ownerName': owner.text.trim(),
+          'address': address.text.trim(),
+          'pincode': pincode.text.trim(),
+          'city': city.text.trim(),
+          'state': stateCtrl.text.trim(),
+          'isEnabled': isEnabled,
+          'logoUrl': logoUrl.text.trim(),
+          'theme': theme.text.trim(),
+          'otherThemeUrl': otherTheme.text.trim(),
+          'website': website.text.trim(),
+          'contactAdmin': contactAdmin.text.trim(),
+          'contactSupport': contactSupport.text.trim(),
+          'contactEmail': contactEmail.text.trim(),
+          'organisationsLimit': int.parse(orgLimit.text.trim()),
+        };
+        try {
+          final api = context.read<AuthProvider>().api;
+          if (existing == null) {
+            await api.post('/distributors', body);
+          } else {
+            await api.patch('/distributors/${existing['id']}', body);
+          }
+          if (ctx.mounted) Navigator.pop(ctx);
+          _load();
+        } catch (e) {
+          if (ctx.mounted) {
+            ScaffoldMessenger.of(ctx)
+                .showSnackBar(SnackBar(content: Text(e.toString())));
+          }
+        }
+      },
     );
   }
 

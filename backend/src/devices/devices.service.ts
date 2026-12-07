@@ -6,7 +6,12 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
-import { Device } from './entities/device.entity';
+import {
+  Device,
+  SensorSlotConfig,
+  SensorType,
+  TankSensorSettings,
+} from './entities/device.entity';
 import { MasterController } from './entities/master-controller.entity';
 import { SlaveController } from './entities/slave-controller.entity';
 import { Tower } from '../towers/entities/tower.entity';
@@ -16,6 +21,7 @@ import { Distributor } from '../distributors/entities/distributor.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { CommunicationService } from '../communication/communication.service';
 
 @Injectable()
 export class DevicesService {
@@ -32,7 +38,127 @@ export class DevicesService {
     private readonly distRepo: Repository<Distributor>,
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
-  ) {}
+    private readonly communicationService: CommunicationService,
+  ) { }
+
+  private defaultSlotSettings(sensorType: SensorType | null): TankSensorSettings {
+    const code =
+      sensorType === 'Ultrasonic'
+        ? 1
+        : sensorType === 'Hydrostatic'
+          ? 2
+          : sensorType === 'Float'
+            ? 3
+            : 0;
+    return {
+      tankHeightCm: 300,
+      lowerLevel: 50,
+      upperLevel: 90,
+      sensorToTankHeightCm: 20,
+      relayControlMode: 0,
+      sensorTypeCode: code,
+      sensorMaxLimitCm: 500,
+    };
+  }
+
+  private normalizeSlotSettings(
+    raw: unknown,
+    sensorType: SensorType | null,
+  ): TankSensorSettings {
+    const defaults = this.defaultSlotSettings(sensorType);
+    if (!raw || typeof raw !== 'object') return defaults;
+    const r = raw as Record<string, unknown>;
+    const num = (val: unknown, fallback: number) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    return {
+      tankHeightCm: num(r.tankHeightCm, defaults.tankHeightCm),
+      lowerLevel: num(r.lowerLevel, defaults.lowerLevel),
+      upperLevel: num(r.upperLevel, defaults.upperLevel),
+      sensorToTankHeightCm: num(
+        r.sensorToTankHeightCm,
+        defaults.sensorToTankHeightCm,
+      ),
+      relayControlMode: num(r.relayControlMode, defaults.relayControlMode),
+      sensorTypeCode: num(r.sensorTypeCode, defaults.sensorTypeCode),
+      sensorMaxLimitCm: num(r.sensorMaxLimitCm, defaults.sensorMaxLimitCm),
+    };
+  }
+
+  private ensureRegisterBank(
+    raw: number[] | null | undefined,
+    slots: SensorSlotConfig[],
+  ): number[] {
+    const regs = new Array<number>(1000).fill(0);
+    if (Array.isArray(raw)) {
+      for (let i = 0; i < Math.min(raw.length, 1000); i++) {
+        const n = Number(raw[i]);
+        regs[i] = Number.isFinite(n) ? Math.trunc(n) : 0;
+      }
+    }
+    let mask = 0;
+    for (const s of slots) {
+      const idx = s.slotNumber - 1;
+      const liveBase = 151 + idx * 10;
+      const setBase = 251 + idx * 10;
+      if (s.connected) {
+        mask |= 1 << idx;
+        regs[liveBase + 2] = 1; // SENSOR{i}_CONNECT
+      } else {
+        regs[liveBase + 2] = 0;
+      }
+      const st = s.settings ?? this.defaultSlotSettings(s.sensorType);
+      regs[setBase + 0] = st.tankHeightCm;
+      regs[setBase + 1] = st.lowerLevel;
+      regs[setBase + 2] = st.upperLevel;
+      regs[setBase + 3] = st.sensorToTankHeightCm;
+      regs[setBase + 4] = st.relayControlMode;
+      regs[setBase + 5] = st.sensorTypeCode;
+      regs[setBase + 6] = st.sensorMaxLimitCm;
+    }
+    regs[150] = mask; // SENSOR_ENABLE_MASK
+    return regs;
+  }
+
+  private normalizeSensorSlots(rawSlots?: unknown): SensorSlotConfig[] {
+    const validTypes: SensorType[] = ['Ultrasonic', 'Hydrostatic', 'Float'];
+    const inputList = Array.isArray(rawSlots) ? rawSlots : [];
+    const bySlot = new Map<number, Record<string, unknown>>();
+    for (const item of inputList) {
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const num = Number(rec.slotNumber);
+        if (Number.isInteger(num) && num >= 1 && num <= 8) {
+          bySlot.set(num, rec);
+        }
+      }
+    }
+
+    const result: SensorSlotConfig[] = [];
+    for (let slot = 1; slot <= 8; slot++) {
+      const rec = bySlot.get(slot);
+      const connected = rec?.connected === true;
+      const rawType = typeof rec?.sensorType === 'string' ? rec.sensorType : null;
+      if (connected && (!rawType || !validTypes.includes(rawType as SensorType))) {
+        throw new BadRequestException(
+          `Slot ${slot}: sensorType must be Ultrasonic, Hydrostatic, or Float when connected`,
+        );
+      }
+      const rawName = typeof rec?.tankName === 'string' ? rec.tankName.trim() : '';
+      const rawCap = Number(rec?.capacityLiters);
+      const resolvedType = connected ? (rawType as SensorType) : null;
+      result.push({
+        slotNumber: slot,
+        connected,
+        sensorType: resolvedType,
+        tankName: rawName || `Tank ${slot}`,
+        capacityLiters: Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 10000,
+        settings: this.normalizeSlotSettings(rec?.settings, resolvedType),
+      });
+    }
+    return result;
+  }
 
   async findAll(user: AuthUser, towerId?: string, search?: string) {
     const qb = this.repo
@@ -56,7 +182,10 @@ export class DevicesService {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
-      if (socIds.length > 0) {
+      const towerIds = user.assignments.map((a) => a.towerId).filter(Boolean);
+      if (towerIds.length > 0) {
+        qb.andWhere('dev.towerId IN (:...towerIds)', { towerIds });
+      } else if (socIds.length > 0) {
         qb.andWhere('s.id IN (:...socIds)', { socIds });
       } else if (orgIds.length > 0) {
         qb.andWhere('s.organisationId IN (:...orgIds)', { orgIds });
@@ -85,9 +214,10 @@ export class DevicesService {
       ? await this.distRepo.findOne({ where: { id: organisation.distributorId } })
       : null;
 
-    if (society) {
-      ScopeHelper.assertSocietyAccess(
+    if (tower && society) {
+      ScopeHelper.assertTowerAccess(
         user,
+        tower.id,
         society.id,
         society.organisationId,
         society.distributorId,
@@ -106,29 +236,16 @@ export class DevicesService {
     };
   }
 
-  private normalizeMacAddress(raw?: string): string {
-    if (!raw) return '';
-    const trimmed = raw.trim().toUpperCase().replace(/-/g, ':');
-    const macRegex = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
-    if (!macRegex.test(trimmed)) {
-      throw new BadRequestException(
-        'Invalid MAC Address format. Expected XX:XX:XX:XX:XX:XX (e.g. AA:BB:CC:DD:EE:FF)',
-      );
-    }
-    return trimmed;
-  }
-
-  async create(user: AuthUser, dto: Partial<Device>) {
+  async create(user: AuthUser, dto: Partial<Device> & { masterAddress?: string }) {
+    const macAddress = (dto.macAddress || dto.masterAddress || '').trim();
     if (!dto.towerId) throw new BadRequestException('towerId is required');
-    const rawMac = dto.macAddress || dto.masterAddress;
-    if (!dto.name || !rawMac || !dto.slaveAddress || !dto.dataAddress) {
+    if (!dto.name || !macAddress || !dto.slaveAddress || !dto.dataAddress) {
       throw new BadRequestException(
         'Device Name, MAC Address, Slave Address, and Data Address are required',
       );
     }
-    const normalizedMac = this.normalizeMacAddress(rawMac);
-    dto.macAddress = normalizedMac;
-    dto.masterAddress = normalizedMac;
+    dto.macAddress = macAddress;
+    dto.masterAddress = macAddress;
     if (!dto.fetchingInterval || Number(dto.fetchingInterval) <= 0) {
       throw new BadRequestException('Fetching Interval must be a positive number');
     }
@@ -172,7 +289,7 @@ export class DevicesService {
       const conflict = await manager.findOne(Device, {
         where: {
           towerId: tower.id,
-          masterAddress: dto.masterAddress,
+          macAddress: dto.macAddress,
           slaveAddress: dto.slaveAddress,
           dataAddress: dto.dataAddress,
           deletedAt: IsNull(),
@@ -180,20 +297,20 @@ export class DevicesService {
       });
       if (conflict) {
         throw new ConflictException(
-          'A device with this Master Address, Slave Address, and Data Address already exists in this tower',
+          'A device with this MAC Address, Slave Address, and Data Address already exists in this tower',
         );
       }
 
       // Ensure Master & Slave controller references exist
       const existingMaster = await manager.findOne(MasterController, {
-        where: { address: dto.masterAddress, deletedAt: IsNull() },
+        where: { address: dto.macAddress, deletedAt: IsNull() },
       });
       if (!existingMaster) {
         await manager.save(
           MasterController,
           manager.create(MasterController, {
-            address: dto.masterAddress,
-            name: `Master ${dto.masterAddress}`,
+            address: dto.macAddress,
+            name: `Master ${dto.macAddress}`,
             status: 'Not Connected',
             createdBy: user.username,
             updatedBy: user.username,
@@ -203,7 +320,7 @@ export class DevicesService {
 
       const existingSlave = await manager.findOne(SlaveController, {
         where: {
-          masterAddress: dto.masterAddress,
+          macAddress: dto.macAddress,
           address: dto.slaveAddress,
           deletedAt: IsNull(),
         },
@@ -212,7 +329,7 @@ export class DevicesService {
         await manager.save(
           SlaveController,
           manager.create(SlaveController, {
-            masterAddress: dto.masterAddress,
+            macAddress: dto.macAddress,
             address: dto.slaveAddress,
             name: `Slave ${dto.slaveAddress}`,
             status: 'Not Connected',
@@ -222,10 +339,23 @@ export class DevicesService {
         );
       }
 
+      const normalizedSlots = this.normalizeSensorSlots(dto.sensorSlots);
       const entity = manager.create(Device, {
         ...dto,
+        topicDeviceId:
+          dto.topicDeviceId && dto.topicDeviceId.trim().length > 0
+            ? dto.topicDeviceId.trim()
+            : dto.macAddress,
         fetchingInterval: Number(dto.fetchingInterval),
+        fetchingIntervalUnit: dto.fetchingIntervalUnit || 'milliseconds',
         registerCount: Number(dto.registerCount),
+        baudrate: dto.baudrate !== undefined ? Number(dto.baudrate) : 9600,
+        dataBits: dto.dataBits !== undefined ? Number(dto.dataBits) : 8,
+        parity: dto.parity !== undefined ? Number(dto.parity) : 0,
+        stopBits: dto.stopBits !== undefined ? Number(dto.stopBits) : 1,
+        autoPolling: dto.autoPolling !== undefined ? Boolean(dto.autoPolling) : true,
+        sensorSlots: normalizedSlots,
+        holdingRegisters: this.ensureRegisterBank(null, normalizedSlots),
         configStatus: 'Configured',
         connectionStatus: 'Not Connected',
         createdBy: user.username,
@@ -271,7 +401,17 @@ export class DevicesService {
     }
 
     const prev = { ...existing };
+    const normalizedSlots =
+      dto.sensorSlots !== undefined
+        ? this.normalizeSensorSlots(dto.sensorSlots)
+        : existing.sensorSlots ?? this.normalizeSensorSlots([]);
+
     Object.assign(existing, dto, {
+      sensorSlots: normalizedSlots,
+      holdingRegisters: this.ensureRegisterBank(
+        existing.holdingRegisters,
+        normalizedSlots,
+      ),
       connectionStatus: 'Not Connected',
       updatedBy: user.username,
     });
@@ -291,5 +431,317 @@ export class DevicesService {
     });
 
     return saved;
+  }
+
+  async getTanksDashboard(user: AuthUser, id: string) {
+    const dev = await this.findOne(user, id);
+    const comm = this.communicationService.getStatusSummary();
+    const slots = this.normalizeSensorSlots(dev.sensorSlots);
+    const connectedSlots = slots.filter((s) => s.connected && s.sensorType);
+
+    const nowSec = Date.now() / 1000;
+    const idSeed = id
+      .split('')
+      .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+
+    const tanks = connectedSlots.map((slot) => {
+      if (!comm.simulationMode) {
+        return {
+          slotNumber: slot.slotNumber,
+          tankName: slot.tankName,
+          sensorType: slot.sensorType,
+          capacityLiters: slot.capacityLiters,
+          levelPercent: null,
+          currentLiters: null,
+          metricLabel: 'Hardware Not Connected',
+          status: 'Not Connected',
+          isSimulated: false,
+          settings: slot.settings ?? this.defaultSlotSettings(slot.sensorType),
+          updatedAt: new Date().toISOString(),
+        };
+      }
+
+      // Deterministic smooth real-time simulation per device + slot
+      const phase = (idSeed % 37) * 0.3 + slot.slotNumber * 0.95;
+      const wave = Math.sin(nowSec / 6 + phase);
+      const basePercent = Math.round(52 + wave * 38); // 14% .. 90%
+
+      if (slot.sensorType === 'Float') {
+        const state =
+          basePercent >= 78 ? 'HIGH (Full)' : basePercent <= 30 ? 'LOW (Empty)' : 'NORMAL';
+        const floatPct = basePercent >= 78 ? 95 : basePercent <= 30 ? 15 : 60;
+        return {
+          slotNumber: slot.slotNumber,
+          tankName: slot.tankName,
+          sensorType: slot.sensorType,
+          capacityLiters: slot.capacityLiters,
+          levelPercent: floatPct,
+          currentLiters: Math.round((slot.capacityLiters * floatPct) / 100),
+          metricLabel: `Switch: ${state}`,
+          status: basePercent >= 78 ? 'Full' : basePercent <= 30 ? 'Low' : 'Normal',
+          isSimulated: true,
+          settings: slot.settings ?? this.defaultSlotSettings(slot.sensorType),
+          updatedAt: new Date().toISOString(),
+        };
+      }
+
+      const currentLiters = Math.round((slot.capacityLiters * basePercent) / 100);
+      const metricLabel =
+        slot.sensorType === 'Ultrasonic'
+          ? `Distance: ${Math.round((100 - basePercent) * 2.5)} cm`
+          : `Pressure: ${(basePercent * 0.0045).toFixed(2)} bar`;
+
+      return {
+        slotNumber: slot.slotNumber,
+        tankName: slot.tankName,
+        sensorType: slot.sensorType,
+        capacityLiters: slot.capacityLiters,
+        levelPercent: basePercent,
+        currentLiters,
+        metricLabel,
+        status: basePercent >= 85 ? 'Full' : basePercent <= 25 ? 'Low' : 'Normal',
+        isSimulated: true,
+        settings: slot.settings ?? this.defaultSlotSettings(slot.sensorType),
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+    return {
+      device: dev,
+      simulationMode: comm.simulationMode,
+      connectionStatus: dev.connectionStatus,
+      connectedSlotCount: connectedSlots.length,
+      totalSlots: 8,
+      tanks,
+    };
+  }
+
+  async updateSlotSettings(
+    user: AuthUser,
+    id: string,
+    slotNumber: number,
+    dto: Partial<TankSensorSettings>,
+  ) {
+    if (!Number.isInteger(slotNumber) || slotNumber < 1 || slotNumber > 8) {
+      throw new BadRequestException('slotNumber must be between 1 and 8');
+    }
+    const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!existing) throw new NotFoundException('Device not found');
+
+    const tower = await this.towerRepo.findOne({ where: { id: existing.towerId } });
+    const soc = tower
+      ? await this.socRepo.findOne({ where: { id: tower.societyId } })
+      : null;
+    if (soc) {
+      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    }
+
+    const slots = this.normalizeSensorSlots(existing.sensorSlots);
+    const target = slots.find((s) => s.slotNumber === slotNumber);
+    if (!target) throw new NotFoundException('Slot not found');
+
+    const codeToType: Record<number, SensorType | null> = {
+      0: null,
+      1: 'Ultrasonic',
+      2: 'Hydrostatic',
+      3: 'Float',
+    };
+    if (dto.sensorTypeCode !== undefined && dto.sensorTypeCode in codeToType) {
+      const mapped = codeToType[Number(dto.sensorTypeCode)];
+      target.sensorType = mapped;
+      target.connected = mapped !== null;
+    }
+
+    target.settings = this.normalizeSlotSettings(
+      { ...(target.settings ?? this.defaultSlotSettings(target.sensorType)), ...dto },
+      target.sensorType,
+    );
+
+    const prev = { ...existing };
+    existing.sensorSlots = slots;
+    existing.holdingRegisters = this.ensureRegisterBank(
+      existing.holdingRegisters,
+      slots,
+    );
+    existing.updatedBy = user.username;
+    const saved = await this.repo.save(existing);
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'UPDATE',
+      entityType: 'device_slot_settings',
+      entityId: saved.id,
+      distributorId: soc?.distributorId,
+      organisationId: soc?.organisationId,
+      societyId: soc?.id,
+      previousValues: prev,
+      updatedValues: { slotNumber, settings: target.settings },
+    });
+
+    return target;
+  }
+
+  async getRegistersDebug(user: AuthUser, id: string) {
+    const dev = await this.findOne(user, id);
+    const comm = this.communicationService.getStatusSummary();
+    const slots = this.normalizeSensorSlots(dev.sensorSlots);
+    const regs = this.ensureRegisterBank(dev.holdingRegisters, slots);
+
+    if (comm.simulationMode) {
+      const nowSec = Date.now() / 1000;
+      const idSeed = id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+
+      for (const s of slots) {
+        if (!s.connected) continue;
+        const idx = s.slotNumber - 1;
+        const liveBase = 151 + idx * 10;
+        const phase = (idSeed % 37) * 0.3 + s.slotNumber * 0.95;
+        const wave = Math.sin(nowSec / 6 + phase);
+        const pct = Math.round(52 + wave * 38); // 14..90
+        const tankHeight = s.settings?.tankHeightCm ?? 300;
+        const levelCm = Math.round((tankHeight * pct) / 100);
+        const distCm = Math.max(0, tankHeight - levelCm);
+        const mA = Math.round(400 + (pct / 100) * 1600); // 4.00..20.00 mA * 100
+
+        regs[liveBase + 0] = mA; // SENSOR{i}_VALUE1
+        regs[liveBase + 1] = 0; // SENSOR{i}_FAULT
+        regs[liveBase + 2] = 1; // SENSOR{i}_CONNECT
+        regs[liveBase + 3] = distCm; // Distance{i}
+        regs[liveBase + 4] = levelCm; // Water_level_CM_{i}
+        regs[liveBase + 5] = pct; // Water_level_PCT_{i}
+        regs[liveBase + 7] = pct <= (s.settings?.lowerLevel ?? 50) ? 1 : 0; // RELAY_ON_OFF_STATUS_{i}
+
+        if (s.slotNumber <= 4) {
+          regs[100 + s.slotNumber] = mA; // SENSOR_mA_VALUE1..4
+          regs[35 + s.slotNumber] = Math.round((pct / 100) * 4095); // AIN1..4
+          regs[31 + s.slotNumber] = regs[liveBase + 7]; // RL_1..4
+        }
+      }
+    }
+
+    return {
+      device: dev,
+      simulationMode: comm.simulationMode,
+      connectionStatus: dev.connectionStatus,
+      totalRegisters: 1000,
+      registers: regs,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  async updateRegisterValue(
+    user: AuthUser,
+    id: string,
+    address: number,
+    rawValue: unknown,
+  ) {
+    if (!Number.isInteger(address) || address < 0 || address >= 1000) {
+      throw new BadRequestException('Register address must be between 0 and 999');
+    }
+    const val = Number(rawValue);
+    if (!Number.isFinite(val)) {
+      throw new BadRequestException('Register value must be a finite number');
+    }
+    const intVal = Math.trunc(val);
+
+    const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!existing) throw new NotFoundException('Device not found');
+
+    const tower = await this.towerRepo.findOne({ where: { id: existing.towerId } });
+    const soc = tower
+      ? await this.socRepo.findOne({ where: { id: tower.societyId } })
+      : null;
+    if (soc) {
+      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    }
+
+    const slots = this.normalizeSensorSlots(existing.sensorSlots);
+    const regs = this.ensureRegisterBank(existing.holdingRegisters, slots);
+    const prevVal = regs[address];
+    regs[address] = intVal;
+
+    // Sync Settings Sensor 1..8 (251..327) back into sensorSlots if edited directly
+    for (let i = 0; i < 8; i++) {
+      const setBase = 251 + i * 10;
+      if (address >= setBase && address <= setBase + 6) {
+        const s = slots[i];
+        const st = s.settings ?? this.defaultSlotSettings(s.sensorType);
+        const offset = address - setBase;
+        if (offset === 0) st.tankHeightCm = intVal;
+        if (offset === 1) st.lowerLevel = intVal;
+        if (offset === 2) st.upperLevel = intVal;
+        if (offset === 3) st.sensorToTankHeightCm = intVal;
+        if (offset === 4) st.relayControlMode = intVal;
+        if (offset === 5) {
+          st.sensorTypeCode = intVal;
+          const codeToType: Record<number, SensorType | null> = {
+            0: null,
+            1: 'Ultrasonic',
+            2: 'Hydrostatic',
+            3: 'Float',
+          };
+          if (intVal in codeToType) {
+            s.sensorType = codeToType[intVal];
+            s.connected = s.sensorType !== null;
+          }
+        }
+        if (offset === 6) st.sensorMaxLimitCm = intVal;
+        s.settings = st;
+      }
+    }
+
+    existing.sensorSlots = slots;
+    existing.holdingRegisters = regs;
+    existing.updatedBy = user.username;
+    await this.repo.save(existing);
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'UPDATE',
+      entityType: 'device_register',
+      entityId: existing.id,
+      distributorId: soc?.distributorId,
+      organisationId: soc?.organisationId,
+      societyId: soc?.id,
+      previousValues: { address, value: prevVal },
+      updatedValues: { address, value: intVal },
+    });
+
+    return { address, value: intVal };
+  }
+
+  async remove(user: AuthUser, id: string) {
+    const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!existing) throw new NotFoundException('Device not found');
+
+    const tower = await this.towerRepo.findOne({ where: { id: existing.towerId } });
+    const soc = tower
+      ? await this.socRepo.findOne({ where: { id: tower.societyId } })
+      : null;
+    if (soc) {
+      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    }
+
+    const prev = { ...existing };
+    existing.deletedAt = new Date();
+    existing.isEnabled = false;
+    existing.updatedBy = user.username;
+    await this.repo.save(existing);
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'DELETE',
+      entityType: 'device',
+      entityId: existing.id,
+      distributorId: soc?.distributorId,
+      organisationId: soc?.organisationId,
+      societyId: soc?.id,
+      previousValues: prev,
+    });
+
+    return { deleted: true, id: existing.id };
   }
 }

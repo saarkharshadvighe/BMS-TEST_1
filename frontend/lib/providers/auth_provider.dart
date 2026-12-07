@@ -25,6 +25,18 @@ class AuthProvider extends ChangeNotifier {
   bool get isSuperAdmin =>
       assignments.any((a) => a['role'] == 'super_admin');
 
+  String? get assignedTowerId {
+    for (final a in assignments) {
+      if (a is Map && a['towerId'] != null) {
+        return a['towerId'].toString();
+      }
+    }
+    return null;
+  }
+
+  bool get isTowerViewer =>
+      !isSuperAdmin && primaryRole == 'viewer' && assignedTowerId != null;
+
   Future<void> tryRestoreSession() async {
     final prefs = await SharedPreferences.getInstance();
     final savedToken = prefs.getString('saark_token');

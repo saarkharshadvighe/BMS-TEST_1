@@ -24,7 +24,7 @@ export class SeedService implements OnApplicationBootstrap {
     @InjectRepository(Role) private readonly roleRepo: Repository<Role>,
     @InjectRepository(UserRoleAssignment)
     private readonly assignmentRepo: Repository<UserRoleAssignment>,
-  ) {}
+  ) { }
 
   async onApplicationBootstrap() {
     for (const roleName of Object.values(RoleName)) {
@@ -139,7 +139,7 @@ export class SeedService implements OnApplicationBootstrap {
           towerId: towerA.id,
           name: 'Water Level Sensor',
           deviceType: 'Ultrasonic Level Sensor',
-          masterAddress: 'MC-001',
+          macAddress: 'MC-001',
           slaveAddress: 'SLV-01',
           fetchingInterval: 30,
           fetchingIntervalUnit: 'seconds',
@@ -148,6 +148,16 @@ export class SeedService implements OnApplicationBootstrap {
           description: 'Overhead tank water level monitor',
           configStatus: 'Configured',
           connectionStatus: 'Not Connected',
+          sensorSlots: [
+            { slotNumber: 1, connected: true, sensorType: 'Ultrasonic', tankName: 'Overhead Tank 1', capacityLiters: 10000 },
+            { slotNumber: 2, connected: false, sensorType: null, tankName: 'Tank 2', capacityLiters: 10000 },
+            { slotNumber: 3, connected: false, sensorType: null, tankName: 'Tank 3', capacityLiters: 10000 },
+            { slotNumber: 4, connected: false, sensorType: null, tankName: 'Tank 4', capacityLiters: 10000 },
+            { slotNumber: 5, connected: false, sensorType: null, tankName: 'Tank 5', capacityLiters: 10000 },
+            { slotNumber: 6, connected: false, sensorType: null, tankName: 'Tank 6', capacityLiters: 10000 },
+            { slotNumber: 7, connected: false, sensorType: null, tankName: 'Tank 7', capacityLiters: 10000 },
+            { slotNumber: 8, connected: false, sensorType: null, tankName: 'Tank 8', capacityLiters: 10000 },
+          ],
           isEnabled: true,
           createdBy: 'system',
           updatedBy: 'system',

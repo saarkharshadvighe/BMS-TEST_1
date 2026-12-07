@@ -8,7 +8,9 @@ import '../screens/devices_screen.dart';
 import '../screens/towers_screen.dart';
 import '../screens/residents_screen.dart';
 import '../screens/audit_logs_screen.dart';
+import '../screens/broker_settings_screen.dart';
 import '../screens/settings_screen.dart';
+import '../screens/tower_tank_viewer_screen.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -27,6 +29,7 @@ class _AppShellState extends State<AppShell> {
     (Icons.apartment_outlined, 'Towers & Flats'),
     (Icons.people_outline, 'Residents'),
     (Icons.sensors_outlined, 'Device Management'),
+    (Icons.router_outlined, 'Device & Broker'),
     (Icons.history_outlined, 'Activity Logs'),
     (Icons.settings_outlined, 'Settings'),
   ];
@@ -37,7 +40,7 @@ class _AppShellState extends State<AppShell> {
         return DashboardScreen(onNavigate: (i) => setState(() => _selectedIndex = i));
       case 1:
         return HierarchyExplorerScreen(
-          onOpenSettings: () => setState(() => _selectedIndex = 6),
+          onOpenSettings: () => setState(() => _selectedIndex = 7),
         );
       case 2:
         return const TowersScreen();
@@ -46,8 +49,10 @@ class _AppShellState extends State<AppShell> {
       case 4:
         return const DevicesScreen();
       case 5:
-        return const AuditLogsScreen();
+        return const BrokerSettingsScreen();
       case 6:
+        return const AuditLogsScreen();
+      case 7:
         return const SettingsScreen();
       default:
         return DashboardScreen(onNavigate: (i) => setState(() => _selectedIndex = i));
@@ -59,40 +64,76 @@ class _AppShellState extends State<AppShell> {
     final auth = context.watch<AuthProvider>();
     final theme = context.watch<ThemeProvider>();
     final isDesktop = MediaQuery.of(context).size.width >= 900;
+    final isTowerOnly = auth.isTowerViewer;
 
     return Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
+        titleSpacing: isDesktop ? 16 : 4,
         title: Row(
           children: [
             const Icon(Icons.apartment_rounded, color: Color(0xFF14B8A6), size: 22),
-            const SizedBox(width: 10),
-            Text(theme.brandName,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                theme.brandName,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: isDesktop ? 18 : 15,
+                ),
+              ),
+            ),
           ],
         ),
         actions: [
-          Chip(
-            label: Text(auth.primaryRole.replaceAll('_', ' ').toUpperCase(),
-                style: const TextStyle(fontSize: 11, color: Colors.white)),
-            backgroundColor: const Color(0xFF0D9488),
-            side: BorderSide.none,
-          ),
-          const SizedBox(width: 8),
+          if (isDesktop) ...[
+            Chip(
+              label: Text(
+                  isTowerOnly
+                      ? 'TOWER VIEWER'
+                      : auth.primaryRole.replaceAll('_', ' ').toUpperCase(),
+                  style: const TextStyle(fontSize: 11, color: Colors.white)),
+              backgroundColor: const Color(0xFF0D9488),
+              side: BorderSide.none,
+            ),
+            const SizedBox(width: 8),
+          ] else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0D9488),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                isTowerOnly
+                    ? 'TOWER'
+                    : auth.primaryRole
+                        .replaceAll('_', ' ')
+                        .split(' ')
+                        .map((w) => w.isNotEmpty ? w[0].toUpperCase() : '')
+                        .join(),
+                style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white),
+              ),
+            ),
           IconButton(
-            icon: Icon(theme.isDark ? Icons.light_mode : Icons.dark_mode),
+            icon: Icon(theme.isDark ? Icons.light_mode : Icons.dark_mode,
+                size: isDesktop ? 22 : 20),
             onPressed: theme.toggleTheme,
             tooltip: 'Toggle Theme',
           ),
           IconButton(
-            icon: const Icon(Icons.logout),
+            icon: Icon(Icons.logout, size: isDesktop ? 22 : 20),
             onPressed: auth.logout,
             tooltip: 'Logout',
           ),
         ],
       ),
-      drawer: isDesktop
+      drawer: (isDesktop || isTowerOnly)
           ? null
           : Drawer(
               child: ListView(
@@ -115,7 +156,9 @@ class _AppShellState extends State<AppShell> {
                 ],
               ),
             ),
-      body: Row(
+      body: isTowerOnly
+          ? TowerTankViewerScreen(towerId: auth.assignedTowerId!)
+          : Row(
         children: [
           if (isDesktop)
             Container(

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -8,7 +9,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { DevicesService } from './devices.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -23,6 +24,8 @@ import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorat
 export class DevicesController {
   constructor(private readonly service: DevicesService) {}
 
+  @ApiQuery({ name: 'towerId', required: false, description: 'Filter by Tower UUID' })
+  @ApiQuery({ name: 'search', required: false, description: 'Search by name, MAC, or slave address' })
   @Get()
   findAll(
     @CurrentUser() user: AuthUser,
@@ -35,6 +38,48 @@ export class DevicesController {
   @Get(':id')
   findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.findOne(user, id);
+  }
+
+  @Get(':id/tanks')
+  getTanks(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.getTanksDashboard(user, id);
+  }
+
+  @Get(':id/registers')
+  getRegisters(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.getRegistersDebug(user, id);
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+  )
+  @Patch(':id/registers/:address')
+  updateRegister(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Param('address') address: string,
+    @Body() dto: { value: number },
+  ) {
+    return this.service.updateRegisterValue(user, id, Number(address), dto?.value);
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+  )
+  @Patch(':id/slots/:slotNumber/settings')
+  updateSlotSettings(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Param('slotNumber') slotNumber: string,
+    @Body() dto: any,
+  ) {
+    return this.service.updateSlotSettings(user, id, Number(slotNumber), dto);
   }
 
   @Roles(
@@ -57,5 +102,16 @@ export class DevicesController {
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
     return this.service.update(user, id, dto);
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+  )
+  @Delete(':id')
+  remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.remove(user, id);
   }
 }

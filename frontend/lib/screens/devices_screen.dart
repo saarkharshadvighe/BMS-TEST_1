@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/modbus_controller_dialog.dart';
 import '../widgets/status_badge.dart';
+import 'controller_tank_dashboard.dart';
+import 'register_debug_screen.dart';
 
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key});
@@ -11,10 +14,15 @@ class DevicesScreen extends StatefulWidget {
 }
 
 class _DevicesScreenState extends State<DevicesScreen> {
-  List<dynamic> _items = [];
+  List<dynamic> _societies = [];
   List<dynamic> _towers = [];
+  List<dynamic> _devices = [];
   bool _loading = true;
-  String? _selectedTowerId;
+
+  String? _selectedSocietyFilterId;
+  Map<String, dynamic>? _activeTower;
+  Map<String, dynamic>? _activeController;
+  Map<String, dynamic>? _debugController;
 
   @override
   void initState() {
@@ -26,48 +34,122 @@ class _DevicesScreenState extends State<DevicesScreen> {
     setState(() => _loading = true);
     try {
       final api = context.read<AuthProvider>().api;
-      final towers = await api.get('/towers');
-      final q = _selectedTowerId != null ? '?towerId=$_selectedTowerId' : '';
-      final devs = await api.get('/devices$q');
+      final results = await Future.wait([
+        api.get('/societies'),
+        api.get('/towers'),
+        api.get('/devices'),
+      ]);
+      if (!mounted) return;
       setState(() {
-        _towers = List<dynamic>.from(towers);
-        _items = List<dynamic>.from(devs);
+        _societies = List<dynamic>.from(results[0]);
+        _towers = List<dynamic>.from(results[1]);
+        _devices = List<dynamic>.from(results[2]);
       });
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  List<Map<String, dynamic>> _connectedSlotsOf(Map<String, dynamic> device) {
+    final raw = device['sensorSlots'];
+    if (raw is! List) return [];
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .where((s) => s['connected'] == true && s['sensorType'] != null)
+        .toList();
+  }
+
+  Future<void> _confirmDeleteDevice(Map<String, dynamic> d) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Controller / Device'),
+        content: Text(
+          'Are you sure you want to delete "${d['name']}"? This will remove the controller and its sensor tank configuration.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await context.read<AuthProvider>().api.delete('/devices/${d['id']}');
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Deleted "${d['name']}"')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
     }
   }
 
   Future<void> _openDetails(String deviceId) async {
     final d = await context.read<AuthProvider>().api.get('/devices/$deviceId');
     if (!mounted) return;
+    final connectedSlots = _connectedSlotsOf(Map<String, dynamic>.from(d));
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(d['name'] ?? 'Device Details'),
-        content: SizedBox(
-          width: 460,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _detailRow('Device ID', d['id']),
-              _detailRow('Distributor', d['distributorName']),
-              _detailRow('Organisation', d['organisationName']),
-              _detailRow('Society', d['societyName']),
-              _detailRow('Tower', d['towerName']),
-              const Divider(),
-              _detailRow('MAC Address', d['macAddress'] ?? d['masterAddress']),
-              _detailRow('Slave Address', d['slaveAddress']),
-              _detailRow('Fetching Interval',
-                  '${d['fetchingInterval']} ${d['fetchingIntervalUnit']}'),
-              _detailRow('Data Address', d['dataAddress']),
-              _detailRow('Register Count', '${d['registerCount']}'),
-              const Divider(),
-              _detailRow('Configuration Status', d['configStatus']),
-              _detailRow('Connection Status', d['connectionStatus']),
-              _detailRow('Created By', d['createdBy']),
-            ],
+        title: Text(d['name'] ?? 'Controller Details'),
+        content: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(ctx).size.width * 0.92 < 480
+                ? MediaQuery.of(ctx).size.width * 0.92
+                : 480,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _detailRow('Device ID', d['id']),
+                _detailRow('Distributor', d['distributorName']),
+                _detailRow('Organisation', d['organisationName']),
+                _detailRow('Society', d['societyName']),
+                _detailRow('Tower', d['towerName']),
+                const Divider(),
+                _detailRow('MAC ID', d['macAddress'] ?? d['masterAddress']),
+                _detailRow('Slave Address', d['slaveAddress']),
+                _detailRow('Fetching Interval',
+                    '${d['fetchingInterval']} ${d['fetchingIntervalUnit']}'),
+                _detailRow('Data Address', d['dataAddress']),
+                _detailRow('Register Count', '${d['registerCount']}'),
+                const Divider(),
+                _detailRow('Configuration Status', d['configStatus']),
+                _detailRow('Connection Status', d['connectionStatus']),
+                _detailRow('Connected Sensors', '${connectedSlots.length} / 8'),
+                if (connectedSlots.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: connectedSlots
+                        .map((s) => Chip(
+                              label: Text(
+                                'Slot ${s['slotNumber']}: ${s['sensorType']} (${s['tankName']})',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ))
+                        .toList(),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
         actions: [
@@ -87,212 +169,79 @@ class _DevicesScreenState extends State<DevicesScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-          Flexible(child: Text('${value ?? '-'}', overflow: TextOverflow.ellipsis)),
+          Flexible(
+              child: Text('${value ?? '-'}', overflow: TextOverflow.ellipsis)),
         ],
       ),
     );
   }
 
-  Future<void> _openForm([Map<String, dynamic>? existing]) async {
-    final formKey = GlobalKey<FormState>();
-    String? towerId = existing?['towerId'] ??
-        _selectedTowerId ??
+  Future<void> _openForm(
+      [Map<String, dynamic>? existing, String? presetTowerId]) async {
+    final String? towerId = existing?['towerId'] ??
+        presetTowerId ??
+        _activeTower?['id'] ??
         (_towers.isNotEmpty ? _towers.first['id'] : null);
-    final name = TextEditingController(text: existing?['name'] ?? '');
-    final deviceType = TextEditingController(text: existing?['deviceType'] ?? '');
-    final masterAddr = TextEditingController(
-        text: existing?['macAddress'] ?? existing?['masterAddress'] ?? '');
-    final slaveAddr = TextEditingController(text: existing?['slaveAddress'] ?? '');
-    final interval = TextEditingController(
-        text: (existing?['fetchingInterval'] ?? 30).toString());
-    String intervalUnit = existing?['fetchingIntervalUnit'] ?? 'seconds';
-    final dataAddr = TextEditingController(text: existing?['dataAddress'] ?? '');
-    final regCount =
-        TextEditingController(text: (existing?['registerCount'] ?? 2).toString());
-    final desc = TextEditingController(text: existing?['description'] ?? '');
-    bool isEnabled = existing?['isEnabled'] ?? true;
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: Text(existing == null ? 'Add Device' : 'Edit Device Configuration'),
-          content: SizedBox(
-            width: 500,
-            child: SingleChildScrollView(
-              child: Form(
-                key: formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DropdownButtonFormField<String>(
-                      value: towerId,
-                      decoration: const InputDecoration(labelText: 'Parent Tower *'),
-                      items: _towers
-                          .map((t) => DropdownMenuItem<String>(
-                                value: t['id'],
-                                child: Text(t['name']),
-                              ))
-                          .toList(),
-                      onChanged: (v) => setDlgState(() => towerId = v),
-                      validator: (v) => v == null ? 'Required' : null,
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: name,
-                      decoration: const InputDecoration(
-                        labelText: '1. Device Name *',
-                        helperText: 'Human-readable name of the device',
-                      ),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: masterAddr,
-                      decoration: const InputDecoration(
-                        labelText: '2. MAC Address * (AA:BB:CC:DD:EE:FF)',
-                        helperText: 'Identifier or address of the master controller',
-                      ),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: slaveAddr,
-                      decoration: const InputDecoration(
-                        labelText: '3. Slave Address *',
-                        helperText: 'Address of the slave controller',
-                      ),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: interval,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '4. Fetching Interval *',
-                              helperText: 'Polling frequency',
-                            ),
-                            validator: (v) => (int.tryParse(v ?? '') ?? 0) <= 0
-                                ? 'Must be > 0'
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: intervalUnit,
-                            decoration: const InputDecoration(labelText: 'Unit'),
-                            items: const [
-                              DropdownMenuItem(value: 'seconds', child: Text('Seconds')),
-                              DropdownMenuItem(
-                                  value: 'milliseconds', child: Text('Milliseconds')),
-                            ],
-                            onChanged: (v) =>
-                                setDlgState(() => intervalUnit = v ?? 'seconds'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: dataAddr,
-                            decoration: const InputDecoration(
-                              labelText: '5. Data Address *',
-                              helperText: 'Starting register address',
-                            ),
-                            validator: (v) =>
-                                (v == null || v.isEmpty) ? 'Required' : null,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: regCount,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: '6. Register Count *',
-                              helperText: 'Consecutive registers',
-                            ),
-                            validator: (v) => (int.tryParse(v ?? '') ?? 0) <= 0
-                                ? 'Must be > 0'
-                                : null,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: deviceType,
-                      decoration: const InputDecoration(labelText: 'Device Type'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: desc,
-                      decoration: const InputDecoration(labelText: 'Description'),
-                    ),
-                    SwitchListTile(
-                      title: const Text('Is Enabled'),
-                      value: isEnabled,
-                      onChanged: (v) => setDlgState(() => isEnabled = v),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                final body = {
-                  'towerId': towerId,
-                  'name': name.text.trim(),
-                  'deviceType': deviceType.text.trim(),
-                  'macAddress': masterAddr.text.trim(),
-                  'slaveAddress': slaveAddr.text.trim(),
-                  'fetchingInterval': int.parse(interval.text.trim()),
-                  'fetchingIntervalUnit': intervalUnit,
-                  'dataAddress': dataAddr.text.trim(),
-                  'registerCount': int.parse(regCount.text.trim()),
-                  'description': desc.text.trim(),
-                  'isEnabled': isEnabled,
-                };
-                try {
-                  final api = context.read<AuthProvider>().api;
-                  if (existing == null) {
-                    await api.post('/devices', body);
-                  } else {
-                    await api.patch('/devices/${existing['id']}', body);
-                  }
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  _load();
-                } catch (e) {
-                  if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx)
-                        .showSnackBar(SnackBar(content: Text(e.toString())));
-                  }
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
+    if (towerId == null) return;
+    final ok = await showModbusControllerDialog(
+      context,
+      towerId: towerId,
+      existing: existing,
     );
+    if (ok && mounted) {
+      await _load();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_debugController != null) {
+      return RegisterDebugScreen(
+        deviceId: _debugController!['id'],
+        deviceName: (_debugController!['name'] ?? 'Controller').toString(),
+        onBack: () {
+          setState(() => _debugController = null);
+          _load();
+        },
+      );
+    }
+
+    // Level 3: Controller Real-Time Tank Dashboard
+    if (_activeController != null) {
+      final socName = _societies.cast<Map<String, dynamic>?>().firstWhere(
+            (s) => s?['id'] == _activeTower?['societyId'],
+            orElse: () => null,
+          )?['name'];
+      return ControllerTankDashboard(
+        deviceId: _activeController!['id'],
+        societyName: socName?.toString(),
+        towerName: _activeTower?['name']?.toString(),
+        onBack: () {
+          setState(() => _activeController = null);
+          _load();
+        },
+        onEditDevice: (dev) => _openForm(dev),
+      );
+    }
+
+    // Level 2: Tower's Connected Controllers / Devices
+    if (_activeTower != null) {
+      return _buildTowerControllersView();
+    }
+
+    // Level 1: Societies & Tower Cards
+    return _buildSocietyTowersView();
+  }
+
+  Widget _buildSocietyTowersView() {
+    final filteredSocieties = _selectedSocietyFilterId == null
+        ? _societies
+        : _societies.where((s) => s['id'] == _selectedSocietyFilterId).toList();
+
     return Column(
       children: [
         Padding(
@@ -301,60 +250,405 @@ class _DevicesScreenState extends State<DevicesScreen> {
             children: [
               Expanded(
                 child: DropdownButtonFormField<String>(
-                  value: _selectedTowerId,
-                  decoration: const InputDecoration(labelText: 'Filter by Tower'),
+                  initialValue: _selectedSocietyFilterId,
+                  decoration:
+                      const InputDecoration(labelText: 'Filter by Society'),
                   items: [
-                    const DropdownMenuItem(value: null, child: Text('All Towers')),
-                    ..._towers.map((t) => DropdownMenuItem<String>(
-                          value: t['id'],
-                          child: Text(t['name']),
+                    const DropdownMenuItem(
+                        value: null, child: Text('All Societies')),
+                    ..._societies.map((s) => DropdownMenuItem<String>(
+                          value: s['id'],
+                          child: Text(s['name'] ?? ''),
                         )),
                   ],
-                  onChanged: (v) {
-                    _selectedTowerId = v;
-                    _load();
-                  },
+                  onChanged: (v) =>
+                      setState(() => _selectedSocietyFilterId = v),
                 ),
-              ),
-              const SizedBox(width: 12),
-              FilledButton.icon(
-                onPressed: _towers.isEmpty ? null : () => _openForm(),
-                icon: const Icon(Icons.add),
-                label: const Text('Add Device'),
               ),
             ],
           ),
         ),
         Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
+          child: filteredSocieties.isEmpty
+              ? const Center(child: Text('No societies or towers found.'))
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  itemCount: filteredSocieties.length,
+                  itemBuilder: (ctx, idx) {
+                    final soc =
+                        Map<String, dynamic>.from(filteredSocieties[idx]);
+                    final socTowers = _towers
+                        .where((t) => t['societyId'] == soc['id'])
+                        .map((t) => Map<String, dynamic>.from(t))
+                        .toList();
+                    final totalSocDevices = _devices
+                        .where((d) =>
+                            socTowers.any((t) => t['id'] == d['towerId']))
+                        .length;
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Wrap(
+                            spacing: 10,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.apartment, size: 22),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      soc['name'] ?? 'Society',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleLarge
+                                          ?.copyWith(fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Chip(
+                                label: Text(
+                                    '${socTowers.length} Tower(s) • $totalSocDevices Controller(s)'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (socTowers.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 16),
+                            child: Text('No towers in this society yet.',
+                                style: TextStyle(color: Colors.grey)),
+                          )
+                        else
+                          LayoutBuilder(
+                            builder: (ctx, constraints) {
+                              final w = constraints.maxWidth;
+                              final cols = w > 1100
+                                  ? 4
+                                  : w > 760
+                                      ? 3
+                                      : w > 480
+                                          ? 2
+                                          : 1;
+                              return GridView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: cols,
+                                  mainAxisSpacing: 12,
+                                  crossAxisSpacing: 12,
+                                  childAspectRatio: 1.55,
+                                ),
+                                itemCount: socTowers.length,
+                                itemBuilder: (ctx, tIdx) {
+                                  final tower = socTowers[tIdx];
+                                  final towerDevices = _devices
+                                      .where((d) => d['towerId'] == tower['id'])
+                                      .map((d) => Map<String, dynamic>.from(d))
+                                      .toList();
+                                  final totalTanks = towerDevices.fold<int>(
+                                    0,
+                                    (sum, d) =>
+                                        sum + _connectedSlotsOf(d).length,
+                                  );
+
+                                  return Card(
+                                    elevation: 2,
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      onTap: () =>
+                                          setState(() => _activeTower = tower),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(16),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                CircleAvatar(
+                                                  backgroundColor:
+                                                      Theme.of(context)
+                                                          .colorScheme
+                                                          .primary
+                                                          .withValues(
+                                                              alpha: 0.12),
+                                                  child: Icon(
+                                                    Icons.domain,
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .primary,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Text(
+                                                        tower['name'] ?? '',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                        style: const TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          fontSize: 16,
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        'Code: ${tower['code'] ?? '-'} • ${tower['floors'] ?? 0} Floors',
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .bodySmall,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                const Icon(Icons.chevron_right),
+                                              ],
+                                            ),
+                                            Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment
+                                                      .spaceBetween,
+                                              children: [
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 5),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.teal
+                                                        .withValues(
+                                                            alpha: 0.12),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            10),
+                                                  ),
+                                                  child: Text(
+                                                    '${towerDevices.length} Controller(s)',
+                                                    style: const TextStyle(
+                                                      color: Colors.teal,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      fontSize: 12,
+                                                    ),
+                                                  ),
+                                                ),
+                                                Text(
+                                                  '$totalTanks Tank(s)',
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              );
+                            },
+                          ),
+                        const SizedBox(height: 16),
+                      ],
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTowerControllersView() {
+    final tower = _activeTower!;
+    final socName = _societies.cast<Map<String, dynamic>?>().firstWhere(
+          (s) => s?['id'] == tower['societyId'],
+          orElse: () => null,
+        )?['name'];
+    final towerDevices = _devices
+        .where((d) => d['towerId'] == tower['id'])
+        .map((d) => Map<String, dynamic>.from(d))
+        .toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => setState(() => _activeTower = null),
+                icon: const Icon(Icons.arrow_back, size: 18),
+                label: const Text('All Towers'),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${tower['name']} — Connected Controllers (${towerDevices.length})',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(fontWeight: FontWeight.bold),
+                    ),
+                    if (socName != null)
+                      Text(socName.toString(),
+                          style: Theme.of(context).textTheme.bodySmall),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: towerDevices.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.devices_other,
+                          size: 56, color: Colors.grey),
+                      const SizedBox(height: 12),
+                      Text(
+                        'No controllers connected to ${tower['name']} yet.',
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 6),
+                      const Text(
+                        'Register new devices/controllers under this tower in Hierarchy Explorer.',
+                        style: TextStyle(color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                )
               : ListView.builder(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: _items.length,
+                  itemCount: towerDevices.length,
                   itemBuilder: (ctx, i) {
-                    final d = Map<String, dynamic>.from(_items[i]);
+                    final d = towerDevices[i];
+                    final connectedSlots = _connectedSlotsOf(d);
                     return Card(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      child: ListTile(
-                        onTap: () => _openDetails(d['id']),
-                        leading: const CircleAvatar(
-                          backgroundColor: Color(0xFFD97706),
-                          child: Icon(Icons.sensors, color: Colors.white),
-                        ),
-                        title: Text(d['name'] ?? '',
-                            style: const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text(
-                            'MAC: ${d['macAddress'] ?? d['masterAddress']} • Slave: ${d['slaveAddress']} • Addr: ${d['dataAddress']} (${d['registerCount']} regs)'),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            StatusBadge.connection(
-                                d['connectionStatus'] ?? 'Not Connected'),
-                            IconButton(
-                              icon: const Icon(Icons.edit_outlined),
-                              onPressed: () => _openForm(d),
-                            ),
-                          ],
+                      margin: const EdgeInsets.only(bottom: 12),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => setState(() => _activeController = d),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const CircleAvatar(
+                                    backgroundColor: Color(0xFF0D9488),
+                                    child: Icon(Icons.developer_board,
+                                        color: Colors.white),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          d['name'] ?? '',
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 16),
+                                        ),
+                                        Text(
+                                          'MAC: ${d['macAddress']} • Slave: ${d['slaveAddress']} • Addr: ${d['dataAddress']} (${d['registerCount']} regs)',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  StatusBadge.connection(
+                                      d['connectionStatus'] ?? 'Not Connected'),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Device Details',
+                                    icon: const Icon(Icons.info_outline),
+                                    onPressed: () => _openDetails(d['id']),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Edit Controller & 8 Slots',
+                                    icon: const Icon(Icons.edit_outlined),
+                                    onPressed: () => _openForm(d),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Delete Controller',
+                                    icon: const Icon(Icons.delete_outline,
+                                        color: Colors.redAccent),
+                                    onPressed: () => _confirmDeleteDevice(d),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: () =>
+                                        setState(() => _debugController = d),
+                                    icon: const Icon(Icons.bug_report_outlined,
+                                        size: 16),
+                                    label: const Text('Debug'),
+                                  ),
+                                  FilledButton.icon(
+                                    onPressed: () =>
+                                        setState(() => _activeController = d),
+                                    icon:
+                                        const Icon(Icons.water_drop, size: 16),
+                                    label: Text(
+                                        'Tank Dashboard (${connectedSlots.length})'),
+                                  ),
+                                ],
+                              ),
+                              if (connectedSlots.isNotEmpty) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: connectedSlots
+                                      .map((s) => Chip(
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            avatar: const Icon(Icons.sensors,
+                                                size: 14),
+                                            label: Text(
+                                              'S${s['slotNumber']}: ${s['sensorType']} • ${s['tankName']}',
+                                              style:
+                                                  const TextStyle(fontSize: 12),
+                                            ),
+                                          ))
+                                      .toList(),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       ),
                     );

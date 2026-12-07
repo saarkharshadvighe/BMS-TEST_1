@@ -72,4 +72,31 @@ export class ScopeHelper {
       throw new ForbiddenException('Access denied to this society');
     }
   }
+
+  static assertTowerAccess(
+    user: AuthUser,
+    towerId: string,
+    societyId?: string,
+    organisationId?: string,
+    distributorId?: string,
+  ): void {
+    if (this.isSuperAdmin(user)) return;
+    const ok = user.assignments.some(
+      (a) =>
+        (a.role === RoleName.DISTRIBUTOR_ADMIN &&
+          distributorId &&
+          a.distributorId === distributorId) ||
+        (a.role === RoleName.ORGANISATION_ADMIN &&
+          organisationId &&
+          a.organisationId === organisationId) ||
+        (a.role === RoleName.SOCIETY_ADMIN &&
+          societyId &&
+          a.societyId === societyId) ||
+        (a.towerId == null && societyId && a.societyId === societyId) ||
+        a.towerId === towerId,
+    );
+    if (!ok) {
+      throw new ForbiddenException('Access denied to this tower');
+    }
+  }
 }

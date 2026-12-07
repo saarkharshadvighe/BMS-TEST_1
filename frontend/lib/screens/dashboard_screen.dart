@@ -132,77 +132,133 @@ class _DashboardScreenState extends State<DashboardScreen> {
               children: [
                 // Welcome & Society Context Header
                 Container(
-                  padding: const EdgeInsets.all(20),
+                  padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
                     color: navy,
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: teal.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(Icons.location_city,
-                            color: teal, size: 28),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              selectedSoc?['name'] ?? 'SAARK BMS Control Centre',
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold),
+                  child: LayoutBuilder(
+                    builder: (ctx, c) {
+                      final isNarrow = c.maxWidth < 560;
+                      final headerRow = Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: teal.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(12),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Welcome, ${auth.user?['fullName'] ?? auth.user?['username'] ?? 'Admin'} • ${selectedSoc?['city'] ?? 'Multi-Tenant Platform'}',
-                              style: TextStyle(
-                                  color: Colors.grey.shade300, fontSize: 13),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (_societies.isNotEmpty)
-                        SizedBox(
-                          width: 220,
-                          child: DropdownButtonFormField<String>(
-                            value: _selectedSocietyId,
-                            dropdownColor: navy,
-                            style: const TextStyle(color: Colors.white),
-                            decoration: InputDecoration(
-                              labelText: 'Society Context',
-                              labelStyle: TextStyle(color: Colors.grey.shade300),
-                              isDense: true,
-                              enabledBorder: OutlineInputBorder(
-                                borderSide:
-                                    BorderSide(color: Colors.grey.shade700),
-                              ),
-                              focusedBorder: const OutlineInputBorder(
-                                borderSide: BorderSide(color: teal),
-                              ),
-                            ),
-                            items: [
-                              const DropdownMenuItem(
-                                  value: null, child: Text('All Societies')),
-                              ..._societies.map((s) => DropdownMenuItem<String>(
-                                    value: s['id'],
-                                    child: Text(s['name']),
-                                  )),
-                            ],
-                            onChanged: (v) {
-                              _selectedSocietyId = v;
-                              _load();
-                            },
+                            child: const Icon(Icons.location_city,
+                                color: teal, size: 28),
                           ),
-                        ),
-                    ],
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  selectedSoc?['name'] ??
+                                      'SAARK BMS Control Centre',
+                                  style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: isNarrow ? 17 : 20,
+                                      fontWeight: FontWeight.bold),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Welcome, ${auth.user?['fullName'] ?? auth.user?['username'] ?? 'Admin'} • ${selectedSoc?['city'] ?? 'Multi-Tenant Platform'}',
+                                  style: TextStyle(
+                                      color: Colors.grey.shade300,
+                                      fontSize: 13),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+
+                      final socDropdown = _societies.isEmpty
+                          ? const SizedBox.shrink()
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Society Context',
+                                  style: TextStyle(
+                                    color: Colors.grey.shade300,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1E293B),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border:
+                                        Border.all(color: Colors.grey.shade600),
+                                  ),
+                                  child: DropdownButtonHideUnderline(
+                                    child: DropdownButton<String?>(
+                                      value: _selectedSocietyId,
+                                      dropdownColor: const Color(0xFF1E293B),
+                                      iconEnabledColor: Colors.white70,
+                                      isExpanded: true,
+                                      style: const TextStyle(
+                                          color: Colors.white, fontSize: 14),
+                                      items: [
+                                        const DropdownMenuItem<String?>(
+                                            value: null,
+                                            child: Text('All Societies',
+                                                style: TextStyle(
+                                                    color: Colors.white))),
+                                        ..._societies.map((s) =>
+                                            DropdownMenuItem<String?>(
+                                              value: s['id']?.toString(),
+                                              child: Text(
+                                                s['name']?.toString() ?? '',
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                    color: Colors.white),
+                                              ),
+                                            )),
+                                      ],
+                                      onChanged: (v) {
+                                        _selectedSocietyId = v;
+                                        _load();
+                                      },
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+
+                      if (isNarrow) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            headerRow,
+                            if (_societies.isNotEmpty) ...[
+                              const SizedBox(height: 14),
+                              socDropdown,
+                            ],
+                          ],
+                        );
+                      }
+
+                      return Row(
+                        children: [
+                          Expanded(child: headerRow),
+                          if (_societies.isNotEmpty) ...[
+                            const SizedBox(width: 16),
+                            SizedBox(width: 220, child: socDropdown),
+                          ],
+                        ],
+                      );
+                    },
                   ),
                 ),
                 const SizedBox(height: 20),
@@ -220,7 +276,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     physics: const NeverScrollableScrollPhysics(),
                     crossAxisSpacing: 14,
                     mainAxisSpacing: 14,
-                    childAspectRatio: 2.3,
+                    childAspectRatio: c.maxWidth < 550 ? 1.5 : 2.3,
                     children: [
                       _kpiCard('Towers', '${_towers.length}', Icons.apartment,
                           const Color(0xFF7C3AED),
@@ -264,7 +320,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       label: const Text('Device Management'),
                     ),
                     OutlinedButton.icon(
-                      onPressed: () => widget.onNavigate(5),
+                      onPressed: () => widget.onNavigate(6),
                       icon: const Icon(Icons.history, size: 16),
                       label: const Text('View Activity Logs'),
                     ),

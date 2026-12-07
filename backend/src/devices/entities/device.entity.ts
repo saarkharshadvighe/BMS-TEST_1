@@ -2,6 +2,27 @@ import { Entity, Column, ManyToOne, JoinColumn } from 'typeorm';
 import { BaseAuditEntity } from '../../common/entities/base.entity';
 import { Tower } from '../../towers/entities/tower.entity';
 
+export type SensorType = 'Ultrasonic' | 'Hydrostatic' | 'Float';
+
+export interface TankSensorSettings {
+  tankHeightCm: number;
+  lowerLevel: number;
+  upperLevel: number;
+  sensorToTankHeightCm: number;
+  relayControlMode: number;
+  sensorTypeCode: number;
+  sensorMaxLimitCm: number;
+}
+
+export interface SensorSlotConfig {
+  slotNumber: number;
+  connected: boolean;
+  sensorType: SensorType | null;
+  tankName: string;
+  capacityLiters: number;
+  settings?: TankSensorSettings;
+}
+
 @Entity('devices')
 export class Device extends BaseAuditEntity {
   @Column({ name: 'tower_id' })
@@ -23,6 +44,9 @@ export class Device extends BaseAuditEntity {
   @Column({ name: 'master_address', nullable: true })
   masterAddress: string;
 
+  @Column({ name: 'topic_device_id', nullable: true })
+  topicDeviceId: string;
+
   @Column({ name: 'flat_id', nullable: true })
   flatId: string | null;
 
@@ -35,7 +59,7 @@ export class Device extends BaseAuditEntity {
   @Column({ name: 'fetching_interval', type: 'integer' })
   fetchingInterval: number;
 
-  @Column({ name: 'fetching_interval_unit', default: 'seconds' })
+  @Column({ name: 'fetching_interval_unit', default: 'milliseconds' })
   fetchingIntervalUnit: string;
 
   @Column({ name: 'data_address' })
@@ -43,6 +67,21 @@ export class Device extends BaseAuditEntity {
 
   @Column({ name: 'register_count', type: 'integer' })
   registerCount: number;
+
+  @Column({ type: 'integer', default: 9600 })
+  baudrate: number;
+
+  @Column({ name: 'data_bits', type: 'integer', default: 8 })
+  dataBits: number;
+
+  @Column({ type: 'integer', default: 0 })
+  parity: number;
+
+  @Column({ name: 'stop_bits', type: 'integer', default: 1 })
+  stopBits: number;
+
+  @Column({ name: 'auto_polling', default: true })
+  autoPolling: boolean;
 
   @Column({ nullable: true })
   description: string;
@@ -52,4 +91,10 @@ export class Device extends BaseAuditEntity {
 
   @Column({ name: 'connection_status', default: 'Not Connected' })
   connectionStatus: string;
+
+  @Column({ name: 'sensor_slots', type: 'simple-json', nullable: true })
+  sensorSlots: SensorSlotConfig[] | null;
+
+  @Column({ name: 'holding_registers', type: 'simple-json', nullable: true })
+  holdingRegisters: number[] | null;
 }

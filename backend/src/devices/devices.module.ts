@@ -10,6 +10,7 @@ import { Organisation } from '../organisations/entities/organisation.entity';
 import { Distributor } from '../distributors/entities/distributor.entity';
 import { DevicesService } from './devices.service';
 import { DevicesController } from './devices.controller';
+import { CommunicationModule } from '../communication/communication.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { DevicesController } from './devices.controller';
       Organisation,
       Distributor,
     ]),
+    CommunicationModule,
   ],
   controllers: [DevicesController],
   providers: [DevicesService],

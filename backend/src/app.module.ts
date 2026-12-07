@@ -14,6 +14,7 @@ import { Role } from './users/entities/role.entity';
 import { Permission } from './users/entities/permission.entity';
 import { UserRoleAssignment } from './users/entities/user-role-assignment.entity';
 import { AuditLog } from './audit-logs/entities/audit-log.entity';
+import { BrokerSettings } from './communication/entities/broker-settings.entity';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { DistributorsModule } from './distributors/distributors.module';
@@ -47,6 +48,7 @@ import { SeedService } from './database/seed.service';
         Permission,
         UserRoleAssignment,
         AuditLog,
+        BrokerSettings,
       ],
       synchronize: true,
     }),

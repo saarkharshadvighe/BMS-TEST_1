@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import 'responsive_form_page.dart';
 import 'status_badge.dart';
 
 class ContextualUsersSheet extends StatefulWidget {
@@ -44,13 +45,13 @@ class _ContextualUsersSheetState extends State<ContextualUsersSheet> {
       final filtered = all.where((u) {
         final assigns = (u['assignments'] as List<dynamic>?) ?? [];
         return assigns.any((a) {
-          if (widget.towerId != null && a['towerId'] == widget.towerId) return true;
-          if (widget.societyId != null && a['societyId'] == widget.societyId) return true;
-          if (widget.organisationId != null && a['organisationId'] == widget.organisationId) {
-            return true;
+          if (widget.towerId != null) return a['towerId'] == widget.towerId;
+          if (widget.societyId != null) return a['societyId'] == widget.societyId;
+          if (widget.organisationId != null) {
+            return a['organisationId'] == widget.organisationId;
           }
-          if (widget.distributorId != null && a['distributorId'] == widget.distributorId) {
-            return true;
+          if (widget.distributorId != null) {
+            return a['distributorId'] == widget.distributorId;
           }
           return false;
         });
@@ -72,7 +73,9 @@ class _ContextualUsersSheetState extends State<ContextualUsersSheet> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 440,
+      width: MediaQuery.of(context).size.width < 460
+          ? MediaQuery.of(context).size.width * 0.92
+          : 440,
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -170,134 +173,137 @@ Future<void> showAddUserWithScopeDialog(
   final username = TextEditingController();
   final contact = TextEditingController();
   final password = TextEditingController();
-  String role = towerId != null || societyId != null
-      ? 'society_admin'
-      : (organisationId != null ? 'organisation_admin' : 'distributor_admin');
+  String role = towerId != null
+      ? 'viewer'
+      : (societyId != null
+          ? 'society_admin'
+          : (organisationId != null ? 'organisation_admin' : 'distributor_admin'));
 
-  await showDialog(
+  await showResponsiveForm(
     context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDlgState) => AlertDialog(
-        title: const Text('Add User'),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Form(
-              key: formKey,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0D9488).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.account_tree, size: 16, color: Color(0xFF0D9488)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text('Scope: $scopeLabel',
-                              style: const TextStyle(
-                                  fontSize: 12, fontWeight: FontWeight.w600)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: fullName,
-                    decoration: const InputDecoration(labelText: 'Full Name *'),
-                    validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: email,
-                    decoration: const InputDecoration(labelText: 'Email Address *'),
-                    validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: username,
-                          decoration: const InputDecoration(labelText: 'Username *'),
-                          validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextFormField(
-                          controller: contact,
-                          decoration: const InputDecoration(labelText: 'Contact Number'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextFormField(
-                    controller: password,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Password *'),
-                    validator: (v) =>
-                        (v == null || v.length < 6) ? 'Min 6 characters' : null,
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    value: role,
-                    decoration: const InputDecoration(labelText: 'Assigned Role *'),
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'distributor_admin', child: Text('Distributor Admin')),
-                      DropdownMenuItem(
-                          value: 'organisation_admin', child: Text('Organisation Admin')),
-                      DropdownMenuItem(value: 'society_admin', child: Text('Society Admin')),
-                      DropdownMenuItem(value: 'viewer', child: Text('Viewer')),
-                    ],
-                    onChanged: (v) => setDlgState(() => role = v ?? 'viewer'),
-                  ),
-                ],
-              ),
+    title: 'Add User',
+    submitLabel: 'Create User',
+    maxWidth: 460,
+    builder: (ctx, setDlgState, isMobile) => Form(
+      key: formKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0D9488).withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.account_tree, size: 16, color: Color(0xFF0D9488)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('Scope: $scopeLabel',
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
+              ],
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: fullName,
+            decoration: const InputDecoration(labelText: 'Full Name *'),
+            validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
           ),
-          FilledButton(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              try {
-                await context.read<AuthProvider>().api.post('/users', {
-                  'fullName': fullName.text.trim(),
-                  'email': email.text.trim(),
-                  'username': username.text.trim(),
-                  'contactNumber': contact.text.trim(),
-                  'password': password.text,
-                  'role': role,
-                  'distributorId': distributorId,
-                  'organisationId': organisationId,
-                  'societyId': societyId,
-                  'towerId': towerId,
-                });
-                if (ctx.mounted) Navigator.pop(ctx);
-                onCreated?.call();
-              } catch (e) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx)
-                      .showSnackBar(SnackBar(content: Text(e.toString())));
-                }
-              }
-            },
-            child: const Text('Create User'),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: email,
+            decoration: const InputDecoration(labelText: 'Email Address *'),
+            validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+          ),
+          const SizedBox(height: 10),
+          if (isMobile) ...[
+            TextFormField(
+              controller: username,
+              decoration: const InputDecoration(labelText: 'Username *'),
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+            ),
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: contact,
+              decoration: const InputDecoration(labelText: 'Contact Number'),
+            ),
+          ] else
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: username,
+                    decoration: const InputDecoration(labelText: 'Username *'),
+                    validator: (v) =>
+                        (v == null || v.isEmpty) ? 'Required' : null,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    controller: contact,
+                    decoration:
+                        const InputDecoration(labelText: 'Contact Number'),
+                  ),
+                ),
+              ],
+            ),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: password,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Password *'),
+            validator: (v) =>
+                (v == null || v.length < 6) ? 'Min 6 characters' : null,
+          ),
+          const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            initialValue: role,
+            decoration: const InputDecoration(labelText: 'Assigned Role *'),
+            items: const [
+              DropdownMenuItem(
+                  value: 'distributor_admin', child: Text('Distributor Admin')),
+              DropdownMenuItem(
+                  value: 'organisation_admin',
+                  child: Text('Organisation Admin')),
+              DropdownMenuItem(
+                  value: 'society_admin', child: Text('Society Admin')),
+              DropdownMenuItem(
+                  value: 'viewer', child: Text('Viewer (Tower Tank Only)')),
+            ],
+            onChanged: (v) => setDlgState(() => role = v ?? 'viewer'),
           ),
         ],
       ),
     ),
+    onSubmit: (ctx) async {
+      if (!formKey.currentState!.validate()) return;
+      try {
+        await context.read<AuthProvider>().api.post('/users', {
+          'fullName': fullName.text.trim(),
+          'email': email.text.trim(),
+          'username': username.text.trim(),
+          'contactNumber': contact.text.trim(),
+          'password': password.text,
+          'role': role,
+          'distributorId': distributorId,
+          'organisationId': organisationId,
+          'societyId': societyId,
+          'towerId': towerId,
+        });
+        if (ctx.mounted) Navigator.pop(ctx);
+        onCreated?.call();
+      } catch (e) {
+        if (ctx.mounted) {
+          ScaffoldMessenger.of(ctx)
+              .showSnackBar(SnackBar(content: Text(e.toString())));
+        }
+      }
+    },
   );
 }
