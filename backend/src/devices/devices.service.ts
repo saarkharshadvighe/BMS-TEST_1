@@ -444,8 +444,19 @@ export class DevicesService {
       .split('')
       .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
+    const regs = this.ensureRegisterBank(dev.holdingRegisters, slots);
+
     const tanks = connectedSlots.map((slot) => {
+      const idx = slot.slotNumber - 1;
+      const liveBase = 151 + idx * 10;
+      const setBase = 251 + idx * 10;
+      const settings = slot.settings ?? this.defaultSlotSettings(slot.sensorType);
+      const relayControlMode = settings.relayControlMode ?? 0;
+      const relayCmd = regs[liveBase + 6] !== 0 ? 1 : 0;
+
       if (!comm.simulationMode) {
+        const relayOn =
+          relayControlMode === 0 ? relayCmd === 1 : regs[liveBase + 7] !== 0;
         return {
           slotNumber: slot.slotNumber,
           tankName: slot.tankName,
@@ -456,7 +467,13 @@ export class DevicesService {
           metricLabel: 'Hardware Not Connected',
           status: 'Not Connected',
           isSimulated: false,
-          settings: slot.settings ?? this.defaultSlotSettings(slot.sensorType),
+          settings,
+          relayControlMode,
+          relayCmd,
+          relayOn,
+          relayModeRegAddress: setBase + 4,
+          relayCmdRegAddress: liveBase + 6,
+          relayStatusRegAddress: liveBase + 7,
           updatedAt: new Date().toISOString(),
         };
       }
@@ -470,6 +487,8 @@ export class DevicesService {
         const state =
           basePercent >= 78 ? 'HIGH (Full)' : basePercent <= 30 ? 'LOW (Empty)' : 'NORMAL';
         const floatPct = basePercent >= 78 ? 95 : basePercent <= 30 ? 15 : 60;
+        const autoRelayOn = floatPct <= (settings.lowerLevel ?? 50);
+        const relayOn = relayControlMode === 0 ? relayCmd === 1 : autoRelayOn;
         return {
           slotNumber: slot.slotNumber,
           tankName: slot.tankName,
@@ -480,7 +499,13 @@ export class DevicesService {
           metricLabel: `Switch: ${state}`,
           status: basePercent >= 78 ? 'Full' : basePercent <= 30 ? 'Low' : 'Normal',
           isSimulated: true,
-          settings: slot.settings ?? this.defaultSlotSettings(slot.sensorType),
+          settings,
+          relayControlMode,
+          relayCmd,
+          relayOn,
+          relayModeRegAddress: setBase + 4,
+          relayCmdRegAddress: liveBase + 6,
+          relayStatusRegAddress: liveBase + 7,
           updatedAt: new Date().toISOString(),
         };
       }
@@ -490,6 +515,8 @@ export class DevicesService {
         slot.sensorType === 'Ultrasonic'
           ? `Distance: ${Math.round((100 - basePercent) * 2.5)} cm`
           : `Pressure: ${(basePercent * 0.0045).toFixed(2)} bar`;
+      const autoRelayOn = basePercent <= (settings.lowerLevel ?? 50);
+      const relayOn = relayControlMode === 0 ? relayCmd === 1 : autoRelayOn;
 
       return {
         slotNumber: slot.slotNumber,
@@ -501,7 +528,13 @@ export class DevicesService {
         metricLabel,
         status: basePercent >= 85 ? 'Full' : basePercent <= 25 ? 'Low' : 'Normal',
         isSimulated: true,
-        settings: slot.settings ?? this.defaultSlotSettings(slot.sensorType),
+        settings,
+        relayControlMode,
+        relayCmd,
+        relayOn,
+        relayModeRegAddress: setBase + 4,
+        relayCmdRegAddress: liveBase + 6,
+        relayStatusRegAddress: liveBase + 7,
         updatedAt: new Date().toISOString(),
       };
     });
@@ -610,7 +643,15 @@ export class DevicesService {
         regs[liveBase + 3] = distCm; // Distance{i}
         regs[liveBase + 4] = levelCm; // Water_level_CM_{i}
         regs[liveBase + 5] = pct; // Water_level_PCT_{i}
-        regs[liveBase + 7] = pct <= (s.settings?.lowerLevel ?? 50) ? 1 : 0; // RELAY_ON_OFF_STATUS_{i}
+        const mode = s.settings?.relayControlMode ?? 0;
+        regs[liveBase + 7] =
+          mode === 0
+            ? regs[liveBase + 6] !== 0
+              ? 1
+              : 0
+            : pct <= (s.settings?.lowerLevel ?? 50)
+              ? 1
+              : 0; // RELAY_ON_OFF_STATUS_{i}
 
         if (s.slotNumber <= 4) {
           regs[100 + s.slotNumber] = mA; // SENSOR_mA_VALUE1..4
@@ -672,7 +713,16 @@ export class DevicesService {
         if (offset === 1) st.lowerLevel = intVal;
         if (offset === 2) st.upperLevel = intVal;
         if (offset === 3) st.sensorToTankHeightCm = intVal;
-        if (offset === 4) st.relayControlMode = intVal;
+        if (offset === 4) {
+          st.relayControlMode = intVal;
+          if (intVal === 0) {
+            const liveBase = 151 + i * 10;
+            regs[liveBase + 7] = regs[liveBase + 6] !== 0 ? 1 : 0;
+            if (s.slotNumber <= 4) {
+              regs[31 + s.slotNumber] = regs[liveBase + 7];
+            }
+          }
+        }
         if (offset === 5) {
           st.sensorTypeCode = intVal;
           const codeToType: Record<number, SensorType | null> = {
@@ -688,6 +738,19 @@ export class DevicesService {
         }
         if (offset === 6) st.sensorMaxLimitCm = intVal;
         s.settings = st;
+      }
+
+      // Sync RELAY_ON_OFF_CMD_{i} -> RELAY_ON_OFF_STATUS_{i} when in Manual mode (0)
+      const liveBase = 151 + i * 10;
+      if (address === liveBase + 6) {
+        const s = slots[i];
+        const mode = s.settings?.relayControlMode ?? 0;
+        if (mode === 0) {
+          regs[liveBase + 7] = intVal !== 0 ? 1 : 0;
+          if (s.slotNumber <= 4) {
+            regs[31 + s.slotNumber] = regs[liveBase + 7];
+          }
+        }
       }
     }
 

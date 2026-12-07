@@ -34,6 +34,7 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
   Timer? _timer;
   Map<String, dynamic>? _selectedTankForSettings;
   bool _showRegisterDebug = false;
+  int? _updatingSlot;
 
   @override
   void initState() {
@@ -85,6 +86,42 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
+  Future<void> _setRelayMode(int slotNumber, int mode) async {
+    final regAddr = 251 + (slotNumber - 1) * 10 + 4; // SET_RELAY_CONTROL_MODE_{s}
+    setState(() => _updatingSlot = slotNumber);
+    try {
+      final api = context.read<AuthProvider>().api;
+      await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
+        'value': mode,
+      });
+      await _load(silent: true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _updatingSlot = null);
+    }
+  }
+
+  Future<void> _setRelayCommand(int slotNumber, int cmd) async {
+    final regAddr = 151 + (slotNumber - 1) * 10 + 6; // RELAY_ON_OFF_CMD_{s}
+    setState(() => _updatingSlot = slotNumber);
+    try {
+      final api = context.read<AuthProvider>().api;
+      await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
+        'value': cmd,
+      });
+      await _load(silent: true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _updatingSlot = null);
     }
   }
 
@@ -317,14 +354,21 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                 crossAxisCount: crossAxisCount,
                                 mainAxisSpacing: 12,
                                 crossAxisSpacing: 12,
-                                mainAxisExtent: 375,
+                                mainAxisExtent: 445,
                               ),
                               itemCount: tanks.length,
-                              itemBuilder: (ctx, i) => TankCardWidget(
-                                tank: tanks[i],
-                                onOpenSettings: () => setState(
-                                    () => _selectedTankForSettings = tanks[i]),
-                              ),
+                              itemBuilder: (ctx, i) {
+                                final t = tanks[i];
+                                final slot = (t['slotNumber'] as num?)?.toInt() ?? (i + 1);
+                                return TankCardWidget(
+                                  tank: t,
+                                  isUpdatingRelay: _updatingSlot == slot,
+                                  onSetRelayMode: (mode) => _setRelayMode(slot, mode),
+                                  onSetRelayCommand: (cmd) => _setRelayCommand(slot, cmd),
+                                  onOpenSettings: () => setState(
+                                      () => _selectedTankForSettings = t),
+                                );
+                              },
                             );
                           },
                         ),
@@ -337,8 +381,18 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
 class TankCardWidget extends StatelessWidget {
   final Map<String, dynamic> tank;
   final VoidCallback? onOpenSettings;
+  final ValueChanged<int>? onSetRelayMode;
+  final ValueChanged<int>? onSetRelayCommand;
+  final bool isUpdatingRelay;
 
-  const TankCardWidget({super.key, required this.tank, this.onOpenSettings});
+  const TankCardWidget({
+    super.key,
+    required this.tank,
+    this.onOpenSettings,
+    this.onSetRelayMode,
+    this.onSetRelayCommand,
+    this.isUpdatingRelay = false,
+  });
 
   String _formatTime(String? iso) {
     final dt = iso != null ? DateTime.tryParse(iso)?.toLocal() : DateTime.now();
@@ -375,7 +429,20 @@ class TankCardWidget extends StatelessWidget {
     final int? distanceCm =
         waterLevelCm != null ? (tankHeightCm - waterLevelCm).clamp(0, 9999) : null;
 
-    final bool relayOn = isOnline && levelPercent <= lowerLevel;
+    final int relayControlMode = (tank['relayControlMode'] as num?)?.toInt() ??
+        (settings?['relayControlMode'] as num?)?.toInt() ??
+        0;
+    final bool isManualMode = relayControlMode == 0;
+    final int relayCmd = (tank['relayCmd'] as num?)?.toInt() ?? 0;
+    final bool relayOn = tank['relayOn'] is bool
+        ? tank['relayOn'] as bool
+        : (isManualMode
+            ? relayCmd == 1
+            : (isOnline && levelPercent <= lowerLevel));
+    final int modeRegAddr = (tank['relayModeRegAddress'] as num?)?.toInt() ??
+        (251 + ((slotNumber as num).toInt() - 1) * 10 + 4);
+    final int cmdRegAddr = (tank['relayCmdRegAddress'] as num?)?.toInt() ??
+        (151 + ((slotNumber as num).toInt() - 1) * 10 + 6);
     final String rightMetricTitle = sensorType == 'Hydrostatic'
         ? 'Pressure'
         : sensorType == 'Float'
@@ -595,13 +662,76 @@ class TankCardWidget extends StatelessWidget {
             ),
             const Divider(height: 18),
 
-            // Footer: Relay pill + Timestamp
+            // Register-wise Auto / Manual Mode + Manual ON/OFF Control
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
+                Tooltip(
+                  message: 'SET_RELAY_CONTROL_MODE_$slotNumber (Holding_Reg[$modeRegAddr])',
+                  child: Text(
+                    'Mode (Reg $modeRegAddr)',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                ),
+                if (onSetRelayMode != null)
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    padding: const EdgeInsets.all(2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _ModeChip(
+                          label: 'Auto',
+                          selected: relayControlMode == 1,
+                          activeColor: const Color(0xFF0284C7),
+                          onTap: isUpdatingRelay
+                              ? null
+                              : () => onSetRelayMode!(1),
+                        ),
+                        const SizedBox(width: 2),
+                        _ModeChip(
+                          label: 'Manual',
+                          selected: isManualMode,
+                          activeColor: const Color(0xFFD97706),
+                          onTap: isUpdatingRelay
+                              ? null
+                              : () => onSetRelayMode!(0),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  Text(
+                    isManualMode
+                        ? 'Manual'
+                        : relayControlMode == 1
+                            ? 'Auto'
+                            : 'Timer',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: isManualMode
+                          ? const Color(0xFFD97706)
+                          : const Color(0xFF0284C7),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 8),
+
+            // Footer: Relay status + Manual ON/OFF buttons + Timestamp
+            Row(
+              children: [
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: relayOn
                         ? const Color(0xFF10B981).withValues(alpha: 0.14)
@@ -632,9 +762,38 @@ class TankCardWidget extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (onSetRelayCommand != null) ...[
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: isManualMode
+                        ? 'Turn ON (RELAY_ON_OFF_CMD_$slotNumber, Reg $cmdRegAddr)'
+                        : 'Switch to Manual mode to enable ON/OFF',
+                    child: _RelayCmdButton(
+                      label: 'ON',
+                      enabled: isManualMode && !isUpdatingRelay,
+                      active: isManualMode && relayCmd == 1,
+                      activeColor: const Color(0xFF059669),
+                      onPressed: () => onSetRelayCommand!(1),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: isManualMode
+                        ? 'Turn OFF (RELAY_ON_OFF_CMD_$slotNumber, Reg $cmdRegAddr)'
+                        : 'Switch to Manual mode to enable ON/OFF',
+                    child: _RelayCmdButton(
+                      label: 'OFF',
+                      enabled: isManualMode && !isUpdatingRelay,
+                      active: isManualMode && relayCmd == 0,
+                      activeColor: const Color(0xFFDC2626),
+                      onPressed: () => onSetRelayCommand!(0),
+                    ),
+                  ),
+                ],
+                const Spacer(),
                 Text(
                   _formatTime(tank['updatedAt']?.toString()),
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                  style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
                 ),
               ],
             ),
@@ -798,4 +957,98 @@ class _CylinderTankPainter extends CustomPainter {
       oldDelegate.upperFraction != upperFraction ||
       oldDelegate.lowerFraction != lowerFraction ||
       oldDelegate.isOnline != isOnline;
+}
+
+class _ModeChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final Color activeColor;
+  final VoidCallback? onTap;
+
+  const _ModeChip({
+    required this.label,
+    required this.selected,
+    required this.activeColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: selected ? activeColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: selected ? Colors.white : Colors.grey.shade700,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RelayCmdButton extends StatelessWidget {
+  final String label;
+  final bool enabled;
+  final bool active;
+  final Color activeColor;
+  final VoidCallback onPressed;
+
+  const _RelayCmdButton({
+    required this.label,
+    required this.enabled,
+    required this.active,
+    required this.activeColor,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final Color bg = !enabled
+        ? Colors.grey.withValues(alpha: 0.08)
+        : active
+            ? activeColor
+            : activeColor.withValues(alpha: 0.10);
+    final Color fg = !enabled
+        ? Colors.grey.shade400
+        : active
+            ? Colors.white
+            : activeColor;
+    final Color border = !enabled
+        ? Colors.grey.withValues(alpha: 0.25)
+        : activeColor.withValues(alpha: 0.5);
+
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(6),
+      child: InkWell(
+        onTap: enabled ? onPressed : null,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: border),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: fg,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

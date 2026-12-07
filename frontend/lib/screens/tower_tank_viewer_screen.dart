@@ -181,7 +181,7 @@ class _TowerTankViewerScreenState extends State<TowerTankViewerScreen> {
                                 crossAxisCount: cols,
                                 mainAxisSpacing: 12,
                                 crossAxisSpacing: 12,
-                                mainAxisExtent: 375,
+                                mainAxisExtent: 415,
                               ),
                               itemCount: _tanks.length,
                               itemBuilder: (ctx, i) => TankCardWidget(
