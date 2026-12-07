@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import 'resident_register_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -114,7 +115,19 @@ class _LoginScreenState extends State<LoginScreen> {
                               )
                             : const Text('Sign In'),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => const ResidentRegisterScreen()),
+                          );
+                        },
+                        icon: const Icon(Icons.person_add_outlined, size: 18),
+                        label: const Text('New Resident? Register Account'),
+                      ),
+                      const SizedBox(height: 10),
                       Text(
                         'Demo Super Admin: superadmin / Saark@123',
                         textAlign: TextAlign.center,

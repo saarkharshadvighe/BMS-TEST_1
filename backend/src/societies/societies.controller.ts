@@ -48,6 +48,7 @@ export class SocietiesController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {

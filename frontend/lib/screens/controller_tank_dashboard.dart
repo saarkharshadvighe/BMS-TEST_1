@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
@@ -523,51 +524,15 @@ class TankCardWidget extends StatelessWidget {
                           ? SystemMouseCursors.click
                           : SystemMouseCursors.basic,
                       child: SizedBox(
-                        width: 150,
-                        height: 190,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            CustomPaint(
-                              size: const Size(140, 185),
-                              painter: _CylinderTankPainter(
-                                fillFraction: isOnline
-                                    ? (levelPercent.clamp(0, 100) / 100.0)
-                                    : 0.0,
-                                upperFraction:
-                                    (upperLevel.clamp(0, 100) / 100.0),
-                                lowerFraction:
-                                    (lowerLevel.clamp(0, 100) / 100.0),
-                                isOnline: isOnline,
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(10),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.14),
-                                    blurRadius: 8,
-                                    offset: const Offset(0, 2),
-                                  ),
-                                ],
-                              ),
-                              child: Text(
-                                isOnline ? '$levelPercent%' : 'OFFLINE',
-                                style: TextStyle(
-                                  color: isOnline
-                                      ? const Color(0xFF0F172A)
-                                      : const Color(0xFF334155),
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: isOnline ? 16 : 12,
-                                  letterSpacing: isOnline ? 0 : 0.6,
-                                ),
-                              ),
-                            ),
-                          ],
+                        width: 156,
+                        height: 205,
+                        child: _Animated3DTank(
+                          fillFraction: isOnline
+                              ? (levelPercent.clamp(0, 100) / 100.0)
+                              : 0.0,
+                          upperFraction: (upperLevel.clamp(0, 100) / 100.0),
+                          lowerFraction: (lowerLevel.clamp(0, 100) / 100.0),
+                          isOnline: isOnline,
                         ),
                       ),
                     ),
@@ -804,13 +769,13 @@ class TankCardWidget extends StatelessWidget {
   }
 }
 
-class _CylinderTankPainter extends CustomPainter {
+class _Animated3DTank extends StatefulWidget {
   final double fillFraction;
   final double upperFraction;
   final double lowerFraction;
   final bool isOnline;
 
-  _CylinderTankPainter({
+  const _Animated3DTank({
     required this.fillFraction,
     required this.upperFraction,
     required this.lowerFraction,
@@ -818,144 +783,294 @@ class _CylinderTankPainter extends CustomPainter {
   });
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final left = 8.0;
-    final right = size.width - 8.0;
-    final top = 10.0;
-    final bottom = size.height - 12.0;
-    final tankRect = Rect.fromLTRB(left, top, right, bottom);
+  State<_Animated3DTank> createState() => _Animated3DTankState();
+}
 
-    // Bottom drop shadow
-    final shadowPaint = Paint()
-      ..color = Colors.black.withValues(alpha: 0.10)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6);
-    canvas.drawOval(
-      Rect.fromCenter(
-        center: Offset(size.width / 2, bottom + 4),
-        width: tankRect.width * 0.85,
-        height: 10,
-      ),
-      shadowPaint,
-    );
+class _Animated3DTankState extends State<_Animated3DTank>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _waveCtrl;
 
-    // Tank body metallic gradient
-    final bodyRRect = RRect.fromRectAndCorners(
-      tankRect,
-      topLeft: const Radius.circular(16),
-      topRight: const Radius.circular(16),
-      bottomLeft: const Radius.circular(18),
-      bottomRight: const Radius.circular(18),
-    );
-
-    final bodyPaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.centerLeft,
-        end: Alignment.centerRight,
-        colors: [
-          Color(0xFFDCE3EC),
-          Color(0xFFF3F6FA),
-          Color(0xFFB8C4D4),
-          Color(0xFF94A3B8),
-        ],
-        stops: [0.0, 0.25, 0.72, 1.0],
-      ).createShader(tankRect);
-
-    canvas.drawRRect(bodyRRect, bodyPaint);
-
-    // Water fill clipped inside cylinder body
-    final innerTop = top + 14;
-    final innerBottom = bottom - 4;
-    final innerHeight = innerBottom - innerTop;
-
-    canvas.save();
-    canvas.clipRRect(bodyRRect);
-
-    if (isOnline && fillFraction > 0) {
-      final waterTop = innerBottom - (innerHeight * fillFraction);
-      final waterRect = Rect.fromLTRB(left, waterTop, right, bottom);
-      final waterPaint = Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF38BDF8),
-            Color(0xFF0284C7),
-          ],
-        ).createShader(waterRect);
-      canvas.drawRect(waterRect, waterPaint);
-    }
-
-    // Dashed Upper (blue) and Lower (orange) threshold lines
-    void drawDashedLine(double frac, Color color) {
-      final y = innerBottom - (innerHeight * frac);
-      final p = Paint()
-        ..color = color
-        ..strokeWidth = 1.4;
-      const dashW = 4.0;
-      const gapW = 3.0;
-      var x = left + 2;
-      while (x < right - 2) {
-        final x2 = (x + dashW).clamp(left + 2, right - 2);
-        canvas.drawLine(Offset(x, y), Offset(x2, y), p);
-        x += dashW + gapW;
-      }
-    }
-
-    drawDashedLine(upperFraction, const Color(0xFF0EA5E9));
-    drawDashedLine(lowerFraction, const Color(0xFFF59E0B));
-
-    canvas.restore();
-
-    // Top rim ellipse
-    final rimRect = Rect.fromLTWH(left + 1, top, tankRect.width - 2, 16);
-    final rimPaint = Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [Color(0xFFFFFFFF), Color(0xFFCBD5E1)],
-      ).createShader(rimRect);
-    canvas.drawOval(rimRect, rimPaint);
-    canvas.drawOval(
-      rimRect,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1
-        ..color = const Color(0xFF94A3B8),
-    );
-
-    // Cylinder outline
-    canvas.drawRRect(
-      bodyRRect,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..color = const Color(0xFF94A3B8),
-    );
-
-    // Scale labels 100, 75, 50, 25, 0 on left inside tank
-    const labels = [100, 75, 50, 25, 0];
-    for (final pct in labels) {
-      final y = innerBottom - (innerHeight * (pct / 100.0));
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '$pct',
-          style: const TextStyle(
-            fontSize: 9,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF475569),
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(left + 6, y - tp.height / 2));
-    }
+  @override
+  void initState() {
+    super.initState();
+    _waveCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2800),
+    )..repeat();
   }
 
   @override
-  bool shouldRepaint(covariant _CylinderTankPainter oldDelegate) =>
+  void dispose() {
+    _waveCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: widget.fillFraction.clamp(0.0, 1.0)),
+      duration: const Duration(milliseconds: 900),
+      curve: Curves.easeInOutCubic,
+      builder: (context, animatedFill, _) {
+        final displayPct = (animatedFill * 100).round();
+        return Center(
+          child: AspectRatio(
+            aspectRatio: 372 / 512,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final w = box.maxWidth;
+                final h = box.maxHeight;
+                return Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    // Base 3D ribbed tank shell
+                    Image.asset(
+                      'assets/images/tank_shell.png',
+                      width: w,
+                      height: h,
+                      fit: BoxFit.contain,
+                    ),
+                    // Animated water, waves, bubbles & threshold lines inside cutaway window
+                    Positioned.fill(
+                      child: AnimatedBuilder(
+                        animation: _waveCtrl,
+                        builder: (context, _) {
+                          return CustomPaint(
+                            painter: _TankWaterWindowPainter(
+                              fillFraction: animatedFill,
+                              upperFraction: widget.upperFraction,
+                              lowerFraction: widget.lowerFraction,
+                              wavePhase: _waveCtrl.value,
+                              isOnline: widget.isOnline,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    // Dark navy pill badge inside upper-middle of cutaway window
+                    Positioned(
+                      top: h * 0.315,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A).withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.85),
+                            width: 1.2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.25),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Text(
+                          widget.isOnline ? '$displayPct%' : 'OFFLINE',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: widget.isOnline ? 13 : 10,
+                            letterSpacing: widget.isOnline ? 0.2 : 0.6,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _TankWaterWindowPainter extends CustomPainter {
+  final double fillFraction;
+  final double upperFraction;
+  final double lowerFraction;
+  final double wavePhase;
+  final bool isOnline;
+
+  _TankWaterWindowPainter({
+    required this.fillFraction,
+    required this.upperFraction,
+    required this.lowerFraction,
+    required this.wavePhase,
+    required this.isOnline,
+  });
+
+  static const List<List<double>> _bubbles = [
+    [0.22, 0.15, 2.2, 1.0],
+    [0.38, 0.42, 1.6, 1.4],
+    [0.54, 0.28, 2.6, 0.9],
+    [0.70, 0.65, 1.8, 1.3],
+    [0.82, 0.35, 1.5, 1.6],
+    [0.31, 0.78, 2.4, 1.1],
+    [0.62, 0.84, 1.7, 1.5],
+    [0.46, 0.56, 2.9, 0.85],
+    [0.16, 0.62, 1.4, 1.2],
+    [0.76, 0.18, 2.1, 1.35],
+    [0.50, 0.10, 1.8, 1.15],
+    [0.41, 0.90, 2.0, 1.25],
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Cutaway window bounds aligned to tank_shell.png (372x512)
+    final winLeft = size.width * 0.212;
+    final winRight = size.width * 0.788;
+    final winTop = size.height * 0.255;
+    final winBottom = size.height * 0.870;
+    final winWidth = winRight - winLeft;
+    final winRect = Rect.fromLTRB(winLeft, winTop, winRight, winBottom);
+    final winRRect = RRect.fromRectAndRadius(
+      winRect,
+      Radius.circular(winWidth * 0.085),
+    );
+
+    // Scale 0%..100% aligned to the printed 0% and 100% tick marks
+    final scaleBottom = size.height * 0.848;
+    final scaleTop = size.height * 0.285;
+    final scaleRange = scaleBottom - scaleTop;
+
+    canvas.save();
+    canvas.clipRRect(winRRect);
+
+    if (isOnline && fillFraction > 0.002) {
+      final waterTopY = scaleBottom - scaleRange * fillFraction.clamp(0.0, 1.0);
+      final twoPi = math.pi * 2.0;
+
+      // Back wave (deeper blue)
+      final backWave = Path()..moveTo(winLeft, winBottom);
+      for (double x = winLeft; x <= winRight; x += 2.0) {
+        final nx = (x - winLeft) / winWidth;
+        final dy = math.sin(nx * twoPi * 1.4 - wavePhase * twoPi + 1.2) * 2.4;
+        backWave.lineTo(x, waterTopY + dy);
+      }
+      backWave
+        ..lineTo(winRight, winBottom)
+        ..close();
+      canvas.drawPath(
+        backWave,
+        Paint()..color = const Color(0xFF0369A1).withValues(alpha: 0.55),
+      );
+
+      // Front animated water body with rich translucent blue gradient
+      final frontWave = Path()..moveTo(winLeft, winBottom);
+      for (double x = winLeft; x <= winRight; x += 2.0) {
+        final nx = (x - winLeft) / winWidth;
+        final dy = math.sin(nx * twoPi * 1.8 + wavePhase * twoPi) * 2.6 +
+            math.cos(nx * twoPi * 3.1 - wavePhase * twoPi) * 0.9;
+        frontWave.lineTo(x, waterTopY + dy);
+      }
+      frontWave
+        ..lineTo(winRight, winBottom)
+        ..close();
+
+      final waterPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFF38BDF8).withValues(alpha: 0.72),
+            const Color(0xFF0284C7).withValues(alpha: 0.82),
+            const Color(0xFF075985).withValues(alpha: 0.88),
+          ],
+        ).createShader(Rect.fromLTRB(winLeft, waterTopY, winRight, winBottom));
+      canvas.drawPath(frontWave, waterPaint);
+
+      // Subtle vertical glass shimmer inside water
+      canvas.drawRect(
+        Rect.fromLTRB(winLeft + winWidth * 0.08, waterTopY,
+            winLeft + winWidth * 0.22, winBottom),
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [
+              Colors.white.withValues(alpha: 0.0),
+              Colors.white.withValues(alpha: 0.14),
+              Colors.white.withValues(alpha: 0.0),
+            ],
+          ).createShader(winRect),
+      );
+
+      // Bright surface meniscus line
+      final crest = Path();
+      for (double x = winLeft; x <= winRight; x += 2.0) {
+        final nx = (x - winLeft) / winWidth;
+        final dy = math.sin(nx * twoPi * 1.8 + wavePhase * twoPi) * 2.6 +
+            math.cos(nx * twoPi * 3.1 - wavePhase * twoPi) * 0.9;
+        if (x == winLeft) {
+          crest.moveTo(x, waterTopY + dy);
+        } else {
+          crest.lineTo(x, waterTopY + dy);
+        }
+      }
+      canvas.drawPath(
+        crest,
+        Paint()
+          ..color = const Color(0xFFE0F2FE).withValues(alpha: 0.92)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6,
+      );
+
+      // Rising animated bubbles inside the water column
+      final waterHeight = (winBottom - waterTopY).clamp(0.0, winBottom - winTop);
+      if (waterHeight > 12) {
+        final bubbleFill =
+            Paint()..color = const Color(0xFFBAE6FD).withValues(alpha: 0.45);
+        final bubbleRim = Paint()
+          ..color = Colors.white.withValues(alpha: 0.65)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.7;
+        for (final b in _bubbles) {
+          final bx = winLeft +
+              b[0] * winWidth +
+              math.sin(wavePhase * twoPi + b[1] * 6.0) * 2.0;
+          final progress = (b[1] + wavePhase * b[3]) % 1.0;
+          final by = winBottom - progress * (waterHeight - 6) - 3;
+          if (by > waterTopY + 3 && by < winBottom - 2) {
+            final r = b[2];
+            canvas.drawCircle(Offset(bx, by), r, bubbleFill);
+            canvas.drawCircle(Offset(bx, by), r, bubbleRim);
+          }
+        }
+      }
+    }
+
+    // Upper & Lower threshold dashed guide lines
+    void drawDashed(double frac, Color color) {
+      final y = scaleBottom - scaleRange * frac.clamp(0.0, 1.0);
+      final p = Paint()
+        ..color = color.withValues(alpha: 0.8)
+        ..strokeWidth = 1.2;
+      double x = winLeft + 4;
+      while (x < winRight - 4) {
+        canvas.drawLine(
+            Offset(x, y), Offset((x + 5).clamp(winLeft, winRight - 4), y), p);
+        x += 8;
+      }
+    }
+
+    drawDashed(upperFraction, const Color(0xFF38BDF8));
+    drawDashed(lowerFraction, const Color(0xFFF59E0B));
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _TankWaterWindowPainter oldDelegate) =>
       oldDelegate.fillFraction != fillFraction ||
       oldDelegate.upperFraction != upperFraction ||
       oldDelegate.lowerFraction != lowerFraction ||
+      oldDelegate.wavePhase != wavePhase ||
       oldDelegate.isOnline != isOnline;
 }
 

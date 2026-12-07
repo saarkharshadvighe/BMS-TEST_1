@@ -89,7 +89,8 @@ export class ScopeHelper {
         (a.role === RoleName.ORGANISATION_ADMIN &&
           organisationId &&
           a.organisationId === organisationId) ||
-        (a.role === RoleName.SOCIETY_ADMIN &&
+        ((a.role === RoleName.SOCIETY_ADMIN ||
+          a.role === RoleName.SOCIETY_HEAD) &&
           societyId &&
           a.societyId === societyId) ||
         (a.towerId == null && societyId && a.societyId === societyId) ||

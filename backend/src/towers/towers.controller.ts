@@ -48,6 +48,7 @@ export class TowersController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: any) {
@@ -59,6 +60,7 @@ export class TowersController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
@@ -70,6 +72,7 @@ export class TowersController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Delete(':id')
   remove(

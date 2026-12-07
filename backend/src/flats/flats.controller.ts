@@ -44,6 +44,7 @@ export class FlatsController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: any) {
@@ -55,6 +56,7 @@ export class FlatsController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Post('bulk')
   bulkGenerate(@CurrentUser() user: AuthUser, @Body() dto: any) {
@@ -66,6 +68,7 @@ export class FlatsController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
@@ -77,6 +80,7 @@ export class FlatsController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {

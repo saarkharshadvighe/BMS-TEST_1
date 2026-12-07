@@ -25,6 +25,23 @@ class AuthProvider extends ChangeNotifier {
   bool get isSuperAdmin =>
       assignments.any((a) => a['role'] == 'super_admin');
 
+  bool get isSocietyHead =>
+      assignments.any((a) => a['role'] == 'society_head');
+
+  bool get isSocietyManager => assignments.any(
+      (a) => a['role'] == 'society_head' || a['role'] == 'society_admin');
+
+  bool get isStaff => assignments.any((a) => a['role'] == 'staff');
+
+  String? get assignedSocietyId {
+    for (final a in assignments) {
+      if (a is Map && a['societyId'] != null) {
+        return a['societyId'].toString();
+      }
+    }
+    return null;
+  }
+
   String? get assignedTowerId {
     for (final a in assignments) {
       if (a is Map && a['towerId'] != null) {

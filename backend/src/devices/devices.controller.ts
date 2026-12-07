@@ -55,6 +55,7 @@ export class DevicesController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Patch(':id/registers/:address')
   updateRegister(
@@ -71,6 +72,7 @@ export class DevicesController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Patch(':id/slots/:slotNumber/settings')
   updateSlotSettings(
@@ -87,6 +89,7 @@ export class DevicesController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: any) {
@@ -98,6 +101,7 @@ export class DevicesController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
@@ -109,6 +113,7 @@ export class DevicesController {
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
   )
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {

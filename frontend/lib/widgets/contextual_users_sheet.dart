@@ -1,4 +1,6 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import 'responsive_form_page.dart';
@@ -176,8 +178,31 @@ Future<void> showAddUserWithScopeDialog(
   String role = towerId != null
       ? 'viewer'
       : (societyId != null
-          ? 'society_admin'
+          ? 'society_head'
           : (organisationId != null ? 'organisation_admin' : 'distributor_admin'));
+
+  void generateCredentials() {
+    final slug = scopeLabel
+        .split('>')
+        .last
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final prefix = slug.isEmpty ? 'soc' : slug.substring(0, math.min(6, slug.length));
+    final num = 100 + math.Random().nextInt(899);
+    final roleTag = role == 'society_head' ? 'head' : (role == 'staff' ? 'staff' : 'usr');
+    final genUser = '${prefix}_${roleTag}_$num';
+    final genPass = 'Saark@${num}9';
+    if (fullName.text.trim().isEmpty) {
+      fullName.text = role == 'society_head'
+          ? '${scopeLabel.split('>').last.trim()} Head'
+          : '${scopeLabel.split('>').last.trim()} User';
+    }
+    username.text = genUser;
+    if (email.text.trim().isEmpty) {
+      email.text = '$genUser@saarkbms.local';
+    }
+    password.text = genPass;
+  }
 
   await showResponsiveForm(
     context: context,
@@ -209,6 +234,24 @@ Future<void> showAddUserWithScopeDialog(
             ),
           ),
           const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  role == 'society_head'
+                      ? 'Generates Society Head login for this society'
+                      : 'Fill details or auto-generate login',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => setDlgState(generateCredentials),
+                icon: const Icon(Icons.auto_awesome, size: 15),
+                label: const Text('Generate Login'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
           TextFormField(
             controller: fullName,
             decoration: const InputDecoration(labelText: 'Full Name *'),
@@ -272,7 +315,12 @@ Future<void> showAddUserWithScopeDialog(
                   value: 'organisation_admin',
                   child: Text('Organisation Admin')),
               DropdownMenuItem(
+                  value: 'society_head',
+                  child: Text('Society Head (Own Society)')),
+              DropdownMenuItem(
                   value: 'society_admin', child: Text('Society Admin')),
+              DropdownMenuItem(
+                  value: 'staff', child: Text('Society Staff')),
               DropdownMenuItem(
                   value: 'viewer', child: Text('Viewer (Tower Tank Only)')),
             ],
@@ -296,7 +344,60 @@ Future<void> showAddUserWithScopeDialog(
           'societyId': societyId,
           'towerId': towerId,
         });
+        final createdUsername = username.text.trim();
+        final createdPassword = password.text;
+        final createdRole = role;
         if (ctx.mounted) Navigator.pop(ctx);
+        if (context.mounted) {
+          await showDialog(
+            context: context,
+            builder: (dCtx) => AlertDialog(
+              title: Row(
+                children: [
+                  const Icon(Icons.verified_user, color: Color(0xFF0D9488)),
+                  const SizedBox(width: 8),
+                  Text(createdRole == 'society_head'
+                      ? 'Society Head Login Created'
+                      : 'User Login Created'),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Scope: $scopeLabel',
+                      style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                  const SizedBox(height: 10),
+                  SelectableText('Username: $createdUsername',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  SelectableText('Password: $createdPassword',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  Text('Role: ${createdRole.replaceAll('_', ' ').toUpperCase()}',
+                      style: const TextStyle(fontSize: 12)),
+                ],
+              ),
+              actions: [
+                TextButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(
+                        text: 'Username: $createdUsername\nPassword: $createdPassword'));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Credentials copied!')),
+                    );
+                  },
+                  icon: const Icon(Icons.copy, size: 16),
+                  label: const Text('Copy'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dCtx),
+                  child: const Text('Done'),
+                ),
+              ],
+            ),
+          );
+        }
         onCreated?.call();
       } catch (e) {
         if (ctx.mounted) {

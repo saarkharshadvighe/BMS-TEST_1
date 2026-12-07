@@ -11,6 +11,11 @@ import '../screens/audit_logs_screen.dart';
 import '../screens/broker_settings_screen.dart';
 import '../screens/settings_screen.dart';
 import '../screens/tower_tank_viewer_screen.dart';
+import '../screens/society_live_dashboard_screen.dart';
+import '../screens/society_staff_screen.dart';
+import '../screens/society_problems_screen.dart';
+import '../screens/society_group_chat_screen.dart';
+import '../screens/resident_verifications_screen.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -20,39 +25,123 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  int _selectedIndex = 1; // Default to Hierarchy Explorer as primary workspace
+  int _selectedIndex = 0;
   bool _collapsed = false;
 
-  static const _navItems = [
+  static const _adminNavItems = [
     (Icons.dashboard_outlined, 'Dashboard'),
     (Icons.account_tree_outlined, 'Hierarchy Explorer'),
     (Icons.apartment_outlined, 'Towers & Flats'),
     (Icons.people_outline, 'Residents'),
+    (Icons.badge_outlined, 'Staff & Contacts'),
+    (Icons.report_problem_outlined, 'Society Problems'),
+    (Icons.forum_outlined, 'Group Chat'),
     (Icons.sensors_outlined, 'Device Management'),
     (Icons.router_outlined, 'Device & Broker'),
     (Icons.history_outlined, 'Activity Logs'),
     (Icons.settings_outlined, 'Settings'),
   ];
 
-  Widget _buildBody() {
+  static const _societyHeadNavItems = [
+    (Icons.dashboard_outlined, 'Live Dashboard'),
+    (Icons.apartment_outlined, 'Towers & Flats'),
+    (Icons.verified_user_outlined, 'Resident Verifications'),
+    (Icons.badge_outlined, 'Staff & Contacts'),
+    (Icons.report_problem_outlined, 'Society Problems'),
+    (Icons.forum_outlined, 'Group Chat'),
+    (Icons.people_outline, 'Residents'),
+    (Icons.sensors_outlined, 'Device Management'),
+    (Icons.settings_outlined, 'Settings'),
+  ];
+
+  static const _endUserNavItems = [
+    (Icons.dashboard_outlined, 'Live Dashboard'),
+    (Icons.forum_outlined, 'Group Chat'),
+    (Icons.report_problem_outlined, 'Raise Issue'),
+    (Icons.badge_outlined, 'Staff Contacts'),
+  ];
+
+  List<(IconData, String)> _getNavItems(AuthProvider auth) {
+    if (auth.isTowerViewer) {
+      return _endUserNavItems;
+    }
+    if (!auth.isSuperAdmin && auth.isSocietyManager) {
+      return _societyHeadNavItems;
+    }
+    return _adminNavItems;
+  }
+
+  Widget _buildBody(AuthProvider auth) {
+    if (auth.isTowerViewer) {
+      switch (_selectedIndex) {
+        case 0:
+          return TowerTankViewerScreen(towerId: auth.assignedTowerId!);
+        case 1:
+          return SocietyGroupChatScreen(societyId: auth.assignedSocietyId);
+        case 2:
+          return SocietyProblemsScreen(societyId: auth.assignedSocietyId);
+        case 3:
+          return SocietyStaffScreen(
+            societyId: auth.assignedSocietyId,
+            towerId: auth.assignedTowerId,
+          );
+        default:
+          return TowerTankViewerScreen(towerId: auth.assignedTowerId!);
+      }
+    }
+
+    if (!auth.isSuperAdmin && auth.isSocietyManager) {
+      switch (_selectedIndex) {
+        case 0:
+          return SocietyLiveDashboardScreen(
+            societyId: auth.assignedSocietyId,
+            onNavigate: (i) => setState(() => _selectedIndex = i),
+          );
+        case 1:
+          return const TowersScreen();
+        case 2:
+          return ResidentVerificationsScreen(societyId: auth.assignedSocietyId);
+        case 3:
+          return SocietyStaffScreen(societyId: auth.assignedSocietyId);
+        case 4:
+          return SocietyProblemsScreen(societyId: auth.assignedSocietyId);
+        case 5:
+          return SocietyGroupChatScreen(societyId: auth.assignedSocietyId);
+        case 6:
+          return const ResidentsScreen();
+        case 7:
+          return const DevicesScreen();
+        case 8:
+          return const SettingsScreen();
+        default:
+          return SocietyLiveDashboardScreen(societyId: auth.assignedSocietyId);
+      }
+    }
+
     switch (_selectedIndex) {
       case 0:
         return DashboardScreen(onNavigate: (i) => setState(() => _selectedIndex = i));
       case 1:
         return HierarchyExplorerScreen(
-          onOpenSettings: () => setState(() => _selectedIndex = 7),
+          onOpenSettings: () => setState(() => _selectedIndex = 10),
         );
       case 2:
         return const TowersScreen();
       case 3:
         return const ResidentsScreen();
       case 4:
-        return const DevicesScreen();
+        return const SocietyStaffScreen();
       case 5:
-        return const BrokerSettingsScreen();
+        return const SocietyProblemsScreen();
       case 6:
-        return const AuditLogsScreen();
+        return const SocietyGroupChatScreen();
       case 7:
+        return const DevicesScreen();
+      case 8:
+        return const BrokerSettingsScreen();
+      case 9:
+        return const AuditLogsScreen();
+      case 10:
         return const SettingsScreen();
       default:
         return DashboardScreen(onNavigate: (i) => setState(() => _selectedIndex = i));
@@ -65,6 +154,10 @@ class _AppShellState extends State<AppShell> {
     final theme = context.watch<ThemeProvider>();
     final isDesktop = MediaQuery.of(context).size.width >= 900;
     final isTowerOnly = auth.isTowerViewer;
+    final navItems = _getNavItems(auth);
+    if (_selectedIndex >= navItems.length) {
+      _selectedIndex = 0;
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -133,7 +226,7 @@ class _AppShellState extends State<AppShell> {
           ),
         ],
       ),
-      drawer: (isDesktop || isTowerOnly)
+      drawer: isDesktop
           ? null
           : Drawer(
               child: ListView(
@@ -143,10 +236,10 @@ class _AppShellState extends State<AppShell> {
                     child: Text('SAARK BMS',
                         style: TextStyle(color: Colors.white, fontSize: 22)),
                   ),
-                  for (int i = 0; i < _navItems.length; i++)
+                  for (int i = 0; i < navItems.length; i++)
                     ListTile(
-                      leading: Icon(_navItems[i].$1),
-                      title: Text(_navItems[i].$2),
+                      leading: Icon(navItems[i].$1),
+                      title: Text(navItems[i].$2),
                       selected: _selectedIndex == i,
                       onTap: () {
                         setState(() => _selectedIndex = i);
@@ -156,9 +249,7 @@ class _AppShellState extends State<AppShell> {
                 ],
               ),
             ),
-      body: isTowerOnly
-          ? TowerTankViewerScreen(towerId: auth.assignedTowerId!)
-          : Row(
+      body: Row(
         children: [
           if (isDesktop)
             Container(
@@ -179,12 +270,12 @@ class _AppShellState extends State<AppShell> {
                   ),
                   Expanded(
                     child: ListView.builder(
-                      itemCount: _navItems.length,
+                      itemCount: navItems.length,
                       itemBuilder: (ctx, i) {
                         final selected = _selectedIndex == i;
                         return ListTile(
                           leading: Icon(
-                            _navItems[i].$1,
+                            navItems[i].$1,
                             color: selected
                                 ? const Color(0xFF2DD4BF)
                                 : Colors.white70,
@@ -192,7 +283,7 @@ class _AppShellState extends State<AppShell> {
                           title: _collapsed
                               ? null
                               : Text(
-                                  _navItems[i].$2,
+                                  navItems[i].$2,
                                   style: TextStyle(
                                     color: selected ? Colors.white : Colors.white70,
                                     fontWeight: selected
@@ -211,7 +302,7 @@ class _AppShellState extends State<AppShell> {
                 ],
               ),
             ),
-          Expanded(child: _buildBody()),
+          Expanded(child: _buildBody(auth)),
         ],
       ),
     );

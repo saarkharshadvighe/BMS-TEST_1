@@ -440,6 +440,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
     VoidCallback? onAddUser,
     VoidCallback? onAddEntity,
     String? addEntityLabel,
+    void Function(Map<String, dynamic>)? onEditItem,
     void Function(Map<String, dynamic>)? onDeleteItem,
     required double width,
   }) {
@@ -609,6 +610,16 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                                       ],
                                     ),
                                   ),
+                                  if (onEditItem != null)
+                                    IconButton(
+                                      icon: const Icon(Icons.edit_outlined,
+                                          size: 16, color: Colors.blueGrey),
+                                      tooltip: 'Edit Name',
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                      onPressed: () => onEditItem(item),
+                                    ),
+                                  const SizedBox(width: 4),
                                   IconButton(
                                     icon: Icon(Icons.open_in_new,
                                         size: 16, color: accent),
@@ -695,6 +706,17 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                                 ),
                               ),
                               const SizedBox(width: 6),
+                              if (onEditItem != null) ...[
+                                IconButton(
+                                  tooltip: 'Edit Name',
+                                  icon: const Icon(Icons.edit_outlined,
+                                      size: 16, color: Colors.blueGrey),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  onPressed: () => onEditItem(item),
+                                ),
+                                const SizedBox(width: 4),
+                              ],
                               if (onDeleteItem != null)
                                 IconButton(
                                   tooltip: 'Delete',
@@ -718,6 +740,56 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
     );
   }
 
+  Future<void> _editEntityName(
+    String entityLabel,
+    String endpoint,
+    Map<String, dynamic> item,
+    void Function(String newName) onLocalUpdate,
+  ) async {
+    final nameCtrl = TextEditingController(text: item['name']?.toString() ?? '');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Text('Edit $entityLabel Name'),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: '$entityLabel Name *',
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final newName = nameCtrl.text.trim();
+    if (newName.isEmpty) return;
+    try {
+      await context
+          .read<AuthProvider>()
+          .api
+          .patch('$endpoint/${item['id']}', {'name': newName});
+      if (!mounted) return;
+      setState(() => onLocalUpdate(newName));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$entityLabel renamed to "$newName"')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -739,6 +811,17 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         selectedId: _selDist?['id'],
         emptyText: 'No distributors registered.',
         onSelect: _selectDistributor,
+        onEditItem: (item) => _editEntityName(
+          'Distributor',
+          '/distributors',
+          item,
+          (newName) {
+            for (final d in _distributors) {
+              if (d['id'] == item['id']) d['name'] = newName;
+            }
+            if (_selDist?['id'] == item['id']) _selDist!['name'] = newName;
+          },
+        ),
         width: colWidth.clamp(250.0, 420.0),
       ),
       _buildColumn(
@@ -751,6 +834,17 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
             ? 'Select a distributor.'
             : 'No organisations registered yet.',
         onSelect: _selectOrganisation,
+        onEditItem: (item) => _editEntityName(
+          'Organisation',
+          '/organisations',
+          item,
+          (newName) {
+            for (final o in _organisations) {
+              if (o['id'] == item['id']) o['name'] = newName;
+            }
+            if (_selOrg?['id'] == item['id']) _selOrg!['name'] = newName;
+          },
+        ),
         width: colWidth.clamp(250.0, 420.0),
       ),
       _buildColumn(
@@ -763,6 +857,30 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
             ? 'Select an organisation.'
             : 'No societies registered yet.',
         onSelect: _selectSociety,
+        onEditItem: (item) => _editEntityName(
+          'Society',
+          '/societies',
+          item,
+          (newName) {
+            for (final s in _societies) {
+              if (s['id'] == item['id']) s['name'] = newName;
+            }
+            if (_selSoc?['id'] == item['id']) _selSoc!['name'] = newName;
+          },
+        ),
+        onUsers: _selSoc == null
+            ? null
+            : () => _openUsersDrawer(_selSoc!['name'], 'society'),
+        onAddUser: _selSoc == null
+            ? null
+            : () => showAddUserWithScopeDialog(
+                  context,
+                  scopeLabel:
+                      '${_selDist?['name']} > ${_selOrg?['name']} > ${_selSoc!['name']}',
+                  distributorId: _selDist?['id'],
+                  organisationId: _selOrg?['id'],
+                  societyId: _selSoc!['id'],
+                ),
         width: colWidth.clamp(250.0, 420.0),
       ),
       _buildColumn(
@@ -774,6 +892,17 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         emptyText:
             _selSoc == null ? 'Select a society.' : 'No towers registered yet.',
         onSelect: _selectTower,
+        onEditItem: (item) => _editEntityName(
+          'Tower',
+          '/towers',
+          item,
+          (newName) {
+            for (final t in _towers) {
+              if (t['id'] == item['id']) t['name'] = newName;
+            }
+            if (_selTower?['id'] == item['id']) _selTower!['name'] = newName;
+          },
+        ),
         onUsers: _selTower == null
             ? null
             : () => _openUsersDrawer(_selTower!['name'], 'tower'),
@@ -808,6 +937,17 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
           },
           onAddEntity: _openAddDeviceDialog,
           addEntityLabel: 'Device',
+          onEditItem: (item) => _editEntityName(
+            'Device',
+            '/devices',
+            item,
+            (newName) {
+              for (final d in _devices) {
+                if (d['id'] == item['id']) d['name'] = newName;
+              }
+              if (_selDevice?['id'] == item['id']) _selDevice!['name'] = newName;
+            },
+          ),
           onUsers: () => _openUsersDrawer(_selTower!['name'], 'tower'),
           onAddUser: () => showAddUserWithScopeDialog(
             context,
