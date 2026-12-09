@@ -14,6 +14,8 @@ import { Role } from './users/entities/role.entity';
 import { Permission } from './users/entities/permission.entity';
 import { UserRoleAssignment } from './users/entities/user-role-assignment.entity';
 import { AuditLog } from './audit-logs/entities/audit-log.entity';
+import { DistributorApplication } from './distributor-applications/entities/distributor-application.entity';
+import { Invitation } from './distributor-applications/entities/invitation.entity';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { DistributorsModule } from './distributors/distributors.module';
@@ -25,6 +27,7 @@ import { DevicesModule } from './devices/devices.module';
 import { HierarchyModule } from './hierarchy/hierarchy.module';
 import { AuditLogsModule } from './audit-logs/audit-logs.module';
 import { CommunicationModule } from './communication/communication.module';
+import { DistributorApplicationsModule } from './distributor-applications/distributor-applications.module';
 import { SeedService } from './database/seed.service';
 
 @Module({
@@ -47,6 +50,8 @@ import { SeedService } from './database/seed.service';
         Permission,
         UserRoleAssignment,
         AuditLog,
+        DistributorApplication,
+        Invitation,
       ],
       synchronize: true,
     }),
@@ -71,6 +76,7 @@ import { SeedService } from './database/seed.service';
     DevicesModule,
     HierarchyModule,
     CommunicationModule,
+    DistributorApplicationsModule,
   ],
   providers: [SeedService],
 })

@@ -62,6 +62,36 @@ export class UsersService {
     return list.map((u) => this.sanitizeUser(u));
   }
 
+  async findResidentCount(user: AuthUser): Promise<{ count: number }> {
+    const qb = this.assignmentRepo
+      .createQueryBuilder('a')
+      .innerJoin(User, 'u', 'u.id = a.userId')
+      .where('a.deletedAt IS NULL')
+      .andWhere('u.deletedAt IS NULL')
+      .andWhere('a.role = :role', { role: RoleName.VIEWER })
+      .andWhere('(a.towerId IS NOT NULL OR a.flatId IS NOT NULL)');
+
+    if (!ScopeHelper.isSuperAdmin(user)) {
+      const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
+      const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
+      const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
+      if (socIds.length > 0) {
+        qb.andWhere('a.societyId IN (:...socIds)', { socIds });
+      } else if (orgIds.length > 0) {
+        qb.andWhere('a.organisationId IN (:...orgIds)', { orgIds });
+      } else if (distIds.length > 0) {
+        qb.andWhere('a.distributorId IN (:...distIds)', { distIds });
+      } else {
+        return { count: 0 };
+      }
+    }
+
+    const result = await qb
+      .select('COUNT(DISTINCT a.userId)', 'count')
+      .getRawOne<{ count: string }>();
+    return { count: Number(result?.count ?? 0) };
+  }
+
   async create(user: AuthUser, dto: any) {
     if (!dto.fullName || !dto.email || !dto.username || !dto.password || !dto.role) {
       throw new BadRequestException(

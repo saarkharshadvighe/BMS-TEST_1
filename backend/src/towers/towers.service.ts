@@ -15,6 +15,7 @@ import { AuditLog } from '../audit-logs/entities/audit-log.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { RoleName } from '../common/enums/role.enum';
 
 @Injectable()
 export class TowersService {
@@ -73,7 +74,7 @@ export class TowersService {
         where: { towerId: t.id, configStatus: 'Configured', deletedAt: IsNull() },
       });
       const residentsCount = await this.assignRepo.count({
-        where: { towerId: t.id, deletedAt: IsNull() },
+        where: { towerId: t.id, role: RoleName.VIEWER, deletedAt: IsNull() },
       });
       const flatsCount = await this.flatRepo.count({
         where: { towerId: t.id, deletedAt: IsNull() },
@@ -215,7 +216,7 @@ export class TowersService {
       where: { towerId: id, occupancyStatus: 'Vacant', deletedAt: IsNull() },
     });
     const registeredResidents = await this.assignRepo.count({
-      where: { towerId: id, deletedAt: IsNull() },
+      where: { towerId: id, role: RoleName.VIEWER, deletedAt: IsNull() },
     });
     const registeredDevices = await this.deviceRepo.count({
       where: { towerId: id, deletedAt: IsNull() },
@@ -259,7 +260,7 @@ export class TowersService {
     }
 
     const residentsCount = await this.assignRepo.count({
-      where: { towerId: id, deletedAt: IsNull() },
+      where: { towerId: id, role: RoleName.VIEWER, deletedAt: IsNull() },
     });
     const flatsCount = await this.flatRepo.count({
       where: { towerId: id, deletedAt: IsNull() },

@@ -3,12 +3,15 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/theme_provider.dart';
 import '../screens/dashboard_screen.dart';
+import '../screens/distributor_dashboard_screen.dart';
 import '../screens/hierarchy_explorer_screen.dart';
 import '../screens/devices_screen.dart';
 import '../screens/towers_screen.dart';
 import '../screens/residents_screen.dart';
 import '../screens/audit_logs_screen.dart';
 import '../screens/settings_screen.dart';
+import 'super_admin_shell.dart';
+import 'distributor_shell.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -34,7 +37,8 @@ class _AppShellState extends State<AppShell> {
   Widget _buildBody() {
     switch (_selectedIndex) {
       case 0:
-        return DashboardScreen(onNavigate: (i) => setState(() => _selectedIndex = i));
+        return DashboardScreen(
+            onNavigate: (i) => setState(() => _selectedIndex = i));
       case 1:
         return HierarchyExplorerScreen(
           onOpenSettings: () => setState(() => _selectedIndex = 6),
@@ -57,6 +61,12 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    if (auth.isSuperAdmin) {
+      return const SuperAdminShell();
+    }
+    if (auth.assignments.any((a) => a['role'] == 'distributor_admin')) {
+      return const DistributorShell();
+    }
     final theme = context.watch<ThemeProvider>();
     final isDesktop = MediaQuery.of(context).size.width >= 900;
 
