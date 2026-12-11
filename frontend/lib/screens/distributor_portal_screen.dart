@@ -43,14 +43,40 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
 
   Future<void> _signIn() async {
     setState(() => _error = null);
+    final auth = context.read<AuthProvider>();
     try {
-      await context.read<AuthProvider>().login(
-            _userCtrl.text.trim(),
-            _passCtrl.text,
-          );
+      await auth.login(
+        _userCtrl.text.trim(),
+        _passCtrl.text,
+        portal: 'distributor',
+      );
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     } catch (e) {
-      setState(() => _error = e.toString());
+      var errorMessage = e.toString();
+      if (e is WorkspaceSelectionRequired && mounted) {
+        final selectionError = e as WorkspaceSelectionRequired;
+        final selected = await showDialog<String>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: const Text('Choose distributor workspace'),
+            children: selectionError.assignments.map((a) => SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, a['id']?.toString()),
+              child: Text('Distributor ${a['distributorId'] ?? ''}'),
+            )).toList(),
+          ),
+        );
+        if (selected != null && mounted) {
+          try {
+            await auth.login(_userCtrl.text.trim(), _passCtrl.text,
+                portal: 'distributor', assignmentId: selected);
+            if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+            return;
+          } catch (retryError) {
+            errorMessage = retryError.toString();
+          }
+        }
+      }
+      setState(() => _error = errorMessage);
     }
   }
 

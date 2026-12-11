@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import 'distributor_portal_screen.dart';
+import 'operations_portal_screen.dart';
 
 class ActivateInvitationScreen extends StatefulWidget {
   final String? initialToken;
@@ -138,9 +139,19 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
                           await auth.logout();
                         }
                         if (!context.mounted) return;
+                        final role = _verified?['role']?.toString();
+                        if (role != 'distributor_admin' && role != 'society_admin') {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('This invitation role is not supported for sign-in.')),
+                          );
+                          return;
+                        }
                         Navigator.of(context).pushAndRemoveUntil(
                           MaterialPageRoute(
-                              builder: (_) => const DistributorPortalScreen()),
+                            builder: (_) => role == 'society_admin'
+                                ? const OperationsPortalScreen()
+                                : const DistributorPortalScreen(),
+                          ),
                           (r) => false,
                         );
                       },

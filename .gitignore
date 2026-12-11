@@ -23,3 +23,5 @@ build/
 *.key
 *.jks
 *.keystore
+# Local database backups
+*.sqlite*.bak

@@ -53,4 +53,18 @@ export class SocietiesController {
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
     return this.service.update(user, id, dto);
   }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+  )
+  @Post(':id/appoint-head')
+  appointHead(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: { fullName: string; email: string; mobile?: string },
+  ) {
+    return this.service.appointHead(user, id, dto);
+  }
 }

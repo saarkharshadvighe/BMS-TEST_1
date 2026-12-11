@@ -31,10 +31,16 @@ class _TowersScreenState extends State<TowersScreen> {
     try {
       final api = context.read<AuthProvider>().api;
       final socs = await api.get('/societies');
-      final q = _selectedSocietyId != null ? '?societyId=$_selectedSocietyId' : '';
+      final auth = context.read<AuthProvider>();
+      final isSocietyHead = auth.activePortal == 'society_head';
+      final assignedSocietyId = auth.workspace?['societyId']?.toString();
+      if (isSocietyHead) _selectedSocietyId = assignedSocietyId;
+      final querySocietyId = isSocietyHead ? assignedSocietyId : _selectedSocietyId;
+      final q = querySocietyId != null ? '?societyId=$querySocietyId' : '';
       final towers = await api.get('/towers$q');
       setState(() {
-        _societies = List<dynamic>.from(socs);
+        _societies = List<dynamic>.from(socs).where((s) =>
+            !isSocietyHead || s['id']?.toString() == assignedSocietyId).toList();
         _items = List<dynamic>.from(towers);
       });
     } finally {
@@ -68,18 +74,27 @@ class _TowersScreenState extends State<TowersScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    DropdownButtonFormField<String>(
-                      value: socId,
-                      decoration: const InputDecoration(labelText: 'Parent Society *'),
-                      items: _societies
-                          .map((s) => DropdownMenuItem<String>(
-                                value: s['id'],
-                                child: Text(s['name']),
-                              ))
-                          .toList(),
-                      onChanged: (v) => setDlgState(() => socId = v),
-                      validator: (v) => v == null ? 'Required' : null,
-                    ),
+                    if (context.read<AuthProvider>().activePortal == 'society_head')
+                      InputDecorator(
+                        decoration: const InputDecoration(labelText: 'Assigned Society'),
+                        child: Text(_societies.firstWhere(
+                          (s) => s['id']?.toString() == socId,
+                          orElse: () => {'name': 'Assigned Society'},
+                        )['name'].toString()),
+                      )
+                    else
+                      DropdownButtonFormField<String>(
+                        value: socId,
+                        decoration: const InputDecoration(labelText: 'Parent Society *'),
+                        items: _societies
+                            .map((s) => DropdownMenuItem<String>(
+                                  value: s['id'],
+                                  child: Text(s['name']),
+                                ))
+                            .toList(),
+                        onChanged: (v) => setDlgState(() => socId = v),
+                        validator: (v) => v == null ? 'Required' : null,
+                      ),
                     const SizedBox(height: 10),
                     TextFormField(
                       controller: name,
@@ -527,7 +542,7 @@ class _TowersScreenState extends State<TowersScreen> {
             runSpacing: 10,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SizedBox(
+               if (context.watch<AuthProvider>().activePortal != 'society_head') SizedBox(
                 width: 240,
                 child: TextField(
                   decoration: const InputDecoration(

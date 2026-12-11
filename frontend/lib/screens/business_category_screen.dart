@@ -62,14 +62,26 @@ class BusinessCategoryScreen extends StatelessWidget {
                         title: 'Organisation',
                         subtitle: 'Manage organisations, builders and societies.',
                         accent: const Color(0xFF142D3B),
-                        onTap: () => Navigator.of(context).pop(),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const DistributorPortalScreen(),
+                            ),
+                          );
+                        },
                       ),
                       _CategoryCard(
                         icon: Icons.engineering_outlined,
                         title: 'Builder',
                         subtitle: 'Manage projects and societies.',
                         accent: const Color(0xFF142D3B),
-                        onTap: () => Navigator.of(context).pop(),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const DistributorPortalScreen(),
+                            ),
+                          );
+                        },
                       ),
                     ];
                     if (wide) {

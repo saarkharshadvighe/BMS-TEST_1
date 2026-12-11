@@ -45,12 +45,12 @@ class _DistributorDashboardScreenState
       if (!mounted) return;
       final residentResult = results[4] as Map<String, dynamic>;
       final distributors = results[6] as List<dynamic>;
-      final authAssignments =
-          context.read<AuthProvider>().assignments;
+      final activeDistributorId =
+          context.read<AuthProvider>().workspace?['distributorId']?.toString();
       String status = 'Unknown';
       for (final distributor in distributors) {
         final id = distributor['id']?.toString();
-        if (authAssignments.any((a) => a['distributorId'] == id)) {
+        if (id == activeDistributorId) {
           status = distributor['isEnabled'] == true ? 'Active' : 'Inactive';
           break;
         }
@@ -184,8 +184,8 @@ class _DistributorDashboardScreenState
                 children: [
                   _statCard('Organisations', '$_orgs', Icons.corporate_fare,
                       'organisations'),
-                  _statCard('Builders', '0', Icons.engineering_outlined,
-                      'builders'),
+                  _statCard(
+                      'Builders', '0', Icons.engineering_outlined, 'builders'),
                   _statCard('Societies', '$_societies', Icons.location_city,
                       'properties'),
                   _statCard(
@@ -272,8 +272,8 @@ class _DistributorDashboardScreenState
                         Icons.report_problem_outlined, 'Escalated issues', '–',
                         showIntegrationStatus: true),
                     const Divider(height: 1),
-                    _actionRow(
-                        Icons.notifications_active_outlined, 'Critical alerts', '–',
+                    _actionRow(Icons.notifications_active_outlined,
+                        'Critical alerts', '–',
                         showIntegrationStatus: true),
                     const Divider(height: 1),
                     _actionRow(

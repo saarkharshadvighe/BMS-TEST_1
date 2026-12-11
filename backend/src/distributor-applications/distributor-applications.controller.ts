@@ -15,6 +15,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { RoleName } from '../common/enums/role.enum';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
+import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
 
 @ApiTags('Distributor Applications & Invitations')
 @Controller()
@@ -92,7 +93,11 @@ export class DistributorApplicationsController {
   }
 
   @Post('invitations/activate')
-  activateInvitation(@Body() body: { token: string; password: string }) {
-    return this.service.activateInvitation(body.token, body.password);
+  @UseGuards(OptionalJwtAuthGuard)
+  activateInvitation(
+    @Body() body: { token: string; password: string },
+    @CurrentUser() user: AuthUser | null,
+  ) {
+    return this.service.activateInvitation(body.token, body.password, user);
   }
 }

@@ -7,6 +7,7 @@ import { Society } from '../societies/entities/society.entity';
 import { Tower } from '../towers/entities/tower.entity';
 import { Device } from '../devices/entities/device.entity';
 import { User } from '../users/entities/user.entity';
+import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 
@@ -19,6 +20,8 @@ export class HierarchyService {
     @InjectRepository(Tower) private readonly towerRepo: Repository<Tower>,
     @InjectRepository(Device) private readonly deviceRepo: Repository<Device>,
     @InjectRepository(User) private readonly userRepo: Repository<User>,
+    @InjectRepository(UserRoleAssignment)
+    private readonly assignmentRepo: Repository<UserRoleAssignment>,
   ) {}
 
   async getTree(user: AuthUser) {
@@ -117,7 +120,39 @@ export class HierarchyService {
       }
     }
 
-    const users = await this.userRepo.count({ where: { deletedAt: IsNull() } });
+    let users: number;
+    if (user.activeAssignment.role === 'distributor_admin') {
+      const distributorId = user.activeAssignment.distributorId;
+      if (!distributorId) {
+        users = 0;
+      } else {
+        const childOrganisationIds = tree.flatMap((d) => d.children.map((o) => o.id));
+        const childSocietyIds = tree.flatMap((d) =>
+          d.children.flatMap((o) => o.children.map((s) => s.id)),
+        );
+        const qb = this.assignmentRepo
+          .createQueryBuilder('a')
+          .innerJoin(User, 'u', 'u.id = a.userId AND u.deletedAt IS NULL')
+          .where('a.deletedAt IS NULL');
+        const scopeConditions = ['a.distributorId = :distributorId'];
+        const parameters: Record<string, unknown> = { distributorId };
+        if (childOrganisationIds.length) {
+          scopeConditions.push('a.organisationId IN (:...childOrganisationIds)');
+          parameters.childOrganisationIds = childOrganisationIds;
+        }
+        if (childSocietyIds.length) {
+          scopeConditions.push('a.societyId IN (:...childSocietyIds)');
+          parameters.childSocietyIds = childSocietyIds;
+        }
+        const result = await qb
+          .andWhere(`(${scopeConditions.join(' OR ')})`, parameters)
+          .select('COUNT(DISTINCT a.userId)', 'count')
+          .getRawOne<{ count: string }>();
+        users = Number(result?.count ?? 0);
+      }
+    } else {
+      users = await this.userRepo.count({ where: { deletedAt: IsNull() } });
+    }
 
     return {
       distributors,

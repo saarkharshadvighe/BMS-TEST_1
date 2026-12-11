@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
@@ -306,7 +307,7 @@ export class DistributorApplicationsService {
     };
   }
 
-  async activateInvitation(token: string, password: string) {
+  async activateInvitation(token: string, password: string, authUser?: AuthUser | null) {
     if (!password || password.length < 6) {
       throw new BadRequestException('Password must be at least 6 characters');
     }
@@ -321,11 +322,11 @@ export class DistributorApplicationsService {
         throw new BadRequestException('Invitation has expired');
       }
 
-      const passwordHash = await bcrypt.hash(password, 10);
       let user = await manager.findOne(User, {
         where: { email: inv.email, deletedAt: IsNull() },
       });
       if (!user) {
+        const passwordHash = await bcrypt.hash(password, 10);
         user = manager.create(User, {
           fullName: inv.companyName,
           email: inv.email,
@@ -336,25 +337,40 @@ export class DistributorApplicationsService {
         });
         user = await manager.save(user);
       } else {
-        user.passwordHash = passwordHash;
-        user.isEnabled = true;
-        user = await manager.save(user);
+        if (!authUser || authUser.userId !== user.id || authUser.email !== user.email) {
+          throw new UnauthorizedException(
+            'This invitation belongs to an existing account. Sign in as that account before activation.',
+          );
+        }
+        if (!user.isEnabled) {
+          throw new UnauthorizedException('The existing account is disabled');
+        }
       }
 
+      const isSocAdmin = inv.role === RoleName.SOCIETY_ADMIN;
       const existingAssign = await manager.findOne(UserRoleAssignment, {
-        where: {
-          userId: user.id,
-          distributorId: inv.distributorId,
-          role: inv.role,
-          deletedAt: IsNull(),
-        },
+        where: isSocAdmin
+          ? {
+              userId: user.id,
+              societyId: inv.distributorId,
+              role: inv.role,
+              deletedAt: IsNull(),
+            }
+          : {
+              userId: user.id,
+              distributorId: inv.distributorId,
+              role: inv.role,
+              deletedAt: IsNull(),
+            },
       });
       if (!existingAssign) {
         await manager.save(
           manager.create(UserRoleAssignment, {
             userId: user.id,
             role: inv.role,
-            distributorId: inv.distributorId,
+            ...(isSocAdmin
+              ? { societyId: inv.distributorId }
+              : { distributorId: inv.distributorId }),
             isEnabled: true,
           }),
         );

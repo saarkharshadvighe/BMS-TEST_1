@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import 'business_category_screen.dart';
+import 'residential_portal_screen.dart';
+import 'operations_portal_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -41,6 +43,7 @@ class _LoginScreenState extends State<LoginScreen> {
       await context.read<AuthProvider>().login(
             _userCtrl.text.trim(),
             _passCtrl.text,
+            portal: 'platform_admin',
           );
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
@@ -241,6 +244,18 @@ class _LoginScreenState extends State<LoginScreen> {
             Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => const BusinessCategoryScreen(),
+              ),
+            );
+          } else if (label == 'Residential') {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const ResidentialPortalScreen(),
+              ),
+            );
+          } else if (label == 'Operations') {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const OperationsPortalScreen(),
               ),
             );
           } else {

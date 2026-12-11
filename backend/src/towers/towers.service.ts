@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -174,8 +175,17 @@ export class TowersService {
     const soc = await this.socRepo.findOne({
       where: { id: existing.societyId, deletedAt: IsNull() },
     });
-    if (soc) {
-      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    if (!soc) throw new NotFoundException('Parent society not found');
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    if (dto.societyId !== undefined && dto.societyId !== existing.societyId) {
+      if (!ScopeHelper.isSuperAdmin(user)) {
+        throw new ForbiddenException('Cannot move a tower outside the active workspace');
+      }
+      const parent = await this.socRepo.findOne({
+        where: { id: dto.societyId, deletedAt: IsNull() },
+      });
+      if (!parent) throw new NotFoundException('Parent society not found');
+      if (!parent.isEnabled) throw new BadRequestException('Parent society is disabled');
     }
 
     const prev = { ...existing };
@@ -255,9 +265,8 @@ export class TowersService {
     const soc = await this.socRepo.findOne({
       where: { id: existing.societyId, deletedAt: IsNull() },
     });
-    if (soc) {
-      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
-    }
+    if (!soc) throw new NotFoundException('Parent society not found');
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
 
     const residentsCount = await this.assignRepo.count({
       where: { towerId: id, role: RoleName.VIEWER, deletedAt: IsNull() },
@@ -289,9 +298,9 @@ export class TowersService {
       actionType: 'DELETE',
       entityType: 'tower',
       entityId: existing.id,
-      distributorId: soc?.distributorId,
-      organisationId: soc?.organisationId,
-      societyId: soc?.id,
+      distributorId: soc.distributorId,
+      organisationId: soc.organisationId,
+      societyId: soc.id,
       previousValues: existing,
     });
 

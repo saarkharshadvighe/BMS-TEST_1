@@ -25,9 +25,13 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final api = context.read<AuthProvider>().api;
+      final auth = context.read<AuthProvider>();
+      final api = auth.api;
       final dists = await api.get('/distributors');
-      final q = _selectedDistId != null ? '?distributorId=$_selectedDistId' : '';
+      final isPlatformAdmin = auth.isSuperAdmin;
+      final q = isPlatformAdmin && _selectedDistId != null
+          ? '?distributorId=$_selectedDistId'
+          : '';
       final orgs = await api.get('/organisations$q');
       setState(() {
         _distributors = List<dynamic>.from(dists);
@@ -40,15 +44,19 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
 
   Future<void> _openForm([Map<String, dynamic>? existing]) async {
     final formKey = GlobalKey<FormState>();
-    String? distId = existing?['distributorId'] ??
+    final auth = context.read<AuthProvider>();
+    final isDistributorWorkspace = auth.activePortal == 'distributor';
+    final activeDistributorId = auth.workspace?['distributorId']?.toString();
+    String? distId = (isDistributorWorkspace ? activeDistributorId : null) ??
+        existing?['distributorId'] ??
         _selectedDistId ??
         (_distributors.isNotEmpty ? _distributors.first['id'] : null);
     final name = TextEditingController(text: existing?['name'] ?? '');
     final address = TextEditingController(text: existing?['address'] ?? '');
     final pincode = TextEditingController(text: existing?['pincode'] ?? '');
     final contact = TextEditingController(text: existing?['contact'] ?? '');
-    final deviceLimit =
-        TextEditingController(text: (existing?['deviceLimit'] ?? 100).toString());
+    final deviceLimit = TextEditingController(
+        text: (existing?['deviceLimit'] ?? 100).toString());
     final logoUrl = TextEditingController(text: existing?['logoUrl'] ?? '');
     final themeUrl = TextEditingController(text: existing?['themeUrl'] ?? '');
     bool isEnabled = existing?['isEnabled'] ?? true;
@@ -58,7 +66,8 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) => AlertDialog(
-          title: Text(existing == null ? 'Add Organisation' : 'Edit Organisation'),
+          title:
+              Text(existing == null ? 'Add Organisation' : 'Edit Organisation'),
           content: SizedBox(
             width: 480,
             child: SingleChildScrollView(
@@ -67,23 +76,28 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    DropdownButtonFormField<String>(
-                      value: distId,
-                      decoration: const InputDecoration(labelText: 'Parent Distributor *'),
-                      items: _distributors
-                          .map((d) => DropdownMenuItem<String>(
-                                value: d['id'],
-                                child: Text(d['name']),
-                              ))
-                          .toList(),
-                      onChanged: (v) => setDlgState(() => distId = v),
-                      validator: (v) => v == null ? 'Required' : null,
-                    ),
-                    const SizedBox(height: 10),
+                    if (!isDistributorWorkspace) ...[
+                      DropdownButtonFormField<String>(
+                        value: distId,
+                        decoration: const InputDecoration(
+                            labelText: 'Parent Distributor *'),
+                        items: _distributors
+                            .map((d) => DropdownMenuItem<String>(
+                                  value: d['id'],
+                                  child: Text(d['name']),
+                                ))
+                            .toList(),
+                        onChanged: (v) => setDlgState(() => distId = v),
+                        validator: (v) => v == null ? 'Required' : null,
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     TextFormField(
                       controller: name,
-                      decoration: const InputDecoration(labelText: 'Organisation Name *'),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                      decoration: const InputDecoration(
+                          labelText: 'Organisation Name *'),
+                      validator: (v) =>
+                          (v == null || v.isEmpty) ? 'Required' : null,
                     ),
                     const SizedBox(height: 10),
                     TextFormField(
@@ -96,14 +110,16 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                         Expanded(
                           child: TextFormField(
                             controller: pincode,
-                            decoration: const InputDecoration(labelText: 'Pincode'),
+                            decoration:
+                                const InputDecoration(labelText: 'Pincode'),
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: TextFormField(
                             controller: contact,
-                            decoration: const InputDecoration(labelText: 'Contact'),
+                            decoration:
+                                const InputDecoration(labelText: 'Contact'),
                           ),
                         ),
                       ],
@@ -112,21 +128,23 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                     TextFormField(
                       controller: deviceLimit,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Device Limit *'),
-                      validator: (v) =>
-                          (int.tryParse(v ?? '') ?? 0) <= 0 ? 'Must be > 0' : null,
+                      decoration:
+                          const InputDecoration(labelText: 'Device Limit *'),
+                      validator: (v) => (int.tryParse(v ?? '') ?? 0) <= 0
+                          ? 'Must be > 0'
+                          : null,
                     ),
                     const SizedBox(height: 10),
                     TextFormField(
                       controller: logoUrl,
-                      decoration:
-                          const InputDecoration(labelText: 'Organisation Logo URL'),
+                      decoration: const InputDecoration(
+                          labelText: 'Organisation Logo URL'),
                     ),
                     const SizedBox(height: 10),
                     TextFormField(
                       controller: themeUrl,
-                      decoration:
-                          const InputDecoration(labelText: 'Organisation Theme URL'),
+                      decoration: const InputDecoration(
+                          labelText: 'Organisation Theme URL'),
                     ),
                     SwitchListTile(
                       title: const Text('Is Enabled'),
@@ -189,32 +207,36 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isPlatformAdmin = context.watch<AuthProvider>().isSuperAdmin;
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  value: _selectedDistId,
-                  decoration: const InputDecoration(
-                    labelText: 'Filter by Distributor',
+              if (isPlatformAdmin) ...[
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: _selectedDistId,
+                    decoration: const InputDecoration(
+                      labelText: 'Filter by Distributor',
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                          value: null, child: Text('All Distributors')),
+                      ..._distributors.map((d) => DropdownMenuItem<String>(
+                            value: d['id'],
+                            child: Text(d['name']),
+                          )),
+                    ],
+                    onChanged: (v) {
+                      _selectedDistId = v;
+                      _load();
+                    },
                   ),
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('All Distributors')),
-                    ..._distributors.map((d) => DropdownMenuItem<String>(
-                          value: d['id'],
-                          child: Text(d['name']),
-                        )),
-                  ],
-                  onChanged: (v) {
-                    _selectedDistId = v;
-                    _load();
-                  },
                 ),
-              ),
-              const SizedBox(width: 12),
+                const SizedBox(width: 12),
+              ],
               FilledButton.icon(
                 onPressed: _distributors.isEmpty ? null : () => _openForm(),
                 icon: const Icon(Icons.add),
@@ -238,10 +260,12 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                       child: ListTile(
                         leading: const CircleAvatar(
                           backgroundColor: Color(0xFF0284C7),
-                          child: Icon(Icons.corporate_fare, color: Colors.white),
+                          child:
+                              Icon(Icons.corporate_fare, color: Colors.white),
                         ),
                         title: Text(o['name'] ?? '',
-                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(
                             'Devices: $devCount / $devLimit • Paid: ${o['isPaid'] == true ? 'Yes' : 'No'}'),
                         trailing: Row(

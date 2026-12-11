@@ -5,7 +5,8 @@ import 'constants.dart';
 class ApiException implements Exception {
   final int statusCode;
   final String message;
-  ApiException(this.statusCode, this.message);
+  final dynamic details;
+  ApiException(this.statusCode, this.message, [this.details]);
 
   @override
   String toString() => message;
@@ -65,6 +66,6 @@ class ApiClient {
     final msg = (decoded is Map && decoded['message'] != null)
         ? decoded['message'].toString()
         : 'Request failed (${res.statusCode})';
-    throw ApiException(res.statusCode, msg);
+    throw ApiException(res.statusCode, msg, decoded);
   }
 }
