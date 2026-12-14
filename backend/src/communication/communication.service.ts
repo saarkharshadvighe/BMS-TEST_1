@@ -52,9 +52,33 @@ import {
 import { CommunicationLatencyMetrics } from './communication-latency-metrics';
 import { canCoalescePendingRead } from './register-read-planner';
 
+export const TRUSTED_INTERNAL_WRITE_REASONS = new Set([
+  'stress_test',
+  'mixed_workload',
+  'phase_test_harness',
+  'acceptance_test',
+  'gate_a_test_fixture',
+  'phase0_test',
+  'phase1_test',
+  'phase4_test',
+  'phase5_test',
+  'phase6_test',
+] as const);
+export type TrustedInternalWriteReason =
+  | 'stress_test'
+  | 'mixed_workload'
+  | 'phase_test_harness'
+  | 'acceptance_test'
+  | 'gate_a_test_fixture'
+  | 'phase0_test'
+  | 'phase1_test'
+  | 'phase4_test'
+  | 'phase5_test'
+  | 'phase6_test';
+
 export type WriteAuthorizationContext =
   | { authorizeBeforeDispatch: () => Promise<boolean> | boolean; internalSystemReason?: never }
-  | { internalSystemReason: string; authorizeBeforeDispatch?: never };
+  | { internalSystemReason: TrustedInternalWriteReason; authorizeBeforeDispatch?: never };
 
 export type HardwareWriteStatus =
   | 'verified'
@@ -285,8 +309,41 @@ export class CommunicationService
     @Optional()
     private readonly dataSource?: DataSource,
   ) {
-    this.stateStore.setPersister(async (deviceId, patch) => {
-      await this.deviceRepo.update(deviceId, patch);
+    this.stateStore.setPersister(async (deviceId, patch, guard) => {
+      if (typeof this.deviceRepo.createQueryBuilder === 'function') {
+        const setPayload: Record<string, any> = { ...patch };
+        if (guard?.flushObserved) {
+          setPayload.persistenceRevision = guard.nextStateRevision;
+        }
+        const qb = this.deviceRepo
+          .createQueryBuilder()
+          .update(Device)
+          .set(setPayload)
+          .where('id = :id', { id: deviceId })
+          .andWhere('deleted_at IS NULL');
+        if (guard) {
+          qb.andWhere('config_generation = :gen', { gen: guard.expectedConfigGeneration });
+          if (guard.flushObserved) {
+            qb.andWhere('persistence_revision < :nextRev', { nextRev: guard.nextStateRevision });
+          }
+        }
+        const res = await qb.execute();
+        return (res.affected ?? 0) > 0;
+      }
+      if (guard && typeof this.deviceRepo.findOne === 'function') {
+        const cur = await this.deviceRepo.findOne({ where: { id: deviceId } });
+        if (!cur || cur.deletedAt) return false;
+        const dbGen = Number((cur as any).configGeneration ?? 1);
+        if (dbGen !== guard.expectedConfigGeneration) return false;
+        if (guard.flushObserved && Number((cur as any).persistenceRevision ?? 0) >= guard.nextStateRevision) {
+          return false;
+        }
+      }
+      await this.deviceRepo.update(deviceId, {
+        ...patch,
+        ...(guard?.flushObserved ? { persistenceRevision: guard.nextStateRevision } : {}),
+      } as any);
+      return true;
     });
   }
 
@@ -1095,6 +1152,7 @@ export class CommunicationService
       this.reconnectTimer = null;
     }
     this.stopDiagnosticSession();
+    this.stateStore.clearTimers();
     this.connectionEpoch += 1;
     // Pause active range-poll timers on disconnect, preserving user-active intents for reconnect recovery
     for (const [devId, rp] of this.rangePollByDevice.entries()) {
@@ -1906,7 +1964,7 @@ export class CommunicationService
     const hasCallback = typeof authContext?.authorizeBeforeDispatch === 'function';
     const hasInternalReason =
       typeof authContext?.internalSystemReason === 'string' &&
-      authContext.internalSystemReason.trim().length > 0;
+      TRUSTED_INTERNAL_WRITE_REASONS.has(authContext.internalSystemReason as TrustedInternalWriteReason);
     if (!hasCallback && !hasInternalReason) {
       this.metrics.writesRejected += 1;
       throw new ForbiddenException('Explicit command authorization context is required');

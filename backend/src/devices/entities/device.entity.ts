@@ -112,4 +112,10 @@ export class Device extends BaseAuditEntity {
 
   @Column({ name: 'desired_registers', type: 'simple-json', nullable: true })
   desiredRegisters: Record<string, number> | null;
+
+  @Column({ name: 'config_generation', type: 'integer', default: 1 })
+  configGeneration: number;
+
+  @Column({ name: 'persistence_revision', type: 'integer', default: 0 })
+  persistenceRevision: number;
 }

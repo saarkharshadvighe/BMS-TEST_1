@@ -78,6 +78,14 @@ export interface DeviceStateChangeEvent {
   persistenceStatus: 'clean' | 'pending' | 'persisted' | 'error';
 }
 
+export interface PersistenceCommitGuard {
+  expectedConfigGeneration: number;
+  expectedPersistedRevision: number;
+  nextStateRevision: number;
+  flushObserved: boolean;
+  flushDesired: boolean;
+}
+
 export type PersistDeviceFn = (
   deviceId: string,
   patch: {
@@ -85,7 +93,8 @@ export type PersistDeviceFn = (
     desiredRegisters?: Record<string, number>;
     connectionStatus?: string;
   },
-) => Promise<void>;
+  guard?: PersistenceCommitGuard,
+) => Promise<boolean | void>;
 
 export function classifyPersistenceError(err: unknown): 'recoverable' | 'permanent' {
   const msg = (err instanceof Error ? err.message : String(err)).toUpperCase();
@@ -529,11 +538,17 @@ export class DeviceStateStore {
       if (snapshotConn !== undefined) patch.connectionStatus = snapshotConn;
       if (snapshotDesired !== undefined) patch.desiredRegisters = snapshotDesired;
 
-      await this.persister(deviceId, patch);
+      const committed = await this.persister(deviceId, patch, {
+        expectedConfigGeneration: targetConfigGen,
+        expectedPersistedRevision: st.persistedRevision,
+        nextStateRevision: targetRevision,
+        flushObserved,
+        flushDesired,
+      });
       this.lastPersistenceLatencyMs = Math.round((performance.now() - startedMs) * 100) / 100;
 
       const current = this.states.get(deviceId);
-      if (!current || current.deleted || current.configGeneration !== targetConfigGen) {
+      if (committed === false || !current || current.deleted || current.configGeneration !== targetConfigGen) {
         if (current && current.configGeneration !== targetConfigGen) {
           this.configGenerationConflicts += 1;
         }
@@ -613,14 +628,18 @@ export class DeviceStateStore {
     }
   }
 
-  async flushAllDirtyOnShutdown(timeoutMs = 1500): Promise<{ flushed: number; remainingDirty: number }> {
-    this.shuttingDown = true;
+  clearTimers() {
     for (const st of this.states.values()) {
       if (st.persistenceTimer) {
         clearTimeout(st.persistenceTimer);
         st.persistenceTimer = null;
       }
     }
+  }
+
+  async flushAllDirtyOnShutdown(timeoutMs = 1500): Promise<{ flushed: number; remainingDirty: number }> {
+    this.shuttingDown = true;
+    this.clearTimers();
 
     const dirtyIds = Array.from(this.states.values())
       .filter((s) => (s.dirty || s.dirtyDesired) && !s.deleted)

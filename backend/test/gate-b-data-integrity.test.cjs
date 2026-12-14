@@ -366,3 +366,123 @@ test('Gate B Mixed Workload: Multi-gateway + multi-slave polling, metadata updat
     await ds.destroy();
   }
 });
+
+test('Gate B Commit-Boundary SQLite Guard + Untrusted internalSystemReason + Safe Backup Rejection', async () => {
+  const { ds, brokerRepo, devRepo, dev, authUser } = await createIsolatedAppDb();
+  const broker = new MockMqttBroker();
+  const slave = new PassiveModbusSlave({ topicDeviceId: 'WM_GB1', slaveId: 1, delayMs: 10 });
+  slave.registers[155] = 777;
+  broker.addSlave(slave);
+
+  const comm = new CommunicationService(brokerRepo, devRepo, ds);
+  process.env.MQTT_HOST = '127.0.0.1';
+  await comm.connect(() => broker.createClient());
+  while (!comm.isHardwareConnected()) await new Promise((r) => setTimeout(r, 5));
+
+  const devicesService = new DevicesService(
+    devRepo, ds.getRepository(Tower), ds.getRepository(Society),
+    ds.getRepository(Organisation), ds.getRepository(Distributor),
+    ds, { log: async () => {} }, comm,
+  );
+
+  try {
+    // 0. Untrusted free-form internalSystemReason must be rejected with 0 FC06 publishes
+    const fc06Before = broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length;
+    await assert.rejects(
+      () => comm.writeRegister(dev, 251, 111, true, { internalSystemReason: 'injected_from_rest' }),
+      /Explicit command authorization context is required/,
+    );
+    const fc06After = broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length;
+    assert.equal(fc06After, fc06Before);
+
+    // 1. Pause old persistence write via createQueryBuilder barrier, change config in SQLite, then resume
+    await comm.readRegisters(dev, 155, 1);
+    let releaseOldPersist;
+    const oldPersistEntered = new Promise((res) => { releaseOldPersist = res; });
+    let resumePersist;
+    const holdPersist = new Promise((res) => { resumePersist = res; });
+
+    const origCreateQb = devRepo.createQueryBuilder.bind(devRepo);
+    let interceptOnce = true;
+    devRepo.createQueryBuilder = (...args) => {
+      const qb = origCreateQb(...args);
+      if (interceptOnce) {
+        interceptOnce = false;
+        const origUpdate = qb.update.bind(qb);
+        qb.update = (...uArgs) => {
+          const uqb = origUpdate(...uArgs);
+          const origExec = uqb.execute.bind(uqb);
+          uqb.execute = async () => {
+            releaseOldPersist();
+            await holdPersist;
+            return origExec();
+          };
+          return uqb;
+        };
+      }
+      return qb;
+    };
+
+    const flushPromise = comm.stateStore.flushDeviceState(dev.id);
+    await oldPersistEntered;
+
+    // Mutate hardware identity -> bumps config_generation in SQLite (1 -> 2)
+    await devicesService.update(authUser, dev.id, { slaveAddress: '9' });
+    resumePersist();
+    const committedOld = await flushPromise;
+    assert.equal(committedOld, false, 'Stale configGeneration flush must be rejected at SQLite commit boundary');
+
+    const rowAfterConfigChange = await devRepo.findOne({ where: { id: dev.id } });
+    assert.equal(Number(rowAfterConfigChange.configGeneration), 2);
+    assert.equal(Number(rowAfterConfigChange.holdingRegisters[155]), 0, 'Obsolete observation 777 must NOT commit to SQLite');
+
+    // 2. Valid observation at config_generation=2 persists to SQLite
+    const slave9 = new PassiveModbusSlave({ topicDeviceId: 'WM_GB1', slaveId: 9, delayMs: 10 });
+    slave9.registers[155] = 444;
+    broker.addSlave(slave9);
+    const updatedDev = await devRepo.findOne({ where: { id: dev.id } });
+    await comm.readRegisters(updatedDev, 155, 1);
+    const okNew = await comm.stateStore.flushDeviceState(dev.id);
+    assert.equal(okNew, true);
+    const rowValid = await devRepo.findOne({ where: { id: dev.id } });
+    assert.equal(Number(rowValid.holdingRegisters[155]), 444);
+    const validRev = Number(rowValid.persistenceRevision);
+    assert.ok(validRev > 0);
+
+    // 3. Older persistence_revision cannot overwrite newer persisted revision in SQLite
+    const staleRevRes = await devRepo
+      .createQueryBuilder()
+      .update(Device)
+      .set({ holdingRegisters: new Array(1000).fill(999), persistenceRevision: validRev - 1 })
+      .where('id = :id AND deleted_at IS NULL AND config_generation = :gen AND persistence_revision < :nextRev', {
+        id: dev.id, gen: 2, nextRev: validRev,
+      })
+      .execute();
+    assert.equal(staleRevRes.affected, 0);
+    const rowAfterRevGuard = await devRepo.findOne({ where: { id: dev.id } });
+    assert.equal(Number(rowAfterRevGuard.holdingRegisters[155]), 444);
+
+    // 4. Deleted device cannot receive persistence updates in SQLite
+    await devicesService.remove(authUser, dev.id);
+    const deletedRes = await devRepo
+      .createQueryBuilder()
+      .update(Device)
+      .set({ holdingRegisters: new Array(1000).fill(888) })
+      .where('id = :id AND deleted_at IS NULL', { id: dev.id })
+      .execute();
+    assert.equal(deletedRes.affected, 0);
+
+    // 5. Backup destination safety: reject overwriting existing file
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'saark-gb-bkp-'));
+    const bkpPath = path.join(tmpDir, 'bkp.sqlite');
+    try {
+      await createConsistentSqliteBackup(ds, bkpPath);
+      await assert.rejects(() => createConsistentSqliteBackup(ds, bkpPath), /already exists/i);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } finally {
+    await comm.disconnect();
+    await ds.destroy();
+  }
+});

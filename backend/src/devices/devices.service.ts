@@ -494,6 +494,19 @@ export class DevicesService {
       desiredRegisters: _ignoredDesired,
       ...allowedDto
     } = dto as any;
+    const hwIdentityOrConfigChanged =
+      (dto.topicDeviceId !== undefined && dto.topicDeviceId !== existing.topicDeviceId) ||
+      (dto.macAddress !== undefined && dto.macAddress !== existing.macAddress) ||
+      (dto.slaveAddress !== undefined && String(dto.slaveAddress) !== String(existing.slaveAddress)) ||
+      (dto.baudrate !== undefined && dto.baudrate !== existing.baudrate) ||
+      (dto.dataBits !== undefined && dto.dataBits !== existing.dataBits) ||
+      (dto.parity !== undefined && dto.parity !== existing.parity) ||
+      (dto.stopBits !== undefined && dto.stopBits !== existing.stopBits) ||
+      (dto.dataAddress !== undefined && String(dto.dataAddress) !== String(existing.dataAddress)) ||
+      (dto.registerCount !== undefined && dto.registerCount !== existing.registerCount) ||
+      (dto.towerId !== undefined && dto.towerId !== existing.towerId) ||
+      (dto.isEnabled !== undefined && dto.isEnabled !== existing.isEnabled);
+
     const metadataPatch: Record<string, any> = {
       ...allowedDto,
       topicDeviceId:
@@ -502,6 +515,9 @@ export class DevicesService {
           : existing.topicDeviceId,
       sensorSlots: normalizedSlots,
       updatedBy: user.username,
+      ...(hwIdentityOrConfigChanged
+        ? { configGeneration: (Number(existing.configGeneration) || 1) + 1 }
+        : {}),
     };
     if (typeof this.repo.update === 'function') {
       await this.repo.update(existing.id, metadataPatch);

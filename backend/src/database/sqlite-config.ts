@@ -1,5 +1,6 @@
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { AddDesiredRegisters1700000000001 } from './migrations/1700000000001-AddDesiredRegisters';
+import { AddCommitBoundaryColumns1700000000002 } from './migrations/1700000000002-AddCommitBoundaryColumns';
 
 export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOptions {
   const isProd = process.env.NODE_ENV === 'production';
@@ -34,7 +35,7 @@ export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOp
     entities,
     synchronize,
     dropSchema: false,
-    migrations: [AddDesiredRegisters1700000000001],
+    migrations: [AddDesiredRegisters1700000000001, AddCommitBoundaryColumns1700000000002],
     migrationsRun: process.env.DB_RUN_MIGRATIONS === 'true',
   };
 }

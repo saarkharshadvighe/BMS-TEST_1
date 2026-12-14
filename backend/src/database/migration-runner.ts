@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { DataSource } from 'typeorm';
 
 export async function configureSqlitePragmas(ds: DataSource, isMemory = false): Promise<void> {
@@ -50,7 +52,18 @@ export async function createConsistentSqliteBackup(
   ds: DataSource,
   backupFilePath: string,
 ): Promise<{ ok: boolean; integrity: string }> {
-  const escaped = backupFilePath.replace(/'/g, "''");
+  const resolvedBackup = path.resolve(backupFilePath || '');
+  if (!backupFilePath || backupFilePath.trim() === ':memory:') {
+    throw new Error('Invalid backup destination path');
+  }
+  const activeDb = String(ds.options.database || '');
+  if (activeDb && activeDb !== ':memory:' && path.resolve(activeDb) === resolvedBackup) {
+    throw new Error('Backup destination cannot overwrite the active database');
+  }
+  if (fs.existsSync(resolvedBackup)) {
+    throw new Error(`Backup destination already exists: ${resolvedBackup}`);
+  }
+  const escaped = resolvedBackup.replace(/'/g, "''");
   await ds.query(`VACUUM INTO '${escaped}'`);
   const verifyDs = new DataSource({
     type: 'sqlite',
