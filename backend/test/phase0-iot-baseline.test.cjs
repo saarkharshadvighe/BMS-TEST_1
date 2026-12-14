@@ -59,6 +59,14 @@ function createInMemoryRepos(initialDevices = []) {
   return { brokerRepo, deviceRepo, devices };
 }
 
+async function waitConnected(comm, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (!comm.isHardwareConnected()) {
+    if (Date.now() >= deadline) throw new Error('Timed out waiting for MockMqttClient connect');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 function makeDevice(overrides = {}) {
   return {
     id: 'dev-1',
@@ -119,7 +127,7 @@ test('Phase 0 Baseline: FC03 read, FC06 write + read-back, multi-gateway isolati
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 25));
+  await waitConnected(comm);
 
   const t0 = performance.now();
   const [regsA, regsB] = await Promise.all([
@@ -158,7 +166,7 @@ test('Phase 0 Baseline: Dashboard GET /tanks & /registers generate 0 MQTT publis
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 20));
+  await waitConnected(comm);
 
   const ds = new DevicesService(
     deviceRepo,
@@ -220,7 +228,7 @@ test('Phase 1 Resolved ISS-02: FC06 queued while FC03 is inFlight dispatches aut
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 20));
+  await waitConnected(comm);
 
   const readPromise = comm.readRegisters(dev, 150, 5);
   const wStart = performance.now();
@@ -247,7 +255,7 @@ test('Phase 3 Resolved ISS-04: Slow FC03 preserves concurrent register mutation 
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 20));
+  await waitConnected(comm);
 
   const slowRead = comm.readRegisters(dev, 150, 5);
   // Concurrent mutation to register 251 while slowRead is inFlight
@@ -288,13 +296,13 @@ test('Phase 2 Resolved ISS-19: Active range poll is preserved and safely restore
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 20));
+  await waitConnected(comm);
 
   await comm.startRangePolling(dev, 0, 200, 1000);
   assert.equal(comm.getRangePollingStatus('d-rp').active, true);
 
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 30));
+  await waitConnected(comm);
   assert.equal(
     comm.getRangePollingStatus('d-rp').active,
     true,

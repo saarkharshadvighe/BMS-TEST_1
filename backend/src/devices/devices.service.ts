@@ -32,6 +32,8 @@ import {
 
 @Injectable()
 export class DevicesService {
+  private readonly simulatedRegistersByDevice = new Map<string, number[]>();
+
   constructor(
     @InjectRepository(Device)
     private readonly repo: Repository<Device>,
@@ -540,8 +542,7 @@ export class DevicesService {
       const relayCmd = regs[liveBase + 6] !== 0 ? 1 : 0;
 
       if (!comm.simulationMode && !comm.hardwareConnected) {
-        const relayOn =
-          relayControlMode === 0 ? relayCmd === 1 : regs[liveBase + 7] !== 0;
+        const relayOn = regs[liveBase + 7] !== 0;
         return {
           slotNumber: slot.slotNumber,
           tankName: slot.tankName,
@@ -748,6 +749,12 @@ export class DevicesService {
     const regs = this.ensureRegisterBank(snap?.registers ?? dev.holdingRegisters, slots);
 
     if (comm.simulationMode) {
+      const simStored = this.simulatedRegistersByDevice.get(id);
+      if (simStored) {
+        for (let k = 0; k < Math.min(simStored.length, regs.length); k++) {
+          regs[k] = simStored[k];
+        }
+      }
       const nowSec = Date.now() / 1000;
       const idSeed = id.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
@@ -1029,7 +1036,7 @@ export class DevicesService {
       }
 
       // Only simulate RELAY_ON_OFF_STATUS / RL_* in explicit simulation mode
-      if (simMode && !hwConnected) {
+      if (simMode) {
         const liveBase = 151 + i * 10;
         if (address === liveBase + 6) {
           const s = slots[i];
@@ -1047,12 +1054,36 @@ export class DevicesService {
 
     let hwWriteStatus = 'saved_local_config';
     let writeResult: any = null;
-    if (hwConnected) {
+    if (simMode) {
+      // Simulation mode NEVER transmits hardware commands even if MQTT is connected,
+      // and NEVER overwrites DeviceStateStore / SQLite observed hardware state.
+      hwWriteStatus = 'simulated';
+      const simBank = this.simulatedRegistersByDevice.get(existing.id) ?? [...regs];
+      for (const [k, v] of Object.entries(localPatches)) {
+        const addr = Number(k);
+        if (addr >= 0 && addr < simBank.length) simBank[addr] = v;
+      }
+      this.simulatedRegistersByDevice.set(existing.id, simBank);
+    } else if (hwConnected) {
       const res = await this.communicationService.writeRegister(
         existing,
         address,
         intVal,
         true,
+        {
+          authorizeBeforeDispatch: async () => {
+            const fresh = await this.repo.findOne({ where: { id: existing.id, deletedAt: IsNull() } });
+            if (!fresh || fresh.isEnabled === false || fresh.towerId !== existing.towerId) return false;
+            if (soc) {
+              try {
+                ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+              } catch {
+                return false;
+              }
+            }
+            return true;
+          },
+        },
       );
       writeResult = res;
       hwWriteStatus = res.status;
@@ -1063,16 +1094,6 @@ export class DevicesService {
         });
       }
       await this.communicationService.flushDeviceState?.(existing.id);
-    } else if (simMode) {
-      hwWriteStatus = 'simulated';
-      this.communicationService?.applyLocalRegisterPatch?.(existing, localPatches);
-      if (typeof this.repo.update === 'function') {
-        await this.repo.update(existing.id, {
-          sensorSlots: slots,
-          updatedBy: user.username,
-        });
-      }
-      await this.communicationService?.flushDeviceState?.(existing.id);
     } else {
       this.communicationService?.applyLocalRegisterPatch?.(existing, localPatches);
       if (typeof this.repo.update === 'function') {

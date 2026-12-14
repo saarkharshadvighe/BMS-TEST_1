@@ -235,6 +235,21 @@ test('Gate A Diagnostic Safety (A-02 & A-03): retains blocked, bus overlap preve
       /Untracked or disabled target/i,
     );
 
+    // 3b. Serial mismatch, topic slave mismatch & out-of-bounds register rejected
+    await assert.rejects(
+      () => comm.publishMqttCommand({ topic: 'WM_DIAG/MODBUS/REQ/1/19200/8/0/1', payload: fc03Hex, format: 'hex', retain: false }),
+      /serial settings do not match/i,
+    );
+    await assert.rejects(
+      () => comm.publishMqttCommand({ topic: 'WM_DIAG/MODBUS/REQ/2/9600/8/0/1', payload: fc03Hex, format: 'hex', retain: false }),
+      /Topic slave ID does not match/i,
+    );
+    const oobHex = Array.from(buildModbusRtuReadBytes(1, 3, 998, 5)).map((b) => b.toString(16).padStart(2, '0')).join(' ');
+    await assert.rejects(
+      () => comm.publishMqttCommand({ topic: 'WM_DIAG/MODBUS/REQ/1/9600/8/0/1', payload: oobHex, format: 'hex', retain: false }),
+      /exceeds 1000-register bounds/i,
+    );
+
     // 4. Managed FC03 and FC06 diagnostics during active auto-polling never overlap on RS485 bus
     const dRead = await comm.publishMqttCommand({ topic: 'WM_DIAG/MODBUS/REQ/1/9600/8/0/1', payload: fc03Hex, format: 'hex', retain: false });
     assert.equal(dRead.managed, true);
@@ -300,4 +315,44 @@ test('Gate A Offline Behavior (A-04) & Simulation Isolation in DevicesService', 
   simFlag = true;
   const simRes = await svc.updateRegisterValue(superUser, 'ga-off', 157, 1);
   assert.equal(simRes.hwWriteStatus, 'simulated');
+
+  // Simulation mode with MQTT connected MUST NOT call writeRegister or overwrite observed registers
+  let writeCalledInSim = false;
+  hwConnFlag = true;
+  mockComm.writeRegister = async () => { writeCalledInSim = true; };
+  const simConnRes = await svc.updateRegisterValue(superUser, 'ga-off', 157, 0);
+  assert.equal(simConnRes.hwWriteStatus, 'simulated');
+  assert.equal(writeCalledInSim, false, 'Simulation must NEVER transmit real hardware commands even when MQTT is connected');
+  assert.equal(registers[157], 0, 'Simulation must NEVER overwrite authoritative DeviceStateStore registers');
+});
+
+test('Gate A Queue Pre-Dispatch Authorization Cancellation: revoked access cancels queued write with 0 MQTT publishes', async () => {
+  const broker = new MockMqttBroker();
+  const slave = new PassiveModbusSlave({ topicDeviceId: 'WM_AUTHQ', slaveId: 1, delayMs: 25 });
+  broker.addSlave(slave);
+  const dev = makeDev('ga-authq', 'WM_AUTHQ', '1', false);
+  const { comm } = makeComm([dev]);
+
+  process.env.MQTT_HOST = '127.0.0.1';
+  await comm.connect(() => broker.createClient());
+  await new Promise((r) => setTimeout(r, 30));
+
+  try {
+    let stillAuthorized = true;
+    // Occupy bus with an FC03 read, then queue FC06, then revoke authorization before FC06 dispatches
+    const pRead = comm.readRegisters(dev, 150, 5);
+    const pWrite = comm.writeRegister(dev, 157, 1, true, {
+      authorizeBeforeDispatch: () => stillAuthorized,
+    });
+    stillAuthorized = false;
+
+    await pRead;
+    await assert.rejects(() => pWrite, /authorization revoked/i);
+    const fc06Published = broker.publishedMessages.filter(
+      (m) => m.topic.includes('/REQ/') && m.buf[1] === 6,
+    );
+    assert.equal(fc06Published.length, 0, 'Revoked queued write must publish 0 FC06 frames');
+  } finally {
+    await comm.disconnect();
+  }
 });

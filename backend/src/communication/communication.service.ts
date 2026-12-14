@@ -755,7 +755,20 @@ export class CommunicationService
         this.metrics.diagRejected += 1;
         throw new BadRequestException(parsedReq.error || 'Invalid or unsupported Modbus RTU request');
       }
+      if (reqParts.length !== reqModbusIdx + 7) {
+        this.metrics.diagRejected += 1;
+        throw new BadRequestException('Invalid MODBUS/REQ topic format');
+      }
       const targetTid = reqParts[reqModbusIdx - 1];
+      const topicSlave = Number(reqParts[reqModbusIdx + 2]);
+      const topicBaud = Number(reqParts[reqModbusIdx + 3]);
+      const topicBits = Number(reqParts[reqModbusIdx + 4]);
+      const topicParity = Number(reqParts[reqModbusIdx + 5]);
+      const topicStop = Number(reqParts[reqModbusIdx + 6]);
+      if (topicSlave !== parsedReq.slaveId) {
+        this.metrics.diagRejected += 1;
+        throw new BadRequestException('Topic slave ID does not match Modbus RTU payload slave ID');
+      }
       const allDevices = await this.deviceRepo.find({ where: { deletedAt: IsNull() } });
       const targetDev = allDevices.find(
         (d) =>
@@ -769,7 +782,24 @@ export class CommunicationService
           `Untracked or disabled target "${targetTid}" slave ${parsedReq.slaveId}; raw hardware REQ rejected`,
         );
       }
+      if (
+        topicBaud !== (targetDev.baudrate || 9600) ||
+        topicBits !== (targetDev.dataBits || 8) ||
+        topicParity !== (targetDev.parity ?? 0) ||
+        topicStop !== (targetDev.stopBits || 1)
+      ) {
+        this.metrics.diagRejected += 1;
+        throw new BadRequestException('Topic serial settings do not match configured device parameters');
+      }
       const logicalAddr = fromModbusWireAddress(parsedReq.wireAddress, this.wireMode);
+      if (logicalAddr < 0 || logicalAddr >= 1000) {
+        this.metrics.diagRejected += 1;
+        throw new BadRequestException(`Register address ${logicalAddr} out of bounds (0..999)`);
+      }
+      if (parsedReq.functionCode === 3 && logicalAddr + parsedReq.qtyOrValue > 1000) {
+        this.metrics.diagRejected += 1;
+        throw new BadRequestException('FC03 register range exceeds 1000-register bounds');
+      }
       if (parsedReq.functionCode === 3) {
         const registers = await this.readRegisters(targetDev, logicalAddr, parsedReq.qtyOrValue);
         return {
@@ -1819,6 +1849,7 @@ export class CommunicationService
     address: number,
     value: number,
     _verifyReadBack = true,
+    opts?: { authorizeBeforeDispatch?: () => Promise<boolean> | boolean },
   ): Promise<HardwareWriteResult> {
     if (this.shuttingDown || !this.client?.connected) {
       this.metrics.writesRejected += 1;
@@ -1875,6 +1906,19 @@ export class CommunicationService
             this.metrics.writesCancelled += 1;
             finishReject(new Error('Write cancelled before dispatch (disconnected, disabled, or reconfigured)'));
             return;
+          }
+          if (opts?.authorizeBeforeDispatch) {
+            let authorized = false;
+            try {
+              authorized = Boolean(await opts.authorizeBeforeDispatch());
+            } catch {
+              authorized = false;
+            }
+            if (!authorized) {
+              this.metrics.writesCancelled += 1;
+              finishReject(new Error('Write cancelled before dispatch: authorization revoked'));
+              return;
+            }
           }
           const slaveId = Number(dev.slaveAddress) || 1;
           const wireAddr = toModbusWireAddress(address, this.wireMode);
