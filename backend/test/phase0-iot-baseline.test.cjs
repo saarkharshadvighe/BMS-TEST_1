@@ -198,16 +198,16 @@ test('Phase 0 Known Defect ISS-01: Multi-slave sharing one gateway leaves Slave 
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 350));
+  await new Promise((r) => setTimeout(r, 560));
   comm.disconnect();
 
   assert.ok(s1.reqCount > 0, 'Slave 1 should be polled');
   assert.equal(s2.reqCount, 0, 'CONFIRMED DEFECT ISS-01: Slave 2 on same gateway receives 0 polls');
 });
 
-test('Phase 0 Known Defect ISS-02: FC06 queued while FC03 is inFlight stays stranded', async () => {
+test('Phase 1 Resolved ISS-02: FC06 queued while FC03 is inFlight dispatches automatically', async () => {
   const broker = new MockMqttBroker();
-  const slave = broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'WM_STRAND', slaveId: 1, delayMs: 60 }));
+  const slave = broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'WM_STRAND', slaveId: 1, delayMs: 25 }));
   const dev = makeDevice({ id: 'd-strand', topicDeviceId: 'WM_STRAND', autoPolling: false });
   const { brokerRepo, deviceRepo } = createInMemoryRepos([dev]);
   const comm = new CommunicationService(brokerRepo, deviceRepo);
@@ -217,19 +217,18 @@ test('Phase 0 Known Defect ISS-02: FC06 queued while FC03 is inFlight stays stra
   await new Promise((r) => setTimeout(r, 20));
 
   const readPromise = comm.readRegisters(dev, 150, 5);
-  let writeSettled = false;
-  const writePromise = comm.writeRegister(dev, 251, 123, false).then((r) => {
-    writeSettled = true;
-    return r;
-  });
+  const wStart = performance.now();
+  const writePromise = comm.writeRegister(dev, 251, 123, true);
 
   await readPromise;
-  await new Promise((r) => setTimeout(r, 150));
-  assert.equal(writeSettled, false, 'CONFIRMED DEFECT ISS-02: Queued write remains stranded after FC03 finishes');
-  assert.equal(slave.registers[251], 0);
+  const wRes = await writePromise;
+  const totalWriteMs = performance.now() - wStart;
+
+  assert.equal(wRes.status, 'acked');
+  assert.equal(wRes.value, 123);
+  assert.equal(slave.registers[251], 123);
+  console.log(`[Phase 1 Metrics] Queued FC06+ReadBack after active FC03=${totalWriteMs.toFixed(1)}ms`);
   comm.disconnect();
-  // Drain dangling promise safely
-  void writePromise.catch(() => {});
 });
 
 test('Phase 0 Known Defect ISS-04: Slow FC03 overwrites concurrent register mutation in holdingRegisters', async () => {

@@ -136,6 +136,7 @@ export interface ExpectedModbusTransaction {
   functionCode: 3 | 4 | 6;
   quantityOrValue: number;
   expectedWriteAddress?: number;
+  expectedWriteValue?: number;
 }
 
 export function matchModbusResponse(
@@ -151,10 +152,19 @@ export function matchModbusResponse(
     return Boolean(decoded.registers && decoded.registers.length === tx.quantityOrValue);
   }
   if (tx.functionCode === 6) {
-    return (
-      decoded.writeAddress !== undefined &&
-      decoded.writeAddress === tx.expectedWriteAddress
-    );
+    if (
+      decoded.writeAddress === undefined ||
+      decoded.writeAddress !== tx.expectedWriteAddress
+    ) {
+      return false;
+    }
+    if (
+      tx.expectedWriteValue !== undefined &&
+      decoded.writeValue !== tx.expectedWriteValue
+    ) {
+      return false;
+    }
+    return true;
   }
   return false;
 }
