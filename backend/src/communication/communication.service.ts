@@ -501,13 +501,53 @@ export class CommunicationService
       existing.retryTimer = null;
     }
     const prevRetries = existing?.epoch === subEpoch ? existing.retries : 0;
+    let subackSettled = false;
+    const subackTimeoutMs = Math.max(50, Number(process.env.MQTT_SUBACK_TIMEOUT_MS || 5000));
+    const handleSubFailure = (reason: string) => {
+      if (subEpoch !== this.connectionEpoch || !this.mqttConnected) return;
+      if ((this.gatewaySubRefCount.get(topic) ?? 0) <= 0) {
+        this.gatewaySubState.delete(topic);
+        return;
+      }
+      this.metrics.subscriptionErrors += 1;
+      this.metrics.subackFailures += 1;
+      const nextRetries = prevRetries + 1;
+      const delayMs = Math.min(10000, 200 * Math.pow(2, Math.min(6, prevRetries)));
+      this.logger.warn(`MQTT subscribe failed for ${topic}: ${reason} (retry in ${delayMs}ms)`);
+      const retryTimer = setTimeout(() => {
+        const cur = this.gatewaySubState.get(topic);
+        if (cur) cur.retryTimer = null;
+        if (subEpoch === this.connectionEpoch && this.mqttConnected && (this.gatewaySubRefCount.get(topic) ?? 0) > 0) {
+          this.metrics.subscriptionRetries += 1;
+          this.subscribeTopic(topic, topicDeviceId);
+        }
+      }, delayMs);
+      retryTimer.unref?.();
+      this.gatewaySubState.set(topic, {
+        state: 'FAILED',
+        epoch: subEpoch,
+        retries: nextRetries,
+        retryTimer,
+      });
+    };
+
+    const subackTimeoutTimer = setTimeout(() => {
+      if (subackSettled) return;
+      subackSettled = true;
+      handleSubFailure(`SUBACK timeout after ${subackTimeoutMs}ms`);
+    }, subackTimeoutMs);
+    subackTimeoutTimer.unref?.();
+
     this.gatewaySubState.set(topic, {
       state: 'SUBSCRIBING',
       epoch: subEpoch,
       retries: prevRetries,
-      retryTimer: null,
+      retryTimer: subackTimeoutTimer,
     });
     this.client.subscribe(topic, { qos: 0 }, (err, granted) => {
+      if (subackSettled) return;
+      subackSettled = true;
+      clearTimeout(subackTimeoutTimer);
       // Ignore late SUBACK from an obsolete connection epoch or disconnected client
       if (subEpoch !== this.connectionEpoch || !this.mqttConnected) {
         return;
@@ -519,26 +559,7 @@ export class CommunicationService
       }
       const subackFailed = Boolean(err) || (Array.isArray(granted) && granted.some((g) => g.qos === 128));
       if (subackFailed) {
-        this.metrics.subscriptionErrors += 1;
-        this.metrics.subackFailures += 1;
-        const nextRetries = prevRetries + 1;
-        const delayMs = Math.min(10000, 200 * Math.pow(2, Math.min(6, prevRetries)));
-        this.logger.warn(`MQTT subscribe failed for ${topic}: ${err?.message || 'SUBACK 0x80'} (retry in ${delayMs}ms)`);
-        const retryTimer = setTimeout(() => {
-          const cur = this.gatewaySubState.get(topic);
-          if (cur) cur.retryTimer = null;
-          if (subEpoch === this.connectionEpoch && this.mqttConnected && (this.gatewaySubRefCount.get(topic) ?? 0) > 0) {
-            this.metrics.subscriptionRetries += 1;
-            this.subscribeTopic(topic, topicDeviceId);
-          }
-        }, delayMs);
-        retryTimer.unref?.();
-        this.gatewaySubState.set(topic, {
-          state: 'FAILED',
-          epoch: subEpoch,
-          retries: nextRetries,
-          retryTimer,
-        });
+        handleSubFailure(err?.message || 'SUBACK 0x80');
         return;
       }
       this.gatewaySubState.set(topic, {

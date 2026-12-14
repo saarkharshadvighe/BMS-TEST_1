@@ -379,3 +379,82 @@ test('Gate C Mixed Workload: 10 gateways x 5 slaves (50 devices), reconnect, wri
     await comm.onModuleDestroy();
   }
 });
+
+test('Gate C Missing SUBACK Timeout + Rate-Limit Authz Revocation + Late/Ambiguous Quarantine + Contiguous Read Optimization', async () => {
+  const prevSubackEnv = process.env.MQTT_SUBACK_TIMEOUT_MS;
+  process.env.MQTT_SUBACK_TIMEOUT_MS = '60';
+  const broker = new MockMqttBroker();
+  const s = broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'GW_SUBTO', slaveId: 1, delayMs: 10 }));
+  s.registers[150] = 77;
+  const dev = makeDevice({ id: 'd-subto', topicDeviceId: 'GW_SUBTO', slaveAddress: '1', fetchingInterval: 80, autoPolling: true });
+  const { brokerRepo, deviceRepo } = createInMemoryRepos([dev]);
+  const comm = new CommunicationService(brokerRepo, deviceRepo);
+
+  let dropFirstSuback = true;
+  const factory = () => {
+    const c = broker.createClient();
+    const oSub = c.subscribe.bind(c);
+    c.subscribe = (t, o, cb) => {
+      if (t === 'GW_SUBTO/MODBUS/RES/#' && dropFirstSuback) {
+        dropFirstSuback = false; // Broker drops first SUBACK completely -> triggers timeout + retry
+        return;
+      }
+      return oSub(t, o, cb);
+    };
+    return c;
+  };
+
+  try {
+    await comm.connect(factory);
+    await waitFor(() => comm.getStatusSummary().metrics.subackFailures >= 1, 1500);
+    await waitFor(() => comm.getStatusSummary().metrics.subscriptionRetries >= 1, 1500);
+    await waitFor(() => comm.getStatusSummary().metrics.pollsOk >= 1, 2000);
+
+    // Authorization revoked while waiting on MQTT rate-limiter token -> 0 FC06 published
+    let tokenWaits = 0;
+    comm.rateLimiter.msUntilNextToken = () => (tokenWaits++ === 0 ? 60 : 0);
+    let authorized = true;
+    const fc06Before = broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length;
+    const writeP = comm.writeRegister(dev, 251, 555, true, {
+      authorizeBeforeDispatch: () => authorized,
+    });
+    authorized = false;
+    await assert.rejects(() => writeP, /authorization revoked/i);
+    const fc06After = broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length;
+    assert.equal(fc06After, fc06Before, 'Revoked authz during rate-limiter wait must publish 0 FC06');
+    comm.rateLimiter.msUntilNextToken = () => 0;
+
+    // Late response after timeout quarantine -> lateRes incremented, state untouched
+    const sSlow = broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'GW_LATE', slaveId: 1, delayMs: 200 }));
+    sSlow.registers[150] = 999;
+    const devLate = makeDevice({ id: 'd-late', topicDeviceId: 'GW_LATE', slaveAddress: '1', autoPolling: false });
+    comm.onDeviceUpserted(devLate);
+    await waitFor(() => comm.isGatewaySubscriptionReady('GW_LATE'), 1000);
+    comm.pollTimeoutMs = 40;
+    await assert.rejects(() => comm.readRegisters(devLate, 150, 1), /timed out/i);
+    await assert.rejects(() => comm.readRegisters(devLate, 150, 1), /recovery guard/i);
+    await waitFor(() => comm.getStatusSummary().metrics.lateRes >= 1, 1000);
+    assert.equal(comm.getAuthoritativeSnapshot(devLate).registers[150], 0, 'Late FC03 must not overwrite state');
+
+    // Contiguous read optimization & coalescing
+    const { canGroupContiguousReads } = require('../dist/communication/register-read-planner');
+    assert.deepEqual(
+      canGroupContiguousReads(
+        { deviceId: 'd1', configGeneration: 1, startAddr: 150, qty: 10 },
+        { deviceId: 'd1', configGeneration: 1, startAddr: 160, qty: 10 },
+      ),
+      { startAddr: 150, qty: 20 },
+    );
+    assert.equal(
+      canGroupContiguousReads(
+        { deviceId: 'd1', configGeneration: 1, startAddr: 150, qty: 10 },
+        { deviceId: 'd1', configGeneration: 1, startAddr: 200, qty: 10 },
+      ),
+      null,
+    );
+  } finally {
+    if (prevSubackEnv === undefined) delete process.env.MQTT_SUBACK_TIMEOUT_MS;
+    else process.env.MQTT_SUBACK_TIMEOUT_MS = prevSubackEnv;
+    await comm.onModuleDestroy();
+  }
+});

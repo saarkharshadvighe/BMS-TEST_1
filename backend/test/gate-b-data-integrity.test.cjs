@@ -96,7 +96,7 @@ test('Gate B-01: Metadata, slot, and custom-bank updates NEVER overwrite concurr
   const comm = new CommunicationService(ds.getRepository(BrokerSettings), devRepo, ds);
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  while (!comm.isHardwareConnected()) await new Promise((r) => setTimeout(r, 5));
+  while (!comm.isHardwareConnected() || !comm.isGatewaySubscriptionReady('WM_GB1')) await new Promise((r) => setTimeout(r, 5));
 
   const devicesService = new DevicesService(
     devRepo, ds.getRepository(Tower), ds.getRepository(Society),
@@ -244,7 +244,7 @@ test('Gate B GA-PENDING-01 & GA-PENDING-02 + B-05: Register rw->ro revocation, m
   const comm = new CommunicationService(brokerRepo, devRepo, ds);
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  while (!comm.isHardwareConnected()) await new Promise((r) => setTimeout(r, 5));
+  while (!comm.isHardwareConnected() || !comm.isGatewaySubscriptionReady('WM_GB1')) await new Promise((r) => setTimeout(r, 5));
 
   const devicesService = new DevicesService(
     devRepo, ds.getRepository(Tower), ds.getRepository(Society),
@@ -313,7 +313,7 @@ test('Gate B Mixed Workload: Multi-gateway + multi-slave polling, metadata updat
   const comm = new CommunicationService(brokerRepo, devRepo, ds);
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  while (!comm.isHardwareConnected()) await new Promise((r) => setTimeout(r, 5));
+  while (!comm.isHardwareConnected() || !comm.isGatewaySubscriptionReady('WM_GB1')) await new Promise((r) => setTimeout(r, 5));
 
   const devicesService = new DevicesService(
     devRepo, ds.getRepository(Tower), ds.getRepository(Society),
@@ -377,7 +377,7 @@ test('Gate B Commit-Boundary SQLite Guard + Untrusted internalSystemReason + Saf
   const comm = new CommunicationService(brokerRepo, devRepo, ds);
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  while (!comm.isHardwareConnected()) await new Promise((r) => setTimeout(r, 5));
+  while (!comm.isHardwareConnected() || !comm.isGatewaySubscriptionReady('WM_GB1')) await new Promise((r) => setTimeout(r, 5));
 
   const devicesService = new DevicesService(
     devRepo, ds.getRepository(Tower), ds.getRepository(Society),
