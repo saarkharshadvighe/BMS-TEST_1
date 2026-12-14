@@ -22,6 +22,7 @@ import { Organisation } from '../organisations/entities/organisation.entity';
 import { Distributor } from '../distributors/entities/distributor.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { revalidateDbAuthorization } from '../common/helpers/write-authz.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { isActuatorOrModeRegister } from '../communication/register-read-planner';
 import { CommunicationService } from '../communication/communication.service';
@@ -1071,18 +1072,14 @@ export class DevicesService {
         intVal,
         true,
         {
-          authorizeBeforeDispatch: async () => {
-            const fresh = await this.repo.findOne({ where: { id: existing.id, deletedAt: IsNull() } });
-            if (!fresh || fresh.isEnabled === false || fresh.towerId !== existing.towerId) return false;
-            if (soc) {
-              try {
-                ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
-              } catch {
-                return false;
-              }
-            }
-            return true;
-          },
+          authorizeBeforeDispatch: () =>
+            revalidateDbAuthorization({
+              dataSource: this.dataSource,
+              user,
+              deviceId: existing.id,
+              expectedTowerId: existing.towerId,
+              requireSuperAdmin: isSystemComm,
+            }),
         },
       );
       writeResult = res;

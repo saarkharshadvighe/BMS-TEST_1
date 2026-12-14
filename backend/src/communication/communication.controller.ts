@@ -4,6 +4,7 @@ import { CommunicationService } from './communication.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
+import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
 import { RoleName } from '../common/enums/role.enum';
 
 @ApiTags('Communication')
@@ -48,6 +49,7 @@ export class CommunicationController {
   @Roles(RoleName.SUPER_ADMIN)
   @Post('publish')
   publishRaw(
+    @CurrentUser() user: AuthUser,
     @Body()
     dto: {
       topic: string;
@@ -57,12 +59,13 @@ export class CommunicationController {
       retain?: boolean;
     },
   ) {
-    return this.service.publishMqttCommand(dto);
+    return this.service.publishMqttCommand(dto, user);
   }
 
   @Roles(RoleName.SUPER_ADMIN)
   @Post('modbus-command')
   sendModbusCommand(
+    @CurrentUser() user: AuthUser,
     @Body()
     dto: {
       deviceId: string;
@@ -71,7 +74,7 @@ export class CommunicationController {
       qtyOrValue: number;
     },
   ) {
-    return this.service.sendModbusQuickCommand(dto);
+    return this.service.sendModbusQuickCommand(dto, user);
   }
 
   @Roles(RoleName.SUPER_ADMIN)

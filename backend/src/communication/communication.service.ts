@@ -6,9 +6,12 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
+import { AuthUser } from '../common/decorators/current-user.decorator';
+import { revalidateDbAuthorization } from '../common/helpers/write-authz.helper';
 import mqtt, { MqttClient } from 'mqtt';
 import { IHardwareCommunicationService } from './communication.interface';
 import { BrokerSettings } from './entities/broker-settings.entity';
@@ -274,6 +277,8 @@ export class CommunicationService
     private readonly brokerRepo: Repository<BrokerSettings>,
     @InjectRepository(Device)
     private readonly deviceRepo: Repository<Device>,
+    @Optional()
+    private readonly dataSource?: DataSource,
   ) {
     this.stateStore.setPersister(async (deviceId, patch) => {
       await this.deviceRepo.update(deviceId, patch);
@@ -687,13 +692,16 @@ export class CommunicationService
     };
   }
 
-  async publishMqttCommand(dto: {
-    topic: string;
-    payload: string;
-    format: 'hex' | 'json' | 'text';
-    qos?: number;
-    retain?: boolean;
-  }) {
+  async publishMqttCommand(
+    dto: {
+      topic: string;
+      payload: string;
+      format: 'hex' | 'json' | 'text';
+      qos?: number;
+      retain?: boolean;
+    },
+    user?: AuthUser,
+  ) {
     if (!this.client?.connected) {
       throw new BadRequestException('MQTT broker is not connected');
     }
@@ -814,7 +822,24 @@ export class CommunicationService
           bytes: buf.length,
         };
       }
-      const writeResult = await this.writeRegister(targetDev, logicalAddr, parsedReq.qtyOrValue, true);
+      const writeResult = await this.writeRegister(
+        targetDev,
+        logicalAddr,
+        parsedReq.qtyOrValue,
+        true,
+        user
+          ? {
+              authorizeBeforeDispatch: () =>
+                revalidateDbAuthorization({
+                  dataSource: this.dataSource,
+                  user,
+                  deviceId: targetDev.id,
+                  expectedTowerId: targetDev.towerId,
+                  requireSuperAdmin: true,
+                }),
+            }
+          : undefined,
+      );
       return {
         published: writeResult.status !== 'rejected' && writeResult.status !== 'cancelled',
         managed: true,
@@ -852,12 +877,15 @@ export class CommunicationService
     return { published: true, topic, format, bytes: buf.length };
   }
 
-  async sendModbusQuickCommand(dto: {
-    deviceId: string;
-    fc: number;
-    address: number;
-    qtyOrValue: number;
-  }) {
+  async sendModbusQuickCommand(
+    dto: {
+      deviceId: string;
+      fc: number;
+      address: number;
+      qtyOrValue: number;
+    },
+    user?: AuthUser,
+  ) {
     const dev = await this.deviceRepo.findOne({
       where: { id: dto.deviceId, deletedAt: IsNull() },
     });
@@ -870,7 +898,24 @@ export class CommunicationService
       return { ok: true, fc: 3, address: addr, registers: regs };
     }
     if (fc === 6) {
-      const res = await this.writeRegister(dev, addr, qv, true);
+      const res = await this.writeRegister(
+        dev,
+        addr,
+        qv,
+        true,
+        user
+          ? {
+              authorizeBeforeDispatch: () =>
+                revalidateDbAuthorization({
+                  dataSource: this.dataSource,
+                  user,
+                  deviceId: dev.id,
+                  expectedTowerId: dev.towerId,
+                  requireSuperAdmin: true,
+                }),
+            }
+          : undefined,
+      );
       return { ok: res.verified, fc: 6, address: addr, ...res };
     }
     throw new BadRequestException('Only FC03 (Read) and FC06 (Write) are supported');
@@ -1917,6 +1962,20 @@ export class CommunicationService
             if (!authorized) {
               this.metrics.writesCancelled += 1;
               finishReject(new Error('Write cancelled before dispatch: authorization revoked'));
+              return;
+            }
+            // Revalidate epoch and configGeneration after asynchronous authorization lookup
+            const postAuthRt = this.deviceStates.get(dev.id);
+            if (
+              this.shuttingDown ||
+              !this.client?.connected ||
+              epochAtQueue !== this.connectionEpoch ||
+              !postAuthRt ||
+              !postAuthRt.isEnabled ||
+              postAuthRt.configGeneration !== configGenAtQueue
+            ) {
+              this.metrics.writesCancelled += 1;
+              finishReject(new Error('Write cancelled after authorization check (epoch or config changed)'));
               return;
             }
           }
