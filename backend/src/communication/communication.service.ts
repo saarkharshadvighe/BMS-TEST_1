@@ -44,10 +44,7 @@ import {
   PublishPurpose,
 } from './mqtt-rate-limiter';
 import { CommunicationLatencyMetrics } from './communication-latency-metrics';
-import {
-  canCoalescePendingRead,
-  isActuatorOrModeRegister,
-} from './register-read-planner';
+import { canCoalescePendingRead } from './register-read-planner';
 
 export interface ModbusPacketLog {
   id: number;
@@ -81,6 +78,7 @@ interface CoalescedReadWaiter {
 
 interface PendingTx {
   requestId: string;
+  txSeq: number;
   deviceId: string;
   topicDeviceId: string;
   physicalBusKey: string;
@@ -187,7 +185,9 @@ export class CommunicationService
   readonly rateLimiter = new MqttRateLimiter();
   readonly reconnectPolicy = new MqttReconnectPolicy();
   readonly latencyMetrics = new CommunicationLatencyMetrics();
+  private txSeqCounter = 0;
   private readonly lastWriteAtByDevice = new Map<string, number>();
+  private readonly lastWriteSeqByDevice = new Map<string, number>();
   private readonly maxCoalescedWaiters = 16;
   private readonly instanceClientId = `SAARK_PLATFORM_${hostname().replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'HOST'}_${process.pid}_${randomBytes(2).toString('hex')}`;
   private static activeEngine: CommunicationService | null = null;
@@ -1391,6 +1391,7 @@ export class CommunicationService
     const slaveId = Number(dev.slaveAddress) || 1;
     const epochAtStart = this.connectionEpoch;
     const lastWriteAtMs = this.lastWriteAtByDevice.get(dev.id) ?? 0;
+    const lastWriteSeq = this.lastWriteSeqByDevice.get(dev.id) ?? 0;
 
     if (bus.inFlight) {
       if (
@@ -1404,6 +1405,7 @@ export class CommunicationService
           connectionEpoch: epochAtStart,
           createdAtMs: Date.now(),
           lastWriteAtMs,
+          lastWriteSeq,
         })
       ) {
         if (!bus.inFlight.coalescedWaiters) {
@@ -1438,6 +1440,7 @@ export class CommunicationService
     const regs = await new Promise<number[]>((resolve, reject) => {
       const tx: PendingTx = {
         requestId: randomUUID(),
+        txSeq: ++this.txSeqCounter,
         deviceId: dev.id,
         topicDeviceId,
         physicalBusKey,
@@ -1782,9 +1785,11 @@ export class CommunicationService
           const createdAtMs = Date.now();
           const writeMonoStart = performance.now();
           this.lastWriteAtByDevice.set(dev.id, createdAtMs);
+          this.lastWriteSeqByDevice.set(dev.id, ++this.txSeqCounter);
           const outcome = await new Promise<'acked' | 'unknown'>((resOutcome) => {
             const tx: PendingTx = {
               requestId,
+              txSeq: this.txSeqCounter,
               deviceId: dev.id,
               topicDeviceId,
               physicalBusKey,
@@ -1843,13 +1848,10 @@ export class CommunicationService
             );
           });
 
-          // Never blind retry FC06 on unknown: perform 1 bounded FC03 read-back verification
+          // Mandatory FC03 read-back verification preserved across all write paths
           this.latencyMetrics.fc06Ack.record(performance.now() - writeMonoStart);
           this.stateStore.initializeDeviceState(dev, configGenAtQueue);
-          const mustVerify =
-            outcome === 'unknown' ||
-            verifyReadBack ||
-            isActuatorOrModeRegister(address);
+          const mustVerify = true;
           if (mustVerify) {
             try {
               const read = await this.readRegisters(dev, address, 1, {

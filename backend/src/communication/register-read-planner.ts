@@ -15,6 +15,7 @@ export interface ReadRequestSpec {
   connectionEpoch: number;
   createdAtMs: number;
   lastWriteAtMs: number;
+  lastWriteSeq?: number;
 }
 
 /**
@@ -90,6 +91,7 @@ export function canCoalescePendingRead(
     configGeneration: number;
     connectionEpoch: number;
     createdAtMs: number;
+    txSeq?: number;
     settled: boolean;
   },
   incoming: ReadRequestSpec,
@@ -100,9 +102,16 @@ export function canCoalescePendingRead(
   if (active.slaveId !== incoming.slaveAddress) return false;
   if (active.configGeneration !== incoming.configGeneration) return false;
   if (active.connectionEpoch !== incoming.connectionEpoch) return false;
-  // Pre-write read must NEVER satisfy a post-write read/verification
+  // Pre-write read must NEVER satisfy a post-write read/verification (monotonic txSeq + timestamp)
+  if (
+    active.txSeq !== undefined &&
+    incoming.lastWriteSeq !== undefined &&
+    active.txSeq < incoming.lastWriteSeq
+  ) {
+    return false;
+  }
   if (active.createdAtMs < incoming.lastWriteAtMs) return false;
-  // Active read must completely cover the requested range
+  // Active read must completely cover the requested range (partial overlap rejected)
   return (
     incoming.startAddr >= active.startAddr &&
     incoming.startAddr + incoming.qty <= active.startAddr + active.qtyOrVal

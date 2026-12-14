@@ -150,11 +150,34 @@ test('Phase 5 Coalescing & Actuator Verification: 2 overlapping reads send 1 REQ
   assert.equal(slave.reqCount, 1, 'Duplicate compatible read coalesced into 1 physical FC03');
   assert.equal(comm.getStatusSummary().metrics.latency.coalescedReads, 1);
 
-  // Mandatory actuator verification on RELAY_ON_OFF_CMD_1 (157) even when verifyReadBack=false
+  // Mandatory actuator verification on RELAY_ON_OFF_CMD_1 (157) AND non-actuator config (251) even when verifyReadBack=false
   const reqsBeforeWrite = slave.reqCount;
   const wRes = await comm.writeRegister(dev, 157, 1, false);
   assert.equal(wRes.status, 'acked');
   assert.equal(slave.reqCount - reqsBeforeWrite, 2, 'Actuator FC06 + targeted FC03 verification = 2 requests');
+
+  const reqsBeforeCfg = slave.reqCount;
+  const cfgRes = await comm.writeRegister(dev, 251, 350, false);
+  assert.equal(cfgRes.status, 'acked');
+  assert.equal(slave.reqCount - reqsBeforeCfg, 2, 'Non-actuator config FC06 + mandatory FC03 verification = 2 requests');
+
+  // Partial overlap coalescing must be rejected
+  assert.equal(
+    canCoalescePendingRead(
+      {
+        fc: 3, deviceId: 'd-coal', physicalBusKey: 'b1', slaveId: 1,
+        startAddr: 150, qtyOrVal: 10, configGeneration: 1, connectionEpoch: 1,
+        createdAtMs: 1000, txSeq: 10, settled: false,
+      },
+      {
+        deviceId: 'd-coal', physicalBusKey: 'b1', slaveAddress: 1,
+        startAddr: 155, qty: 10, configGeneration: 1, connectionEpoch: 1,
+        createdAtMs: 1000, lastWriteAtMs: 0, lastWriteSeq: 0,
+      },
+    ),
+    false,
+    'Partial overlap (155..164 vs 150..159) must not coalesce',
+  );
   comm.disconnect();
 });
 
