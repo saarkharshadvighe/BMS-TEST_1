@@ -130,6 +130,10 @@ test('Phase 0 Baseline: FC03 read, FC06 write + read-back, multi-gateway isolati
 
   assert.equal(regsA[5], 77);
   assert.equal(regsB[5], 33);
+  assert.equal(comm.getAuthoritativeSnapshot(devA).registers[155], 77);
+  assert.equal(comm.getAuthoritativeSnapshot(devB).registers[155], 33);
+  await comm.flushDeviceState('dev-a');
+  await comm.flushDeviceState('dev-b');
   assert.equal(devices.get('dev-a').holdingRegisters[155], 77);
   assert.equal(devices.get('dev-b').holdingRegisters[155], 33);
 
@@ -233,7 +237,7 @@ test('Phase 1 Resolved ISS-02: FC06 queued while FC03 is inFlight dispatches aut
   comm.disconnect();
 });
 
-test('Phase 0 Known Defect ISS-04: Slow FC03 overwrites concurrent register mutation in holdingRegisters', async () => {
+test('Phase 3 Resolved ISS-04: Slow FC03 preserves concurrent register mutation via DeviceStateStore', async () => {
   const broker = new MockMqttBroker();
   const slave = broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'WM_RACE', slaveId: 1, delayMs: 80 }));
   slave.registers[150] = 42;
@@ -246,17 +250,17 @@ test('Phase 0 Known Defect ISS-04: Slow FC03 overwrites concurrent register muta
   await new Promise((r) => setTimeout(r, 20));
 
   const slowRead = comm.readRegisters(dev, 150, 5);
-  // Simulate a concurrent DB write to register 251 before slowRead finishes
-  const cur = devices.get('d-race').holdingRegisters.slice();
-  cur[251] = 999;
-  await deviceRepo.update('d-race', { holdingRegisters: cur });
+  // Concurrent mutation to register 251 while slowRead is inFlight
+  comm.applyLocalRegisterPatch(dev, { 251: 999 });
 
   await slowRead;
+  await comm.flushDeviceState('d-race');
   assert.equal(
     devices.get('d-race').holdingRegisters[251],
-    0,
-    'CONFIRMED DEFECT ISS-04: Pre-MQTT snapshot overwrote register 251 back to 0',
+    999,
+    'RESOLVED ISS-04: Concurrent register 251=999 preserved alongside FC03 [150..154]',
   );
+  assert.equal(devices.get('d-race').holdingRegisters[150], 42);
   comm.disconnect();
 });
 

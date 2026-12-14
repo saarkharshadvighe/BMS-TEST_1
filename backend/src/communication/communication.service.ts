@@ -32,6 +32,11 @@ import {
   nextBusWakeupDelayMs,
   selectNextDueDevice,
 } from './bus-scheduler';
+import {
+  DeviceStateChangeEvent,
+  DeviceStateSnapshot,
+  DeviceStateStore,
+} from './device-state.store';
 
 export interface ModbusPacketLog {
   id: number;
@@ -147,6 +152,8 @@ export class CommunicationService
   private readonly busKeyByTopicId = new Map<string, string>();
   // Per-device runtime state (keyed by database deviceId)
   private readonly deviceStates = new Map<string, DeviceRuntimeState>();
+  // Authoritative per-device register state & serialized SQLite persistence
+  readonly stateStore = new DeviceStateStore();
   // Reference-counted gateway MQTT subscriptions: topic -> subscriber device count
   private readonly gatewaySubRefCount = new Map<string, number>();
   // Per-device custom range-poll loops (splits >100 registers into 100-reg chunks)
@@ -200,7 +207,11 @@ export class CommunicationService
     private readonly brokerRepo: Repository<BrokerSettings>,
     @InjectRepository(Device)
     private readonly deviceRepo: Repository<Device>,
-  ) {}
+  ) {
+    this.stateStore.setPersister(async (deviceId, patch) => {
+      await this.deviceRepo.update(deviceId, patch);
+    });
+  }
 
   private isTestIsolationMode(): boolean {
     return (
@@ -232,9 +243,10 @@ export class CommunicationService
     }
   }
 
-  onModuleDestroy() {
+  async onModuleDestroy() {
     this.shuttingDown = true;
     this.disconnect();
+    await this.stateStore.flushAllDirtyOnShutdown(1500);
   }
 
   isHardwareConnected(): boolean {
@@ -257,6 +269,7 @@ export class CommunicationService
         maxObservedGlobalInFlight: this.maxObservedGlobalInFlight,
         activeBuses: this.busByDevice.size,
         trackedDevices: this.deviceStates.size,
+        ...this.stateStore.getMetricsSummary(),
       },
       supportedFutureProtocols: ['MQTT', 'Modbus RTU/TCP', 'LoRaWAN'],
     };
@@ -328,6 +341,26 @@ export class CommunicationService
 
   getDeviceRuntimeStates(): DeviceRuntimeState[] {
     return Array.from(this.deviceStates.values());
+  }
+
+  getAuthoritativeSnapshot(dev: Device): DeviceStateSnapshot {
+    const rt = this.deviceStates.get(dev.id);
+    this.stateStore.initializeDeviceState(dev, rt?.configGeneration ?? 1);
+    return this.stateStore.getDeviceSnapshot(dev.id)!;
+  }
+
+  applyLocalRegisterPatch(dev: Device, patches: Record<number, number>) {
+    const rt = this.deviceStates.get(dev.id);
+    this.stateStore.initializeDeviceState(dev, rt?.configGeneration ?? 1);
+    return this.stateStore.applyLocalRegisterPatch(dev.id, patches);
+  }
+
+  async flushDeviceState(deviceId: string): Promise<boolean> {
+    return this.stateStore.flushDeviceState(deviceId);
+  }
+
+  onStateChange(listener: (ev: DeviceStateChangeEvent) => void): () => void {
+    return this.stateStore.onStateChange(listener);
   }
 
   private setBusInFlight(bus: DeviceBusState, tx: PendingTx) {
@@ -923,6 +956,7 @@ export class CommunicationService
         };
       }
       this.deviceStates.set(dev.id, rt);
+      this.stateStore.initializeDeviceState(dev, rt.configGeneration);
       const bus = this.getOrCreateBus(rt.physicalBusKey, rt.topicDeviceId);
       if (rt.isEnabled) {
         this.acquireGatewaySubscription(rt.topicDeviceId);
@@ -977,6 +1011,7 @@ export class CommunicationService
       rt.rangePollIntent = null;
     }
     this.deviceStates.set(dev.id, rt);
+    this.stateStore.onDeviceConfigUpdated(dev, rt.configGeneration);
 
     const bus = this.getOrCreateBus(rt.physicalBusKey, rt.topicDeviceId);
     if (rt.isEnabled && (!prev || !prev.isEnabled || prev.topicDeviceId !== rt.topicDeviceId)) {
@@ -996,6 +1031,7 @@ export class CommunicationService
       this.rangePollByDevice.delete(deviceId);
     }
     const prev = this.deviceStates.get(deviceId);
+    this.stateStore.removeDeviceState(deviceId);
     if (prev) {
       if (prev.isEnabled) {
         this.releaseGatewaySubscription(prev.topicDeviceId);
@@ -1186,9 +1222,10 @@ export class CommunicationService
           if (curRt.consecutiveTimeouts >= 3) {
             curRt.backoffMultiplier = Math.min(8, curRt.backoffMultiplier * 2);
             curRt.availability = 'offline';
-            await this.deviceRepo.update(dev.id, { connectionStatus: 'Not Connected' }).catch(() => {});
+            this.stateStore.updateDeviceAvailability(dev.id, 'offline');
           } else {
             curRt.availability = 'slow';
+            this.stateStore.updateDeviceAvailability(dev.id, 'slow');
           }
         }
         this.metrics.pollsTimeout += 1;
@@ -1236,16 +1273,14 @@ export class CommunicationService
     latestRt.lastLatencyMs = Math.max(0, Date.now() - createdAtMs);
     this.metrics.pollsOk += 1;
 
-    // Persist updated register slice to device holdingRegisters
-    const bank = Array.isArray(dev.holdingRegisters)
-      ? [...dev.holdingRegisters]
-      : new Array<number>(1000).fill(0);
-    for (let i = 0; i < regs.length && startAddr + i < 1000; i++) {
-      bank[startAddr + i] = regs[i];
-    }
-    await this.deviceRepo.update(dev.id, {
-      holdingRegisters: bank,
-      connectionStatus: 'Connected',
+    // Atomically merge only [startAddr..startAddr+qty-1] into authoritative DeviceStateStore
+    this.stateStore.initializeDeviceState(dev, configGenAtStart);
+    this.stateStore.applyReadResponse({
+      deviceId: dev.id,
+      startAddr,
+      values: regs,
+      configGeneration: configGenAtStart,
+      observationSeq: this.stateStore.nextObservationSeq(),
     });
     return regs;
   }
@@ -1551,15 +1586,35 @@ export class CommunicationService
           });
 
           // Never blind retry FC06 on unknown: perform 1 bounded FC03 read-back verification
+          this.stateStore.initializeDeviceState(dev, configGenAtQueue);
           if (outcome === 'unknown' || verifyReadBack) {
             try {
-              const read = await this.readRegisters(dev, address, 1, { isVerification: true });
+              const read = await this.readRegisters(dev, address, 1, {
+                isVerification: true,
+                expectedConfigGeneration: configGenAtQueue,
+              });
               if (read[0] === value) {
                 this.metrics.writesOk += 1;
                 finishResolve({ status: 'acked', value });
                 return;
               }
             } catch {}
+            this.stateStore.applyWriteOutcome({
+              deviceId: dev.id,
+              address,
+              verified: false,
+              configGeneration: configGenAtQueue,
+              observationSeq: this.stateStore.nextObservationSeq(),
+            });
+          } else if (outcome === 'acked') {
+            this.stateStore.applyWriteOutcome({
+              deviceId: dev.id,
+              address,
+              observedValue: value,
+              verified: true,
+              configGeneration: configGenAtQueue,
+              observationSeq: this.stateStore.nextObservationSeq(),
+            });
           }
           if (outcome === 'acked') {
             this.metrics.writesOk += 1;

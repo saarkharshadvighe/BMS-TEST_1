@@ -527,7 +527,8 @@ export class DevicesService {
       .split('')
       .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
-    const regs = this.ensureRegisterBank(dev.holdingRegisters, slots);
+    const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
+    const regs = this.ensureRegisterBank(snap?.registers ?? dev.holdingRegisters, slots);
 
     const tanks = connectedSlots.map((slot) => {
       const idx = slot.slotNumber - 1;
@@ -652,12 +653,23 @@ export class DevicesService {
     });
 
     return {
-      device: dev,
+      device: {
+        ...dev,
+        connectionStatus: snap?.connectionStatus ?? dev.connectionStatus,
+      },
       simulationMode: comm.simulationMode,
-      connectionStatus: dev.connectionStatus,
+      connectionStatus: snap?.connectionStatus ?? dev.connectionStatus,
       connectedSlotCount: connectedSlots.length,
       totalSlots: 8,
       tanks,
+      stateRevision: snap?.stateRevision ?? 1,
+      sessionEpoch: snap?.sessionEpoch ?? null,
+      lastSuccessAt: snap?.lastSuccessAtMs ? new Date(snap.lastSuccessAtMs).toISOString() : null,
+      dataAgeMs: snap?.dataAgeMs ?? null,
+      isStale: snap?.isStale ?? false,
+      availability: snap?.availability ?? 'initializing',
+      persistedRevision: snap?.persistedRevision ?? 1,
+      persistencePending: snap?.persistencePending ?? false,
     };
   }
 
@@ -731,7 +743,8 @@ export class DevicesService {
     const dev = await this.findOne(user, id);
     const comm = this.communicationService.getStatusSummary();
     const slots = this.normalizeSensorSlots(dev.sensorSlots);
-    const regs = this.ensureRegisterBank(dev.holdingRegisters, slots);
+    const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
+    const regs = this.ensureRegisterBank(snap?.registers ?? dev.holdingRegisters, slots);
 
     if (comm.simulationMode) {
       const nowSec = Date.now() / 1000;
@@ -776,9 +789,18 @@ export class DevicesService {
     return {
       device: dev,
       simulationMode: comm.simulationMode,
-      connectionStatus: dev.connectionStatus,
+      connectionStatus: snap?.connectionStatus ?? dev.connectionStatus,
       totalRegisters: 1000,
       registers: regs,
+      validity: snap?.validity,
+      stateRevision: snap?.stateRevision ?? 1,
+      sessionEpoch: snap?.sessionEpoch ?? null,
+      lastSuccessAt: snap?.lastSuccessAtMs ? new Date(snap.lastSuccessAtMs).toISOString() : null,
+      dataAgeMs: snap?.dataAgeMs ?? null,
+      isStale: snap?.isStale ?? false,
+      availability: snap?.availability ?? 'initializing',
+      persistedRevision: snap?.persistedRevision ?? 1,
+      persistencePending: snap?.persistencePending ?? false,
       customRegisterBank: Array.isArray(dev.customRegisterBank)
         ? dev.customRegisterBank
         : [],
@@ -951,9 +973,10 @@ export class DevicesService {
     }
 
     const slots = this.normalizeSensorSlots(existing.sensorSlots);
-    const regs = this.ensureRegisterBank(existing.holdingRegisters, slots);
+    const snap = this.communicationService?.getAuthoritativeSnapshot?.(existing);
+    const regs = this.ensureRegisterBank(snap?.registers ?? existing.holdingRegisters, slots);
     const prevVal = regs[address];
-    regs[address] = intVal;
+    const localPatches: Record<number, number> = { [address]: intVal };
 
     // Sync Settings Sensor 1..8 (251..327) back into sensorSlots if edited directly
     for (let i = 0; i < 8; i++) {
@@ -970,9 +993,10 @@ export class DevicesService {
           st.relayControlMode = intVal;
           if (intVal === 0) {
             const liveBase = 151 + i * 10;
-            regs[liveBase + 7] = regs[liveBase + 6] !== 0 ? 1 : 0;
+            const cmdVal = regs[liveBase + 6] !== 0 ? 1 : 0;
+            localPatches[liveBase + 7] = cmdVal;
             if (s.slotNumber <= 4) {
-              regs[31 + s.slotNumber] = regs[liveBase + 7];
+              localPatches[31 + s.slotNumber] = cmdVal;
             }
           }
         }
@@ -999,16 +1023,17 @@ export class DevicesService {
         const s = slots[i];
         const mode = s.settings?.relayControlMode ?? 0;
         if (mode === 0) {
-          regs[liveBase + 7] = intVal !== 0 ? 1 : 0;
+          const statusVal = intVal !== 0 ? 1 : 0;
+          localPatches[liveBase + 7] = statusVal;
           if (s.slotNumber <= 4) {
-            regs[31 + s.slotNumber] = regs[liveBase + 7];
+            localPatches[31 + s.slotNumber] = statusVal;
           }
         }
       }
     }
 
     let hwWriteStatus: string = 'saved_local';
-    if (this.communicationService.isHardwareConnected()) {
+    if (this.communicationService?.isHardwareConnected?.()) {
       const res = await this.communicationService.writeRegister(
         existing,
         address,
@@ -1016,12 +1041,23 @@ export class DevicesService {
         true,
       );
       hwWriteStatus = res.status;
+      if (typeof this.repo.update === 'function') {
+        await this.repo.update(existing.id, {
+          sensorSlots: slots,
+          updatedBy: user.username,
+        });
+      }
+      await this.communicationService.flushDeviceState?.(existing.id);
+    } else {
+      this.communicationService?.applyLocalRegisterPatch?.(existing, localPatches);
+      if (typeof this.repo.update === 'function') {
+        await this.repo.update(existing.id, {
+          sensorSlots: slots,
+          updatedBy: user.username,
+        });
+      }
+      await this.communicationService?.flushDeviceState?.(existing.id);
     }
-
-    existing.sensorSlots = slots;
-    existing.holdingRegisters = regs;
-    existing.updatedBy = user.username;
-    await this.repo.save(existing);
 
     await this.auditLogsService.log({
       userId: user.userId,
