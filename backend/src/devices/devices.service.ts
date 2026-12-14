@@ -33,6 +33,20 @@ import {
 
 @Injectable()
 export class DevicesService {
+  private readonly deviceMutationQueue = new Map<string, Promise<unknown>>();
+
+  private serializeDeviceMutation<T>(deviceId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.deviceMutationQueue.get(deviceId) ?? Promise.resolve();
+    const next = prev.catch(() => undefined).then(fn);
+    const tail = next.catch(() => undefined);
+    this.deviceMutationQueue.set(deviceId, tail);
+    void tail.finally(() => {
+      if (this.deviceMutationQueue.get(deviceId) === tail) {
+        this.deviceMutationQueue.delete(deviceId);
+      }
+    });
+    return next;
+  }
   private readonly simulatedRegistersByDevice = new Map<string, number[]>();
 
   constructor(
@@ -424,6 +438,10 @@ export class DevicesService {
   }
 
   async update(user: AuthUser, id: string, dto: Partial<Device>) {
+    return this.serializeDeviceMutation(id, () => this.updateSerialized(user, id, dto));
+  }
+
+  private async updateSerialized(user: AuthUser, id: string, dto: Partial<Device>) {
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('Device not found');
 
@@ -515,13 +533,27 @@ export class DevicesService {
           : existing.topicDeviceId,
       sensorSlots: normalizedSlots,
       updatedBy: user.username,
-      ...(hwIdentityOrConfigChanged
-        ? { configGeneration: (Number(existing.configGeneration) || 1) + 1 }
-        : {}),
     };
-    if (typeof this.repo.update === 'function') {
+    if (typeof this.repo.createQueryBuilder === 'function') {
+      const setPayload: Record<string, any> = { ...metadataPatch };
+      if (hwIdentityOrConfigChanged) {
+        setPayload.configGeneration = () => 'config_generation + 1';
+      }
+      await this.repo
+        .createQueryBuilder()
+        .update(Device)
+        .set(setPayload)
+        .where('id = :id AND deleted_at IS NULL', { id: existing.id })
+        .execute();
+    } else if (typeof this.repo.update === 'function') {
+      if (hwIdentityOrConfigChanged) {
+        metadataPatch.configGeneration = (Number(existing.configGeneration) || 1) + 1;
+      }
       await this.repo.update(existing.id, metadataPatch);
     } else {
+      if (hwIdentityOrConfigChanged) {
+        metadataPatch.configGeneration = (Number(existing.configGeneration) || 1) + 1;
+      }
       Object.assign(existing, metadataPatch);
       await this.repo.save(existing);
     }

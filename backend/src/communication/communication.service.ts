@@ -26,6 +26,9 @@ import {
   fromModbusWireAddress,
   matchModbusResponse,
   toModbusWireAddress,
+  validateModbusReadBounds,
+  validateModbusSlaveId,
+  validateModbusWriteBounds,
   WireAddressingMode,
 } from './modbus-raw';
 import {
@@ -166,6 +169,7 @@ interface PendingTx {
 
 interface QueuedWriteTask {
   requestId: string;
+  deviceId: string;
   connectionEpoch: number;
   run: () => Promise<void>;
   cancel: (reason: string) => void;
@@ -233,6 +237,16 @@ export class CommunicationService
   readonly stateStore = new DeviceStateStore();
   // Reference-counted gateway MQTT subscriptions: topic -> subscriber device count
   private readonly gatewaySubRefCount = new Map<string, number>();
+  // Explicit MQTT SUBACK readiness lifecycle per gateway response topic
+  private readonly gatewaySubState = new Map<
+    string,
+    {
+      state: 'UNSUBSCRIBED' | 'SUBSCRIBING' | 'READY' | 'FAILED' | 'UNSUBSCRIBING';
+      epoch: number;
+      retries: number;
+      retryTimer: NodeJS.Timeout | null;
+    }
+  >();
   // Per-device custom range-poll loops (splits >100 registers into 100-reg chunks)
   private readonly rangePollByDevice = new Map<string, RangePollState>();
   // Bounded echo suppression (max 500 entries, 30s TTL)
@@ -286,6 +300,12 @@ export class CommunicationService
     ignoredUnowned: 0,
     publishErrors: 0,
     subscriptionErrors: 0,
+    subackFailures: 0,
+    subscriptionRetries: 0,
+    staleMappingCleanups: 0,
+    invalidRequestRejections: 0,
+    ambiguousOutcomes: 0,
+    rejectedObsoleteRequests: 0,
     rateLimited: 0,
     reconnects: 0,
     writesOk: 0,
@@ -381,6 +401,7 @@ export class CommunicationService
     this.shuttingDown = true;
     this.stopDiagnosticSession();
     this.disconnect();
+    this.stateStore.clearTimers();
     if (CommunicationService.activeEngine === this) {
       CommunicationService.activeEngine = null;
     }
@@ -412,6 +433,12 @@ export class CommunicationService
         latency: this.latencyMetrics.getSummary(),
         diagSessionActive: Boolean(this.diagSession?.active),
         activeSubscriptions: this.gatewaySubRefCount.size,
+        readySubscriptions: Array.from(this.gatewaySubState.values()).filter(
+          (s) => s.state === 'READY' && s.epoch === this.connectionEpoch,
+        ).length,
+        pendingSubscriptions: Array.from(this.gatewaySubState.values()).filter(
+          (s) => s.state === 'SUBSCRIBING' && s.epoch === this.connectionEpoch,
+        ).length,
       },
       supportedFutureProtocols: ['MQTT', 'Modbus RTU/TCP', 'LoRaWAN'],
     };
@@ -459,12 +486,74 @@ export class CommunicationService
     return st;
   }
 
-  private subscribeTopic(topic: string) {
+  isGatewaySubscriptionReady(topicDeviceId: string): boolean {
+    const resTopic = `${topicDeviceId}/MODBUS/RES/#`;
+    const entry = this.gatewaySubState.get(resTopic);
+    return Boolean(entry && entry.state === 'READY' && entry.epoch === this.connectionEpoch);
+  }
+
+  private subscribeTopic(topic: string, topicDeviceId?: string) {
     if (!this.client?.connected) return;
-    this.client.subscribe(topic, { qos: 0 }, (err) => {
-      if (err) {
+    const subEpoch = this.connectionEpoch;
+    const existing = this.gatewaySubState.get(topic);
+    if (existing?.retryTimer) {
+      clearTimeout(existing.retryTimer);
+      existing.retryTimer = null;
+    }
+    const prevRetries = existing?.epoch === subEpoch ? existing.retries : 0;
+    this.gatewaySubState.set(topic, {
+      state: 'SUBSCRIBING',
+      epoch: subEpoch,
+      retries: prevRetries,
+      retryTimer: null,
+    });
+    this.client.subscribe(topic, { qos: 0 }, (err, granted) => {
+      // Ignore late SUBACK from an obsolete connection epoch or disconnected client
+      if (subEpoch !== this.connectionEpoch || !this.mqttConnected) {
+        return;
+      }
+      const refCount = this.gatewaySubRefCount.get(topic) ?? 0;
+      if (refCount <= 0) {
+        this.gatewaySubState.delete(topic);
+        return;
+      }
+      const subackFailed = Boolean(err) || (Array.isArray(granted) && granted.some((g) => g.qos === 128));
+      if (subackFailed) {
         this.metrics.subscriptionErrors += 1;
-        this.logger.warn(`MQTT subscribe failed for ${topic}: ${err.message}`);
+        this.metrics.subackFailures += 1;
+        const nextRetries = prevRetries + 1;
+        const delayMs = Math.min(10000, 200 * Math.pow(2, Math.min(6, prevRetries)));
+        this.logger.warn(`MQTT subscribe failed for ${topic}: ${err?.message || 'SUBACK 0x80'} (retry in ${delayMs}ms)`);
+        const retryTimer = setTimeout(() => {
+          const cur = this.gatewaySubState.get(topic);
+          if (cur) cur.retryTimer = null;
+          if (subEpoch === this.connectionEpoch && this.mqttConnected && (this.gatewaySubRefCount.get(topic) ?? 0) > 0) {
+            this.metrics.subscriptionRetries += 1;
+            this.subscribeTopic(topic, topicDeviceId);
+          }
+        }, delayMs);
+        retryTimer.unref?.();
+        this.gatewaySubState.set(topic, {
+          state: 'FAILED',
+          epoch: subEpoch,
+          retries: nextRetries,
+          retryTimer,
+        });
+        return;
+      }
+      this.gatewaySubState.set(topic, {
+        state: 'READY',
+        epoch: subEpoch,
+        retries: 0,
+        retryTimer: null,
+      });
+      if (topicDeviceId) {
+        const busKey = this.busKeyByTopicId.get(topicDeviceId);
+        const bus = busKey ? this.busByDevice.get(busKey) : undefined;
+        if (bus) {
+          this.scheduleDispatch(bus);
+          this.scheduleBusWakeup(bus, 0);
+        }
       }
     });
   }
@@ -474,8 +563,15 @@ export class CommunicationService
       const topic = `${topicDeviceId}/MODBUS/${suffix}`;
       const prev = this.gatewaySubRefCount.get(topic) ?? 0;
       this.gatewaySubRefCount.set(topic, prev + 1);
-      if (prev === 0 && this.client?.connected) {
-        this.subscribeTopic(topic);
+      const curState = this.gatewaySubState.get(topic);
+      const needsSub =
+        prev === 0 ||
+        !curState ||
+        curState.epoch !== this.connectionEpoch ||
+        curState.state === 'FAILED' ||
+        curState.state === 'UNSUBSCRIBED';
+      if (needsSub && this.client?.connected) {
+        this.subscribeTopic(topic, topicDeviceId);
       }
     }
   }
@@ -486,6 +582,15 @@ export class CommunicationService
       const prev = this.gatewaySubRefCount.get(topic) ?? 0;
       if (prev <= 1) {
         this.gatewaySubRefCount.delete(topic);
+        const st = this.gatewaySubState.get(topic);
+        if (st?.retryTimer) {
+          clearTimeout(st.retryTimer);
+        }
+        if (st) {
+          st.state = 'UNSUBSCRIBING';
+          st.retryTimer = null;
+        }
+        this.gatewaySubState.delete(topic);
         if (this.client?.connected) {
           this.client.unsubscribe(topic);
         }
@@ -625,6 +730,19 @@ export class CommunicationService
       }
     }
 
+    if (this.getBusDevices(bus.physicalBusKey).length === 0 && !bus.inFlight && bus.writeQueue.length === 0) {
+      if (bus.pollTimer) clearTimeout(bus.pollTimer);
+      bus.pollTimer = null;
+      if (bus.dispatchTimer) clearTimeout(bus.dispatchTimer);
+      bus.dispatchTimer = null;
+      this.busByDevice.delete(bus.physicalBusKey);
+      if (this.busKeyByTopicId.get(bus.topicDeviceId) === bus.physicalBusKey) {
+        this.busKeyByTopicId.delete(bus.topicDeviceId);
+      }
+      this.metrics.staleMappingCleanups += 1;
+      return true;
+    }
+
     this.scheduleDispatch(bus);
     this.scheduleBusWakeup(bus);
     return true;
@@ -644,6 +762,10 @@ export class CommunicationService
       bus.dispatchScheduled = false;
       if (this.shuttingDown || !this.mqttConnected) return;
       if (bus.inFlight || bus.writeQueue.length === 0) return;
+      if (!this.isGatewaySubscriptionReady(bus.topicDeviceId)) {
+        // Wait for SUBACK readiness before dispatching queued hardware writes
+        return;
+      }
 
       // Scheduler-controlled fairness: after maxWriteBurst writes, yield once if a due slave needs polling
       if (bus.consecutiveWrites >= this.maxWriteBurst) {
@@ -1022,6 +1144,7 @@ export class CommunicationService
     const timer = setTimeout(() => {
       this.stopDiagnosticSession();
     }, ttl);
+    timer.unref?.();
     this.diagSession = { active: true, topicFilter: filter, expiresAtMs, timer };
     return this.getDiagnosticSessionStatus();
   }
@@ -1152,8 +1275,12 @@ export class CommunicationService
       this.reconnectTimer = null;
     }
     this.stopDiagnosticSession();
-    this.stateStore.clearTimers();
     this.connectionEpoch += 1;
+    // Separate MQTT disconnect from DB recovery lifecycle (GB-PENDING-03): do not cancel stateStore timers here.
+    for (const sub of this.gatewaySubState.values()) {
+      if (sub.retryTimer) clearTimeout(sub.retryTimer);
+    }
+    this.gatewaySubState.clear();
     // Pause active range-poll timers on disconnect, preserving user-active intents for reconnect recovery
     for (const [devId, rp] of this.rangePollByDevice.entries()) {
       if (rp.timer) clearTimeout(rp.timer);
@@ -1441,6 +1568,9 @@ export class CommunicationService
       this.releaseGatewaySubscription(prev.topicDeviceId);
     }
     const rt = buildDeviceRuntimeState(prev, dev, nowMs, this.initialJitterMaxMs);
+    if (prev && prev.physicalBusKey !== rt.physicalBusKey) {
+      this.cleanupStaleBusMapping(prev.physicalBusKey, prev.topicDeviceId, dev.id);
+    }
     // If configGeneration incremented, invalidate any obsolete range poll
     const rp = this.rangePollByDevice.get(dev.id);
     if (rp && (!rt.isEnabled || rp.configGeneration !== rt.configGeneration)) {
@@ -1477,15 +1607,37 @@ export class CommunicationService
         this.releaseGatewaySubscription(prev.topicDeviceId);
       }
       this.deviceStates.delete(deviceId);
-      const bus = this.busByDevice.get(prev.physicalBusKey);
-      if (bus) {
-        if (this.getBusDevices(prev.physicalBusKey).length === 0 && !bus.inFlight && bus.writeQueue.length === 0) {
-          if (bus.pollTimer) clearTimeout(bus.pollTimer);
-          bus.pollTimer = null;
-          this.busByDevice.delete(prev.physicalBusKey);
-        } else {
-          this.scheduleBusWakeup(bus);
+      this.cleanupStaleBusMapping(prev.physicalBusKey, prev.topicDeviceId, deviceId);
+    }
+  }
+
+  private cleanupStaleBusMapping(physicalBusKey: string, oldTopicId: string, movedOrRemovedDeviceId: string) {
+    const bus = this.busByDevice.get(physicalBusKey);
+    if (bus) {
+      if (bus.writeQueue.length > 0) {
+        const remaining: QueuedWriteTask[] = [];
+        for (const q of bus.writeQueue) {
+          if (q.deviceId === movedOrRemovedDeviceId) {
+            this.metrics.writesCancelled += 1;
+            q.cancel('Device removed or reassigned');
+          } else {
+            remaining.push(q);
+          }
         }
+        bus.writeQueue = remaining;
+      }
+      if (this.getBusDevices(physicalBusKey).length === 0 && !bus.inFlight && bus.writeQueue.length === 0) {
+        if (bus.pollTimer) clearTimeout(bus.pollTimer);
+        bus.pollTimer = null;
+        if (bus.dispatchTimer) clearTimeout(bus.dispatchTimer);
+        bus.dispatchTimer = null;
+        this.busByDevice.delete(physicalBusKey);
+        if (this.busKeyByTopicId.get(oldTopicId) === physicalBusKey) {
+          this.busKeyByTopicId.delete(oldTopicId);
+        }
+        this.metrics.staleMappingCleanups += 1;
+      } else {
+        this.scheduleBusWakeup(bus);
       }
     }
   }
@@ -1513,6 +1665,9 @@ export class CommunicationService
 
   private async runBusPollTick(bus: DeviceBusState) {
     if (this.shuttingDown || !this.mqttConnected) return;
+    if (!this.isGatewaySubscriptionReady(bus.topicDeviceId)) {
+      return;
+    }
     if (bus.inFlight || bus.guardUntilMs > Date.now()) {
       const wait = bus.guardUntilMs > Date.now() ? bus.guardUntilMs - Date.now() : 25;
       this.scheduleBusWakeup(bus, wait);
@@ -1594,6 +1749,17 @@ export class CommunicationService
     if (this.shuttingDown || !this.client?.connected) {
       throw new BadRequestException('MQTT broker is not connected');
     }
+    const readCheck = validateModbusReadBounds(startAddr, qty);
+    if (!readCheck.valid) {
+      this.metrics.invalidRequestRejections += 1;
+      throw new BadRequestException(readCheck.error);
+    }
+    const slaveId = Number(dev.slaveAddress);
+    const slaveCheck = validateModbusSlaveId(slaveId);
+    if (!slaveCheck.valid) {
+      this.metrics.invalidRequestRejections += 1;
+      throw new BadRequestException(slaveCheck.error);
+    }
     const topicDeviceId = this.resolveTopicDeviceId(dev);
     const physicalBusKey = this.resolvePhysicalBusKey(dev);
     const bus = this.getOrCreateBus(physicalBusKey, topicDeviceId);
@@ -1613,7 +1779,6 @@ export class CommunicationService
         throw new BadRequestException('RS485 bus in post-timeout recovery guard');
       }
     }
-    const slaveId = Number(dev.slaveAddress) || 1;
     const epochAtStart = this.connectionEpoch;
     const lastWriteAtMs = this.lastWriteAtByDevice.get(dev.id) ?? 0;
     const lastWriteSeq = this.lastWriteSeqByDevice.get(dev.id) ?? 0;
@@ -1978,6 +2143,18 @@ export class CommunicationService
       this.metrics.writesRejected += 1;
       throw new BadRequestException('Device is disabled or deleted');
     }
+    const writeCheck = validateModbusWriteBounds(address, value);
+    if (!writeCheck.valid) {
+      this.metrics.writesRejected += 1;
+      this.metrics.invalidRequestRejections += 1;
+      throw new BadRequestException(writeCheck.error);
+    }
+    const slaveCheck = validateModbusSlaveId(Number(dev.slaveAddress));
+    if (!slaveCheck.valid) {
+      this.metrics.writesRejected += 1;
+      this.metrics.invalidRequestRejections += 1;
+      throw new BadRequestException(slaveCheck.error);
+    }
     const topicDeviceId = this.resolveTopicDeviceId(dev);
     const physicalBusKey = this.resolvePhysicalBusKey(dev);
     const bus = this.getOrCreateBus(physicalBusKey, topicDeviceId);
@@ -2010,6 +2187,7 @@ export class CommunicationService
 
       const task: QueuedWriteTask = {
         requestId,
+        deviceId: dev.id,
         connectionEpoch: epochAtQueue,
         cancel: (reason: string) => finishReject(new Error(reason)),
         run: async () => {

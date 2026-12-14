@@ -507,6 +507,7 @@ export class DeviceStateStore {
       st.persistenceTimer = null;
       void this.flushDeviceState(st.deviceId);
     }, delay);
+    st.persistenceTimer.unref?.();
   }
 
   async flushDeviceState(deviceId: string): Promise<boolean> {
@@ -611,6 +612,7 @@ export class DeviceStateStore {
               current.persistenceTimer = null;
               void this.flushDeviceState(deviceId);
             }, retryDelay);
+            current.persistenceTimer.unref?.();
           } else {
             if (!current.persistenceDegraded) {
               this.persistenceRetryExhaustions += 1;
@@ -621,6 +623,7 @@ export class DeviceStateStore {
               current.persistenceTimer = null;
               void this.flushDeviceState(deviceId);
             }, this.recoveryProbeMs);
+            current.persistenceTimer.unref?.();
           }
         }
       }

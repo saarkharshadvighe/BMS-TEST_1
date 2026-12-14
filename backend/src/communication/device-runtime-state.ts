@@ -93,7 +93,7 @@ export function resolveCanonicalBusKey(
   if (macFromTid) return `mac:${macFromTid}`;
   const macFromAttr = extractNormalizedMac(macAddress);
   if (!topicDeviceId?.trim() && macFromAttr) return `mac:${macFromAttr}`;
-  return `topic:${tid.toLowerCase()}`;
+  return `topic:${tid}`;
 }
 
 export function buildDeviceRuntimeState(
@@ -134,11 +134,13 @@ export function buildDeviceRuntimeState(
     prev.dataAddress !== dataAddress ||
     prev.registerCount !== registerCount;
 
-  const configGeneration = prev
+  const dbGen = Number((dev as any).configGeneration) || 1;
+  const runtimeGen = prev
     ? configChanged
       ? prev.configGeneration + 1
       : prev.configGeneration
     : 1;
+  const configGeneration = Math.max(dbGen, runtimeGen);
 
   const jitterCap = Math.max(0, Math.min(fetchingIntervalMs, initialJitterMaxMs));
   const jitter = prev ? 0 : Math.floor(Math.random() * (jitterCap + 1));

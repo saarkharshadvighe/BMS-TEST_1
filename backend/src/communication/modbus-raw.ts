@@ -1,5 +1,43 @@
 export type WireAddressingMode = 'zero-based' | 'one-based';
 
+export function validateModbusSlaveId(slaveId: number): { valid: boolean; error?: string } {
+  if (!Number.isInteger(slaveId) || slaveId < 1 || slaveId > 247) {
+    return { valid: false, error: `Invalid Modbus slave address ${slaveId} (must be integer 1..247)` };
+  }
+  return { valid: true };
+}
+
+export function validateModbusReadBounds(
+  startAddr: number,
+  qty: number,
+  bankSize = 1000,
+): { valid: boolean; error?: string } {
+  if (!Number.isInteger(startAddr) || startAddr < 0 || startAddr >= bankSize) {
+    return { valid: false, error: `Invalid start register ${startAddr} (must be integer 0..${bankSize - 1})` };
+  }
+  if (!Number.isInteger(qty) || qty < 1 || qty > 125) {
+    return { valid: false, error: `Invalid FC03 register quantity ${qty} (must be integer 1..125)` };
+  }
+  if (startAddr + qty > bankSize) {
+    return { valid: false, error: `Register range [${startAddr}..${startAddr + qty - 1}] exceeds ${bankSize}-register bounds` };
+  }
+  return { valid: true };
+}
+
+export function validateModbusWriteBounds(
+  address: number,
+  value: number,
+  bankSize = 1000,
+): { valid: boolean; error?: string } {
+  if (!Number.isInteger(address) || address < 0 || address >= bankSize) {
+    return { valid: false, error: `Invalid write register ${address} (must be integer 0..${bankSize - 1})` };
+  }
+  if (!Number.isInteger(value) || value < 0 || value > 65535) {
+    return { valid: false, error: `Invalid FC06 register value ${value} (must be integer 0..65535)` };
+  }
+  return { valid: true };
+}
+
 export function toModbusWireAddress(
   holdingRegIndex: number,
   mode: WireAddressingMode = 'zero-based',
