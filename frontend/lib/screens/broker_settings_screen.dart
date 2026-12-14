@@ -28,6 +28,7 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
   bool _connected = false;
   String? _mqttError;
   Map<String, dynamic> _metrics = {};
+  Map<String, dynamic> _realtimeHealth = {};
   List<Map<String, dynamic>> _logs = [];
   List<Map<String, dynamic>> _devices = [];
   String _monitorScope = 'registered'; // 'registered' | 'single' | 'all'
@@ -117,6 +118,14 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
           .read<AuthProvider>()
           .api
           .get('/communication/logs?scope=$scopeParam$devParam');
+      Map<String, dynamic>? healthRes;
+      try {
+        final auth = context.read<AuthProvider>();
+        if (auth.isSuperAdmin) {
+          final h = await auth.api.get('/realtime/health');
+          if (h is Map) healthRes = Map<String, dynamic>.from(h);
+        }
+      } catch (_) {}
       if (!mounted) return;
       final status = res['status'] as Map<String, dynamic>? ?? {};
       final rawLogs = (res['logs'] as List?) ?? [];
@@ -130,6 +139,7 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
         _mqttError = status['mqttError']?.toString();
         _metrics = Map<String, dynamic>.from(
             (status['metrics'] as Map?) ?? <String, dynamic>{});
+        if (healthRes != null) _realtimeHealth = healthRes;
         _devices = parsedDevices;
         if (_devices.isNotEmpty) {
           _filterTopicDeviceId ??= _devices.first['topicDeviceId']?.toString();
@@ -966,6 +976,32 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
                                 style: const TextStyle(fontSize: 11)),
                             visualDensity: VisualDensity.compact,
                           ),
+                          if (_realtimeHealth.isNotEmpty) ...[
+                            Chip(
+                              label: Text(
+                                  'WS Clients: ${(_realtimeHealth['realtime'] as Map?)?['connectedClients'] ?? 0}',
+                                  style: const TextStyle(fontSize: 11)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            Chip(
+                              label: Text(
+                                  'WS Deltas: ${(_realtimeHealth['realtime'] as Map?)?['deltasSent'] ?? 0}',
+                                  style: const TextStyle(fontSize: 11)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            Chip(
+                              label: Text(
+                                  'Heap: ${(_realtimeHealth['process'] as Map?)?['heapUsedMb'] ?? 0} MB',
+                                  style: const TextStyle(fontSize: 11)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            Chip(
+                              label: Text(
+                                  'Loop P99: ${(_realtimeHealth['process'] as Map?)?['eventLoopDelayP99Ms'] ?? 0} ms',
+                                  style: const TextStyle(fontSize: 11)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
                           Chip(
                             label: Text(
                                 'Foreign REQ: ${_metrics['foreignReq'] ?? 0}',

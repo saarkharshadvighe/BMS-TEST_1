@@ -58,6 +58,12 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
   private readonly batchWindowMs = Number(process.env.WS_BATCH_MS ?? 150);
   private readonly maxSocketBufferBytes = 256 * 1024;
   private readonly maxDroppedBeforeDisconnect = 50;
+  private readonly authTimeoutMs = Number(process.env.WS_AUTH_TIMEOUT_MS || 5000);
+  private readonly revalidateIntervalMs = Number(process.env.WS_REVALIDATE_INTERVAL_MS || 5000);
+  private readonly allowedOrigins = (process.env.WS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   private unsubStateChange: (() => void) | null = null;
   private expirySweepTimer: NodeJS.Timeout | null = null;
   private clientSeq = 0;
@@ -80,8 +86,8 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       this.handleStateChange(ev);
     });
     this.expirySweepTimer = setInterval(() => {
-      this.sweepExpiredClients();
-    }, 30000);
+      void this.sweepAndRevalidateClients();
+    }, this.revalidateIntervalMs);
   }
 
   onModuleDestroy() {
@@ -108,6 +114,14 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       if (urlPath !== '/realtime') {
         socket.destroy();
         return;
+      }
+      if (this.allowedOrigins.length > 0) {
+        const origin = String(req.headers.origin || '');
+        if (!origin || !this.allowedOrigins.includes(origin)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
       }
       const key = req.headers['sec-websocket-key'];
       if (!key || Array.isArray(key)) {
@@ -151,9 +165,18 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     if (typeof authHdr === 'string' && authHdr.startsWith('Bearer ')) {
       const ok = await this.authenticateClient(client, authHdr.slice(7).trim());
       if (!ok) {
+        this.authRejections += 1;
         this.closeClient(client, 4001, 'Unauthorized');
         return;
       }
+    } else {
+      const authTimer = setTimeout(() => {
+        if (!client.closed && !client.user) {
+          this.authRejections += 1;
+          this.closeClient(client, 4001, 'Authentication timeout');
+        }
+      }, this.authTimeoutMs);
+      authTimer.unref?.();
     }
 
     let rxBuf = Buffer.alloc(0);
@@ -218,6 +241,11 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handleClientText(client: WsClient, raw: string) {
+    if (client.user && client.tokenExpMs <= Date.now()) {
+      this.authRejections += 1;
+      this.closeClient(client, 4001, 'Token expired');
+      return;
+    }
     let msg: RealtimeClientMessage;
     try {
       msg = JSON.parse(raw);
@@ -340,7 +368,12 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     const room = this.deviceRooms.get(deviceId);
     if (room) {
       room.delete(client);
-      if (room.size === 0) this.deviceRooms.delete(deviceId);
+      if (room.size === 0) {
+        this.deviceRooms.delete(deviceId);
+        const batch = this.pendingBatches.get(deviceId);
+        if (batch?.timer) clearTimeout(batch.timer);
+        this.pendingBatches.delete(deviceId);
+      }
     }
   }
 
@@ -430,12 +463,58 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private sweepExpiredClients() {
+  async invalidateUser(userId: string) {
+    for (const c of Array.from(this.clients)) {
+      if (c.user?.userId === userId) {
+        this.closeClient(c, 4001, 'Access revoked');
+      }
+    }
+  }
+
+  invalidateDevice(deviceId: string) {
+    const room = this.deviceRooms.get(deviceId);
+    if (!room) return;
+    for (const c of Array.from(room)) {
+      this.unsubscribeDevice(c, deviceId);
+      this.sendJson(c, {
+        type: 'subscription:error',
+        deviceId,
+        error: 'Device removed or access revoked',
+      });
+    }
+  }
+
+  private async sweepAndRevalidateClients() {
     const now = Date.now();
     for (const c of Array.from(this.clients)) {
-      if (c.user && c.tokenExpMs <= now) {
+      if (c.closed || !c.user) continue;
+      if (c.tokenExpMs <= now) {
+        this.authRejections += 1;
         this.closeClient(c, 4001, 'Token expired');
+        continue;
       }
+      try {
+        const u = await this.userRepo.findOne({
+          where: { id: c.user.userId, deletedAt: IsNull() },
+        });
+        if (!u || !u.isEnabled) {
+          this.authRejections += 1;
+          this.closeClient(c, 4001, 'Account disabled');
+          continue;
+        }
+        for (const devId of Array.from(c.devices)) {
+          try {
+            await this.devicesService.findOne(c.user, devId);
+          } catch {
+            this.unsubscribeDevice(c, devId);
+            this.sendJson(c, {
+              type: 'subscription:error',
+              deviceId: devId,
+              error: 'Device access revoked',
+            });
+          }
+        }
+      } catch {}
     }
   }
 

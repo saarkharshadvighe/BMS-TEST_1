@@ -35,7 +35,7 @@ Future<RealtimeSocketChannel> connectRealtimeSocket(
 }) async {
   final ws = await io.WebSocket.connect(url);
   final channel = _IoRealtimeSocketChannel(ws);
-  onOpen();
+  Timer.run(onOpen);
   channel._sub = ws.listen(
     (data) {
       if (data is String) onMessage(data);

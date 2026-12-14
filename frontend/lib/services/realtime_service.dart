@@ -54,9 +54,22 @@ class RealtimeService extends ChangeNotifier {
   bool get isConnected => _channel != null && _authenticated;
   Stream<String> get onDeviceUpdate => _deviceUpdateController.stream;
 
+  @visibleForTesting
+  static String? testWsUrlOverride;
+
+  @visibleForTesting
+  static Future<RealtimeSocketChannel> Function(
+    String url, {
+    required void Function() onOpen,
+    required void Function(String message) onMessage,
+    required void Function(int? code, String? reason) onClose,
+    required void Function(Object error) onError,
+  })? testConnectorOverride;
+
   DeviceRealtimeState? getDeviceState(String deviceId) => _states[deviceId];
 
   static String buildWebSocketUrl() {
+    if (testWsUrlOverride != null) return testWsUrlOverride!;
     final base = Uri.parse(AppConstants.apiBaseUrl);
     final scheme = base.scheme == 'https' ? 'wss' : 'ws';
     final pathPrefix = base.path.endsWith('/')
@@ -88,7 +101,8 @@ class RealtimeService extends ChangeNotifier {
     _connecting = true;
     try {
       final url = buildWebSocketUrl();
-      _channel = await connectRealtimeSocket(
+      final connector = testConnectorOverride ?? connectRealtimeSocket;
+      _channel = await connector(
         url,
         onOpen: () {
           _connecting = false;
