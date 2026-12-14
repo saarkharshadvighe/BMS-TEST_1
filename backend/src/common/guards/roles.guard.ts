@@ -17,14 +17,23 @@ export class RolesGuard implements CanActivate {
       return true;
     }
     const { user } = context.switchToHttp().getRequest<{ user: AuthUser }>();
-    if (!user || !user.assignments) {
-      throw new ForbiddenException('Access denied: no role assignments found');
+    if (
+      !user?.activeAssignment ||
+      !user.workspace ||
+      user.workspace.assignmentId !== user.activeAssignment.id ||
+      user.workspace.role !== user.activeAssignment.role
+    ) {
+      throw new ForbiddenException('Access denied: no validated active workspace found');
     }
-    const userRoles = user.assignments.map((a) => a.role as RoleName);
-    if (userRoles.includes(RoleName.SUPER_ADMIN)) {
+
+    const activeRole = user.activeAssignment.role as RoleName;
+    if (
+      activeRole === RoleName.SUPER_ADMIN &&
+      user.workspace.portal === 'platform_admin'
+    ) {
       return true;
     }
-    const hasRole = requiredRoles.some((role) => userRoles.includes(role));
+    const hasRole = requiredRoles.includes(activeRole);
     if (!hasRole) {
       throw new ForbiddenException('Insufficient role permissions');
     }

@@ -15,6 +15,12 @@ import { Permission } from './users/entities/permission.entity';
 import { UserRoleAssignment } from './users/entities/user-role-assignment.entity';
 import { AuditLog } from './audit-logs/entities/audit-log.entity';
 import { BrokerSettings } from './communication/entities/broker-settings.entity';
+import { DistributorApplication } from './distributor-applications/entities/distributor-application.entity';
+import { Invitation } from './distributor-applications/entities/invitation.entity';
+import { Builder } from './builders/entities/builder.entity';
+import { Project } from './projects/entities/project.entity';
+import { Complaint } from './complaints/entities/complaint.entity';
+import { ResidentMembership } from './residential/entities/resident-membership.entity';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { DistributorsModule } from './distributors/distributors.module';
@@ -31,6 +37,11 @@ import { StaffMember } from './society-ops/entities/staff-member.entity';
 import { SocietyProblem } from './society-ops/entities/society-problem.entity';
 import { ChatMessage } from './society-ops/entities/chat-message.entity';
 import { ResidentRegistration } from './society-ops/entities/resident-registration.entity';
+import { DistributorApplicationsModule } from './distributor-applications/distributor-applications.module';
+import { BuildersModule } from './builders/builders.module';
+import { ProjectsModule } from './projects/projects.module';
+import { ComplaintsModule } from './complaints/complaints.module';
+import { ResidentialModule } from './residential/residential.module';
 import { SeedService } from './database/seed.service';
 
 @Module({
@@ -58,6 +69,12 @@ import { SeedService } from './database/seed.service';
         SocietyProblem,
         ChatMessage,
         ResidentRegistration,
+        DistributorApplication,
+        Invitation,
+        Builder,
+        Project,
+        Complaint,
+        ResidentMembership,
       ],
       synchronize: true,
     }),
@@ -83,6 +100,11 @@ import { SeedService } from './database/seed.service';
     HierarchyModule,
     CommunicationModule,
     SocietyOpsModule,
+    DistributorApplicationsModule,
+    BuildersModule,
+    ProjectsModule,
+    ComplaintsModule,
+    ResidentialModule,
   ],
   providers: [SeedService],
 })

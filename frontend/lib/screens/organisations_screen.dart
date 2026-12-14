@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
-import '../widgets/responsive_form_page.dart';
 import '../widgets/status_badge.dart';
 
 class OrganisationsScreen extends StatefulWidget {
@@ -26,9 +25,13 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final api = context.read<AuthProvider>().api;
+      final auth = context.read<AuthProvider>();
+      final api = auth.api;
       final dists = await api.get('/distributors');
-      final q = _selectedDistId != null ? '?distributorId=$_selectedDistId' : '';
+      final isPlatformAdmin = auth.isSuperAdmin;
+      final q = isPlatformAdmin && _selectedDistId != null
+          ? '?distributorId=$_selectedDistId'
+          : '';
       final orgs = await api.get('/organisations$q');
       setState(() {
         _distributors = List<dynamic>.from(dists);
@@ -41,168 +44,199 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
 
   Future<void> _openForm([Map<String, dynamic>? existing]) async {
     final formKey = GlobalKey<FormState>();
-    String? distId = existing?['distributorId'] ??
+    final auth = context.read<AuthProvider>();
+    final isDistributorWorkspace = auth.activePortal == 'distributor';
+    final activeDistributorId = auth.workspace?['distributorId']?.toString();
+    String? distId = (isDistributorWorkspace ? activeDistributorId : null) ??
+        existing?['distributorId'] ??
         _selectedDistId ??
         (_distributors.isNotEmpty ? _distributors.first['id'] : null);
     final name = TextEditingController(text: existing?['name'] ?? '');
     final address = TextEditingController(text: existing?['address'] ?? '');
     final pincode = TextEditingController(text: existing?['pincode'] ?? '');
     final contact = TextEditingController(text: existing?['contact'] ?? '');
-    final deviceLimit =
-        TextEditingController(text: (existing?['deviceLimit'] ?? 100).toString());
+    final deviceLimit = TextEditingController(
+        text: (existing?['deviceLimit'] ?? 100).toString());
     final logoUrl = TextEditingController(text: existing?['logoUrl'] ?? '');
     final themeUrl = TextEditingController(text: existing?['themeUrl'] ?? '');
     bool isEnabled = existing?['isEnabled'] ?? true;
     bool isPaid = existing?['isPaid'] ?? false;
 
-    await showResponsiveForm(
+    await showDialog(
       context: context,
-      title: existing == null ? 'Add Organisation' : 'Edit Organisation',
-      maxWidth: 480,
-      builder: (ctx, setDlgState, isMobile) => Form(
-        key: formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: distId,
-              decoration:
-                  const InputDecoration(labelText: 'Parent Distributor *'),
-              items: _distributors
-                  .map((d) => DropdownMenuItem<String>(
-                        value: d['id'],
-                        child: Text(d['name']),
-                      ))
-                  .toList(),
-              onChanged: (v) => setDlgState(() => distId = v),
-              validator: (v) => v == null ? 'Required' : null,
-            ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: name,
-              decoration:
-                  const InputDecoration(labelText: 'Organisation Name *'),
-              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-            ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: address,
-              decoration: const InputDecoration(labelText: 'Address'),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: pincode,
-                    decoration: const InputDecoration(labelText: 'Pincode'),
-                  ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title:
+              Text(existing == null ? 'Add Organisation' : 'Edit Organisation'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!isDistributorWorkspace) ...[
+                      DropdownButtonFormField<String>(
+                        value: distId,
+                        decoration: const InputDecoration(
+                            labelText: 'Parent Distributor *'),
+                        items: _distributors
+                            .map((d) => DropdownMenuItem<String>(
+                                  value: d['id'],
+                                  child: Text(d['name']),
+                                ))
+                            .toList(),
+                        onChanged: (v) => setDlgState(() => distId = v),
+                        validator: (v) => v == null ? 'Required' : null,
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    TextFormField(
+                      controller: name,
+                      decoration: const InputDecoration(
+                          labelText: 'Organisation Name *'),
+                      validator: (v) =>
+                          (v == null || v.isEmpty) ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: address,
+                      decoration: const InputDecoration(labelText: 'Address'),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: pincode,
+                            decoration:
+                                const InputDecoration(labelText: 'Pincode'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextFormField(
+                            controller: contact,
+                            decoration:
+                                const InputDecoration(labelText: 'Contact'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: deviceLimit,
+                      keyboardType: TextInputType.number,
+                      decoration:
+                          const InputDecoration(labelText: 'Device Limit *'),
+                      validator: (v) => (int.tryParse(v ?? '') ?? 0) <= 0
+                          ? 'Must be > 0'
+                          : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: logoUrl,
+                      decoration: const InputDecoration(
+                          labelText: 'Organisation Logo URL'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: themeUrl,
+                      decoration: const InputDecoration(
+                          labelText: 'Organisation Theme URL'),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Is Enabled'),
+                      value: isEnabled,
+                      onChanged: (v) => setDlgState(() => isEnabled = v),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Is Paid (Manual Subscription Status)'),
+                      value: isPaid,
+                      onChanged: (v) => setDlgState(() => isPaid = v),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: contact,
-                    decoration: const InputDecoration(labelText: 'Contact'),
-                  ),
-                ),
-              ],
+              ),
             ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: deviceLimit,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Device Limit *'),
-              validator: (v) =>
-                  (int.tryParse(v ?? '') ?? 0) <= 0 ? 'Must be > 0' : null,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
             ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: logoUrl,
-              decoration:
-                  const InputDecoration(labelText: 'Organisation Logo URL'),
-            ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: themeUrl,
-              decoration:
-                  const InputDecoration(labelText: 'Organisation Theme URL'),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Is Enabled'),
-              value: isEnabled,
-              onChanged: (v) => setDlgState(() => isEnabled = v),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Is Paid (Manual Subscription Status)'),
-              value: isPaid,
-              onChanged: (v) => setDlgState(() => isPaid = v),
+            FilledButton(
+              onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
+                final body = {
+                  'distributorId': distId,
+                  'name': name.text.trim(),
+                  'address': address.text.trim(),
+                  'pincode': pincode.text.trim(),
+                  'contact': contact.text.trim(),
+                  'deviceLimit': int.parse(deviceLimit.text.trim()),
+                  'logoUrl': logoUrl.text.trim(),
+                  'themeUrl': themeUrl.text.trim(),
+                  'isEnabled': isEnabled,
+                  'isPaid': isPaid,
+                };
+                try {
+                  final api = context.read<AuthProvider>().api;
+                  if (existing == null) {
+                    await api.post('/organisations', body);
+                  } else {
+                    await api.patch('/organisations/${existing['id']}', body);
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _load();
+                } catch (e) {
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx)
+                        .showSnackBar(SnackBar(content: Text(e.toString())));
+                  }
+                }
+              },
+              child: const Text('Save'),
             ),
           ],
         ),
       ),
-      onSubmit: (ctx) async {
-        if (!formKey.currentState!.validate()) return;
-        final body = {
-          'distributorId': distId,
-          'name': name.text.trim(),
-          'address': address.text.trim(),
-          'pincode': pincode.text.trim(),
-          'contact': contact.text.trim(),
-          'deviceLimit': int.parse(deviceLimit.text.trim()),
-          'logoUrl': logoUrl.text.trim(),
-          'themeUrl': themeUrl.text.trim(),
-          'isEnabled': isEnabled,
-          'isPaid': isPaid,
-        };
-        try {
-          final api = context.read<AuthProvider>().api;
-          if (existing == null) {
-            await api.post('/organisations', body);
-          } else {
-            await api.patch('/organisations/${existing['id']}', body);
-          }
-          if (ctx.mounted) Navigator.pop(ctx);
-          _load();
-        } catch (e) {
-          if (ctx.mounted) {
-            ScaffoldMessenger.of(ctx)
-                .showSnackBar(SnackBar(content: Text(e.toString())));
-          }
-        }
-      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final isPlatformAdmin = context.watch<AuthProvider>().isSuperAdmin;
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  value: _selectedDistId,
-                  decoration: const InputDecoration(
-                    labelText: 'Filter by Distributor',
+              if (isPlatformAdmin) ...[
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: _selectedDistId,
+                    decoration: const InputDecoration(
+                      labelText: 'Filter by Distributor',
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                          value: null, child: Text('All Distributors')),
+                      ..._distributors.map((d) => DropdownMenuItem<String>(
+                            value: d['id'],
+                            child: Text(d['name']),
+                          )),
+                    ],
+                    onChanged: (v) {
+                      _selectedDistId = v;
+                      _load();
+                    },
                   ),
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('All Distributors')),
-                    ..._distributors.map((d) => DropdownMenuItem<String>(
-                          value: d['id'],
-                          child: Text(d['name']),
-                        )),
-                  ],
-                  onChanged: (v) {
-                    _selectedDistId = v;
-                    _load();
-                  },
                 ),
-              ),
-              const SizedBox(width: 12),
+                const SizedBox(width: 12),
+              ],
               FilledButton.icon(
                 onPressed: _distributors.isEmpty ? null : () => _openForm(),
                 icon: const Icon(Icons.add),
@@ -226,10 +260,12 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                       child: ListTile(
                         leading: const CircleAvatar(
                           backgroundColor: Color(0xFF0284C7),
-                          child: Icon(Icons.corporate_fare, color: Colors.white),
+                          child:
+                              Icon(Icons.corporate_fare, color: Colors.white),
                         ),
                         title: Text(o['name'] ?? '',
-                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(
                             'Devices: $devCount / $devLimit • Paid: ${o['isPaid'] == true ? 'Yes' : 'No'}'),
                         trailing: Row(

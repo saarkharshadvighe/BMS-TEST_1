@@ -23,6 +23,11 @@ import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorat
 export class UsersController {
   constructor(private readonly service: UsersService) {}
 
+  @Get('resident-count')
+  residentCount(@CurrentUser() user: AuthUser) {
+    return this.service.findResidentCount(user);
+  }
+
   @Get()
   findAll(@CurrentUser() user: AuthUser, @Query('search') search?: string) {
     return this.service.findAll(user, search);

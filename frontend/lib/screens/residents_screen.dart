@@ -36,7 +36,13 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
       if (!mounted) return;
       setState(() {
         _residents = (results[0] as List<dynamic>)
-            .where((u) => (u['username'] ?? '') != 'superadmin')
+            .where((u) {
+              final assignments =
+                  (u['assignments'] as List<dynamic>?) ?? [];
+              return assignments.any((a) =>
+                  a['role'] == 'viewer' &&
+                  (a['towerId'] != null || a['flatId'] != null));
+            })
             .toList();
         _towers = results[1] as List<dynamic>;
         _loading = false;

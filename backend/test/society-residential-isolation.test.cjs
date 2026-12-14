@@ -1,0 +1,92 @@
+require('reflect-metadata');
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { ForbiddenException, ConflictException } = require('@nestjs/common');
+const { DevicesService } = require('../dist/devices/devices.service');
+const { ResidentialService } = require('../dist/residential/residential.service');
+const { ComplaintsService } = require('../dist/complaints/complaints.service');
+
+const societyHead = {
+  userId: 'head-1', username: 'head',
+  activeAssignment: { id: 'a-head', role: 'society_admin', societyId: 'soc-1' },
+  workspace: { portal: 'society_head', assignmentId: 'a-head', societyId: 'soc-1' },
+  assignments: [{ id: 'a-head', role: 'society_admin', societyId: 'soc-1' }],
+};
+
+const resident = {
+  userId: 'resident-1', username: 'resident',
+  activeAssignment: {
+    id: 'a-resident', role: 'viewer', societyId: 'soc-1', towerId: 'tower-1', flatId: 'flat-1',
+  },
+  workspace: { portal: 'residential', assignmentId: 'a-resident', societyId: 'soc-1', flatId: 'flat-1' },
+  assignments: [{ id: 'a-resident', role: 'viewer', societyId: 'soc-1', towerId: 'tower-1', flatId: 'flat-1' }],
+};
+
+function queryBuilder() {
+  const calls = [];
+  const qb = {};
+  for (const method of ['where', 'andWhere', 'orderBy', 'take', 'innerJoin']) {
+    qb[method] = (...args) => { calls.push([method, ...args]); return qb; };
+  }
+  qb.getMany = async () => [];
+  qb.calls = calls;
+  return qb;
+}
+
+test('Residential device listing is restricted to the active flat', async () => {
+  const qb = queryBuilder();
+  const service = new DevicesService({ createQueryBuilder: () => qb }, {}, {}, {}, {}, {}, {});
+  await service.findAll(resident);
+  assert.ok(qb.calls.some(([, clause]) => clause === 'dev.flatId = :residentFlatId'));
+  assert.ok(qb.calls.some((call) => JSON.stringify(call).includes('flat-1')));
+});
+
+test('Residential device detail rejects a device assigned to another flat', async () => {
+  const service = new DevicesService(
+    { findOne: async () => ({ id: 'device-2', towerId: 'tower-1', flatId: 'flat-2' }) },
+    { findOne: async () => ({ id: 'tower-1', societyId: 'soc-1' }) },
+    { findOne: async () => ({ id: 'soc-1', organisationId: null, distributorId: null }) },
+    { findOne: async () => null }, {}, {}, {},
+  );
+  await assert.rejects(service.findOne(resident, 'device-2'), ForbiddenException);
+});
+
+test('Society Head cannot approve a membership from another society or a non-pending state', async () => {
+  const foreign = {
+    id: 'mem-2', societyId: 'soc-2', towerId: 'tower-2', flatId: 'flat-2',
+    floorNumber: 1, flatNumber: '101', status: 'Pending Approval', emailVerified: true,
+  };
+  const approved = { ...foreign, id: 'mem-3', societyId: 'soc-1', status: 'Approved' };
+  const service = new ResidentialService({}, {}, {}, {}, {}, {
+    transaction: async (work) => work({
+      findOne: async (entity, options) => {
+        if (entity.name === 'ResidentMembership') return options.where.id === 'mem-3' ? approved : foreign;
+        if (entity.name === 'Tower') return { id: options.where.id, societyId: options.where.societyId };
+        if (entity.name === 'Flat') return { id: options.where.id, towerId: options.where.towerId, floorNumber: 1, flatNumber: '101' };
+        if (entity.name === 'Society') return { id: 'soc-2', organisationId: null, distributorId: null };
+      },
+    }),
+  }, {});
+  await assert.rejects(service.approveMembership(societyHead, 'mem-2'), ForbiddenException);
+  await assert.rejects(service.approveMembership(societyHead, 'mem-3'), ConflictException);
+});
+
+test('Residential complaint creation derives property scope from the approved membership', async () => {
+  let created;
+  const service = new ComplaintsService(
+    { create: (value) => (created = value), save: async (value) => ({ id: 'complaint-1', ...value }) },
+    { findOne: async () => ({ id: 'soc-1', organisationId: null, distributorId: null }) },
+    { findOne: async () => ({ id: 'tower-1', societyId: 'soc-1' }) },
+    { findOne: async () => ({ id: 'flat-1', towerId: 'tower-1' }) },
+    { findOne: async () => ({ status: 'Approved', emailVerified: true }) },
+    { log: async () => ({}) },
+  );
+  await service.create(resident, {
+    category: 'Water', description: 'Low pressure', societyId: 'soc-foreign',
+    towerId: 'tower-foreign', flatId: 'flat-foreign',
+  });
+  assert.deepEqual(
+    { societyId: created.societyId, towerId: created.towerId, flatId: created.flatId, residentId: created.residentId },
+    { societyId: 'soc-1', towerId: 'tower-1', flatId: 'flat-1', residentId: 'resident-1' },
+  );
+});

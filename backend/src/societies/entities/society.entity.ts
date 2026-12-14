@@ -15,6 +15,9 @@ export class Society extends BaseAuditEntity {
   @JoinColumn({ name: 'organisation_id' })
   organisation: Organisation;
 
+  @Column({ name: 'society_code', nullable: true, unique: true })
+  societyCode: string;
+
   @Column()
   name: string;
 

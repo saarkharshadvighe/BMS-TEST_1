@@ -14,6 +14,7 @@ import { UserRoleAssignment } from '../users/entities/user-role-assignment.entit
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { RoleName } from '../common/enums/role.enum';
 
 @Injectable()
 export class FlatsService {
@@ -76,7 +77,7 @@ export class FlatsService {
         where: { flatId: f.id, deletedAt: IsNull() },
       });
       const residentsCount = await this.assignRepo.count({
-        where: { flatId: f.id, deletedAt: IsNull() },
+        where: { flatId: f.id, role: RoleName.VIEWER, deletedAt: IsNull() },
       });
       results.push({
         ...f,
@@ -196,7 +197,7 @@ export class FlatsService {
       where: { flatId: id, deletedAt: IsNull() },
     });
     const residentsCount = await this.assignRepo.count({
-      where: { flatId: id, deletedAt: IsNull() },
+      where: { flatId: id, role: RoleName.VIEWER, deletedAt: IsNull() },
     });
     if (devicesCount > 0 || residentsCount > 0) {
       throw new ConflictException(

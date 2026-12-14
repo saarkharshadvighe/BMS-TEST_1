@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -81,6 +82,17 @@ export class OrganisationsService {
   }
 
   async create(user: AuthUser, dto: Partial<Organisation>) {
+    const requestedDistributorId = dto.distributorId;
+    if (user.activeAssignment.role === 'distributor_admin') {
+      const activeDistributorId = user.activeAssignment.distributorId;
+      if (!activeDistributorId) {
+        throw new ForbiddenException('Distributor workspace has no authorised scope');
+      }
+      if (requestedDistributorId && requestedDistributorId !== activeDistributorId) {
+        throw new ForbiddenException('Cannot create an organisation outside the active distributor');
+      }
+      dto = { ...dto, distributorId: activeDistributorId };
+    }
     if (!dto.distributorId) {
       throw new BadRequestException('distributorId is required');
     }
@@ -137,6 +149,18 @@ export class OrganisationsService {
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('Organisation not found');
     ScopeHelper.assertOrganisationAccess(user, existing.id, existing.distributorId);
+
+    if (dto.distributorId !== undefined && dto.distributorId !== existing.distributorId) {
+      if (!ScopeHelper.isSuperAdmin(user)) {
+        throw new ForbiddenException('Cannot change an organisation parent outside the active workspace');
+      }
+      if (!dto.distributorId) throw new BadRequestException('distributorId is required');
+      const distributor = await this.distRepo.findOne({
+        where: { id: dto.distributorId, deletedAt: IsNull() },
+      });
+      if (!distributor) throw new NotFoundException('Parent distributor not found');
+      if (!distributor.isEnabled) throw new BadRequestException('Parent distributor is disabled');
+    }
 
     const prev = { ...existing };
     Object.assign(existing, dto, { updatedBy: user.username });

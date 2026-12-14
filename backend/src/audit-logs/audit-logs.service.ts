@@ -67,7 +67,18 @@ export class AuditLogsService {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
-      if (socIds.length > 0) {
+      if (user.activeAssignment.role === 'viewer') {
+        qb.andWhere('log.userId = :uid OR (log.entityType = :complaintType AND log.entityId IN (SELECT c.id FROM complaints c WHERE c.resident_id = :uid AND c.deleted_at IS NULL))', {
+          uid: user.userId,
+          complaintType: 'complaint',
+        });
+      } else if (user.activeAssignment.role === 'distributor_admin' && distIds.length === 1) {
+        const distributorId = distIds[0];
+        qb.andWhere(
+          '(log.distributorId = :distributorId OR log.organisationId IN (SELECT o.id FROM organisations o WHERE o.distributor_id = :distributorId AND o.deleted_at IS NULL) OR log.societyId IN (SELECT s.id FROM societies s LEFT JOIN organisations o ON o.id = s.organisation_id WHERE s.deleted_at IS NULL AND (s.distributor_id = :distributorId OR o.distributor_id = :distributorId)))',
+          { distributorId },
+        );
+      } else if (socIds.length > 0) {
         qb.andWhere('log.societyId IN (:...socIds)', { socIds });
       } else if (orgIds.length > 0) {
         qb.andWhere('log.organisationId IN (:...orgIds)', { orgIds });

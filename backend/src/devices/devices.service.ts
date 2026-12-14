@@ -180,7 +180,12 @@ export class DevicesService {
       );
     }
 
-    if (!ScopeHelper.isSuperAdmin(user)) {
+    if (user.activeAssignment.role === 'viewer') {
+      if (!user.activeAssignment.flatId) return [];
+      qb.andWhere('dev.flatId = :residentFlatId', {
+        residentFlatId: user.activeAssignment.flatId,
+      });
+    } else if (!ScopeHelper.isSuperAdmin(user)) {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
@@ -216,15 +221,19 @@ export class DevicesService {
       ? await this.distRepo.findOne({ where: { id: organisation.distributorId } })
       : null;
 
-    if (tower && society) {
-      ScopeHelper.assertTowerAccess(
-        user,
-        tower.id,
-        society.id,
-        society.organisationId,
-        society.distributorId,
-      );
+    if (!tower || !society) throw new NotFoundException('Device parent scope not found');
+    if (
+      user.activeAssignment.role === 'viewer' &&
+      dev.flatId !== user.activeAssignment.flatId
+    ) {
+      throw new ForbiddenException('Access denied to this device');
     }
+    ScopeHelper.assertSocietyAccess(
+      user,
+      society.id,
+      society.organisationId,
+      society.distributorId,
+    );
 
     return {
       ...dev,
@@ -391,8 +400,26 @@ export class DevicesService {
     const soc = tower
       ? await this.socRepo.findOne({ where: { id: tower.societyId } })
       : null;
-    if (soc) {
-      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    if (!tower || !soc) throw new NotFoundException('Device parent scope not found');
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    if (dto.towerId !== undefined && dto.towerId !== existing.towerId) {
+      const targetTower = await this.towerRepo.findOne({
+        where: { id: dto.towerId, deletedAt: IsNull() },
+      });
+      if (!targetTower) throw new NotFoundException('Target tower not found');
+      const targetSociety = await this.socRepo.findOne({
+        where: { id: targetTower.societyId, deletedAt: IsNull() },
+      });
+      if (!targetSociety) throw new NotFoundException('Target tower society not found');
+      if (!ScopeHelper.isSuperAdmin(user)) {
+        throw new ForbiddenException('Cannot move a device outside the active workspace');
+      }
+      ScopeHelper.assertSocietyAccess(
+        user,
+        targetSociety.id,
+        targetSociety.organisationId,
+        targetSociety.distributorId,
+      );
     }
 
     if (dto.fetchingInterval !== undefined && Number(dto.fetchingInterval) <= 0) {
@@ -425,9 +452,9 @@ export class DevicesService {
       actionType: 'UPDATE',
       entityType: 'device',
       entityId: saved.id,
-      distributorId: soc?.distributorId,
-      organisationId: soc?.organisationId,
-      societyId: soc?.id,
+      distributorId: soc.distributorId,
+      organisationId: soc.organisationId,
+      societyId: soc.id,
       previousValues: prev,
       updatedValues: saved,
     });

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -15,6 +16,7 @@ import { AuditLog } from '../audit-logs/entities/audit-log.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { RoleName } from '../common/enums/role.enum';
 
 @Injectable()
 export class TowersService {
@@ -76,7 +78,7 @@ export class TowersService {
         where: { towerId: t.id, configStatus: 'Configured', deletedAt: IsNull() },
       });
       const residentsCount = await this.assignRepo.count({
-        where: { towerId: t.id, deletedAt: IsNull() },
+        where: { towerId: t.id, role: RoleName.VIEWER, deletedAt: IsNull() },
       });
       const flatsCount = await this.flatRepo.count({
         where: { towerId: t.id, deletedAt: IsNull() },
@@ -176,8 +178,17 @@ export class TowersService {
     const soc = await this.socRepo.findOne({
       where: { id: existing.societyId, deletedAt: IsNull() },
     });
-    if (soc) {
-      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    if (!soc) throw new NotFoundException('Parent society not found');
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    if (dto.societyId !== undefined && dto.societyId !== existing.societyId) {
+      if (!ScopeHelper.isSuperAdmin(user)) {
+        throw new ForbiddenException('Cannot move a tower outside the active workspace');
+      }
+      const parent = await this.socRepo.findOne({
+        where: { id: dto.societyId, deletedAt: IsNull() },
+      });
+      if (!parent) throw new NotFoundException('Parent society not found');
+      if (!parent.isEnabled) throw new BadRequestException('Parent society is disabled');
     }
 
     const prev = { ...existing };
@@ -218,7 +229,7 @@ export class TowersService {
       where: { towerId: id, occupancyStatus: 'Vacant', deletedAt: IsNull() },
     });
     const registeredResidents = await this.assignRepo.count({
-      where: { towerId: id, deletedAt: IsNull() },
+      where: { towerId: id, role: RoleName.VIEWER, deletedAt: IsNull() },
     });
     const registeredDevices = await this.deviceRepo.count({
       where: { towerId: id, deletedAt: IsNull() },
@@ -257,12 +268,11 @@ export class TowersService {
     const soc = await this.socRepo.findOne({
       where: { id: existing.societyId, deletedAt: IsNull() },
     });
-    if (soc) {
-      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
-    }
+    if (!soc) throw new NotFoundException('Parent society not found');
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
 
     const residentsCount = await this.assignRepo.count({
-      where: { towerId: id, deletedAt: IsNull() },
+      where: { towerId: id, role: RoleName.VIEWER, deletedAt: IsNull() },
     });
     const flatsCount = await this.flatRepo.count({
       where: { towerId: id, deletedAt: IsNull() },
@@ -291,9 +301,9 @@ export class TowersService {
       actionType: 'DELETE',
       entityType: 'tower',
       entityId: existing.id,
-      distributorId: soc?.distributorId,
-      organisationId: soc?.organisationId,
-      societyId: soc?.id,
+      distributorId: soc.distributorId,
+      organisationId: soc.organisationId,
+      societyId: soc.id,
       previousValues: existing,
     });
 

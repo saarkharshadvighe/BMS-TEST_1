@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -44,6 +45,9 @@ export class UsersService {
     }
 
     if (!ScopeHelper.isSuperAdmin(user)) {
+      if (user.activeAssignment.role === RoleName.VIEWER) {
+        qb.andWhere('a.flatId = :activeFlatId', { activeFlatId: user.activeAssignment.flatId });
+      } else {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
@@ -56,10 +60,46 @@ export class UsersService {
       } else {
         qb.andWhere('u.id = :uid', { uid: user.userId });
       }
+      }
     }
 
     const list = await qb.getMany();
     return list.map((u) => this.sanitizeUser(u));
+  }
+
+  async findResidentCount(user: AuthUser): Promise<{ count: number }> {
+    const qb = this.assignmentRepo
+      .createQueryBuilder('a')
+      .innerJoin(User, 'u', 'u.id = a.userId')
+      .where('a.deletedAt IS NULL')
+      .andWhere('u.deletedAt IS NULL')
+      .andWhere('a.role = :role', { role: RoleName.VIEWER })
+      .andWhere('(a.towerId IS NOT NULL OR a.flatId IS NOT NULL)');
+
+    if (!ScopeHelper.isSuperAdmin(user)) {
+      const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
+      const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
+      const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
+      if (user.activeAssignment.role === RoleName.DISTRIBUTOR_ADMIN && distIds.length === 1) {
+        qb.andWhere(
+          '(a.distributorId = :distributorId OR a.societyId IN (SELECT s.id FROM societies s LEFT JOIN organisations o ON o.id = s.organisation_id WHERE s.deleted_at IS NULL AND (s.distributor_id = :distributorId OR o.distributor_id = :distributorId)))',
+          { distributorId: distIds[0] },
+        );
+      } else if (socIds.length > 0) {
+        qb.andWhere('a.societyId IN (:...socIds)', { socIds });
+      } else if (orgIds.length > 0) {
+        qb.andWhere('a.organisationId IN (:...orgIds)', { orgIds });
+      } else if (distIds.length > 0) {
+        qb.andWhere('a.distributorId IN (:...distIds)', { distIds });
+      } else {
+        return { count: 0 };
+      }
+    }
+
+    const result = await qb
+      .select('COUNT(DISTINCT a.userId)', 'count')
+      .getRawOne<{ count: string }>();
+    return { count: Number(result?.count ?? 0) };
   }
 
   async create(user: AuthUser, dto: any) {
@@ -129,8 +169,24 @@ export class UsersService {
   }
 
   async updateStatus(user: AuthUser, id: string, isEnabled: boolean) {
+    if (user.activeAssignment.role === RoleName.VIEWER) {
+      throw new ForbiddenException('Residents cannot manage user accounts');
+    }
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('User not found');
+    const targetAssignments = await this.assignmentRepo.find({
+      where: { userId: id, deletedAt: IsNull() },
+    });
+    if (!ScopeHelper.isSuperAdmin(user) && !targetAssignments.some((a) => {
+      try {
+        ScopeHelper.assertSocietyAccess(user, a.societyId || '', a.organisationId, a.distributorId);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    })) {
+      throw new ForbiddenException('Access denied to this user');
+    }
 
     const prev = { isEnabled: existing.isEnabled };
     existing.isEnabled = isEnabled;

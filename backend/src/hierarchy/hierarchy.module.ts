@@ -6,6 +6,7 @@ import { Society } from '../societies/entities/society.entity';
 import { Tower } from '../towers/entities/tower.entity';
 import { Device } from '../devices/entities/device.entity';
 import { User } from '../users/entities/user.entity';
+import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
 import { HierarchyService } from './hierarchy.service';
 import { HierarchyController } from './hierarchy.controller';
 
@@ -18,6 +19,7 @@ import { HierarchyController } from './hierarchy.controller';
       Tower,
       Device,
       User,
+      UserRoleAssignment,
     ]),
   ],
   controllers: [HierarchyController],

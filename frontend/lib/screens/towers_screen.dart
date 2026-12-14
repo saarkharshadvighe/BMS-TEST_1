@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
-import '../widgets/responsive_form_page.dart';
 import '../widgets/status_badge.dart';
 import 'tower_details_screen.dart';
 
@@ -32,10 +31,16 @@ class _TowersScreenState extends State<TowersScreen> {
     try {
       final api = context.read<AuthProvider>().api;
       final socs = await api.get('/societies');
-      final q = _selectedSocietyId != null ? '?societyId=$_selectedSocietyId' : '';
+      final auth = context.read<AuthProvider>();
+      final isSocietyHead = auth.activePortal == 'society_head';
+      final assignedSocietyId = auth.workspace?['societyId']?.toString();
+      if (isSocietyHead) _selectedSocietyId = assignedSocietyId;
+      final querySocietyId = isSocietyHead ? assignedSocietyId : _selectedSocietyId;
+      final q = querySocietyId != null ? '?societyId=$querySocietyId' : '';
       final towers = await api.get('/towers$q');
       setState(() {
-        _societies = List<dynamic>.from(socs);
+        _societies = List<dynamic>.from(socs).where((s) =>
+            !isSocietyHead || s['id']?.toString() == assignedSocietyId).toList();
         _items = List<dynamic>.from(towers);
       });
     } finally {
@@ -56,100 +61,125 @@ class _TowersScreenState extends State<TowersScreen> {
     final desc = TextEditingController(text: existing?['description'] ?? '');
     bool isEnabled = existing?['isEnabled'] ?? true;
 
-    await showResponsiveForm(
+    await showDialog(
       context: context,
-      title: existing == null ? 'Add Tower' : 'Edit Tower',
-      maxWidth: 460,
-      builder: (ctx, setDlgState, isMobile) => Form(
-        key: formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: socId,
-              decoration: const InputDecoration(labelText: 'Parent Society *'),
-              items: _societies
-                  .map((s) => DropdownMenuItem<String>(
-                        value: s['id'],
-                        child: Text(s['name']),
-                      ))
-                  .toList(),
-              onChanged: (v) => setDlgState(() => socId = v),
-              validator: (v) => v == null ? 'Required' : null,
-            ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: name,
-              decoration: const InputDecoration(labelText: 'Tower Name *'),
-              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-            ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: code,
-              decoration:
-                  const InputDecoration(labelText: 'Tower Code / Identifier'),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: floors,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Floors'),
-                  ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(existing == null ? 'Add Tower' : 'Edit Tower'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (context.read<AuthProvider>().activePortal == 'society_head')
+                      InputDecorator(
+                        decoration: const InputDecoration(labelText: 'Assigned Society'),
+                        child: Text(_societies.firstWhere(
+                          (s) => s['id']?.toString() == socId,
+                          orElse: () => {'name': 'Assigned Society'},
+                        )['name'].toString()),
+                      )
+                    else
+                      DropdownButtonFormField<String>(
+                        value: socId,
+                        decoration: const InputDecoration(labelText: 'Parent Society *'),
+                        items: _societies
+                            .map((s) => DropdownMenuItem<String>(
+                                  value: s['id'],
+                                  child: Text(s['name']),
+                                ))
+                            .toList(),
+                        onChanged: (v) => setDlgState(() => socId = v),
+                        validator: (v) => v == null ? 'Required' : null,
+                      ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: name,
+                      decoration: const InputDecoration(labelText: 'Tower Name *'),
+                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: code,
+                      decoration:
+                          const InputDecoration(labelText: 'Tower Code / Identifier'),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: floors,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Floors'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextFormField(
+                            controller: flats,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Flats'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: desc,
+                      decoration: const InputDecoration(labelText: 'Description'),
+                    ),
+                    SwitchListTile(
+                      title: const Text('Is Enabled'),
+                      value: isEnabled,
+                      onChanged: (v) => setDlgState(() => isEnabled = v),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: TextFormField(
-                    controller: flats,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Flats'),
-                  ),
-                ),
-              ],
+              ),
             ),
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: desc,
-              decoration: const InputDecoration(labelText: 'Description'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Is Enabled'),
-              value: isEnabled,
-              onChanged: (v) => setDlgState(() => isEnabled = v),
+            FilledButton(
+              onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
+                final body = {
+                  'societyId': socId,
+                  'name': name.text.trim(),
+                  'code': code.text.trim(),
+                  if (floors.text.isNotEmpty) 'floors': int.tryParse(floors.text),
+                  if (flats.text.isNotEmpty) 'flats': int.tryParse(flats.text),
+                  'description': desc.text.trim(),
+                  'isEnabled': isEnabled,
+                };
+                try {
+                  final api = context.read<AuthProvider>().api;
+                  if (existing == null) {
+                    await api.post('/towers', body);
+                  } else {
+                    await api.patch('/towers/${existing['id']}', body);
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _load();
+                } catch (e) {
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx)
+                        .showSnackBar(SnackBar(content: Text(e.toString())));
+                  }
+                }
+              },
+              child: const Text('Save'),
             ),
           ],
         ),
       ),
-      onSubmit: (ctx) async {
-        if (!formKey.currentState!.validate()) return;
-        final body = {
-          'societyId': socId,
-          'name': name.text.trim(),
-          'code': code.text.trim(),
-          if (floors.text.isNotEmpty) 'floors': int.tryParse(floors.text),
-          if (flats.text.isNotEmpty) 'flats': int.tryParse(flats.text),
-          'description': desc.text.trim(),
-          'isEnabled': isEnabled,
-        };
-        try {
-          final api = context.read<AuthProvider>().api;
-          if (existing == null) {
-            await api.post('/towers', body);
-          } else {
-            await api.patch('/towers/${existing['id']}', body);
-          }
-          if (ctx.mounted) Navigator.pop(ctx);
-          _load();
-        } catch (e) {
-          if (ctx.mounted) {
-            ScaffoldMessenger.of(ctx)
-                .showSnackBar(SnackBar(content: Text(e.toString())));
-          }
-        }
-      },
     );
   }
 
@@ -512,7 +542,7 @@ class _TowersScreenState extends State<TowersScreen> {
             runSpacing: 10,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SizedBox(
+               if (context.watch<AuthProvider>().activePortal != 'society_head') SizedBox(
                 width: 240,
                 child: TextField(
                   decoration: const InputDecoration(

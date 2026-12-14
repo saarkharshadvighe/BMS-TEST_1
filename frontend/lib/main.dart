@@ -4,6 +4,7 @@ import 'core/api_client.dart';
 import 'providers/auth_provider.dart';
 import 'providers/theme_provider.dart';
 import 'screens/login_screen.dart';
+import 'screens/activate_invitation_screen.dart';
 import 'widgets/app_shell.dart';
 
 void main() {
@@ -20,8 +21,25 @@ void main() {
   );
 }
 
-class SaarkBmsApp extends StatelessWidget {
+class SaarkBmsApp extends StatefulWidget {
   const SaarkBmsApp({super.key});
+
+  @override
+  State<SaarkBmsApp> createState() => _SaarkBmsAppState();
+}
+
+class _SaarkBmsAppState extends State<SaarkBmsApp> {
+  late final bool _isActivateRoute;
+  late final String? _activationToken;
+
+  @override
+  void initState() {
+    super.initState();
+    final frag = Uri.base.fragment;
+    _isActivateRoute = frag.startsWith('/activate-account');
+    _activationToken =
+        _isActivateRoute ? Uri.parse(frag).queryParameters['token'] : null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +52,9 @@ class SaarkBmsApp extends StatelessWidget {
       theme: theme.lightTheme,
       darkTheme: theme.darkTheme,
       themeMode: theme.isDark ? ThemeMode.dark : ThemeMode.light,
-      home: auth.isAuthenticated ? const AppShell() : const LoginScreen(),
+      home: _isActivateRoute
+          ? ActivateInvitationScreen(initialToken: _activationToken)
+          : (auth.isAuthenticated ? const AppShell() : const LoginScreen()),
     );
   }
 }

@@ -4,14 +4,15 @@ import { RoleName, ROLE_HIERARCHY } from '../enums/role.enum';
 
 export class ScopeHelper {
   static isSuperAdmin(user: AuthUser): boolean {
-    return user.assignments.some((a) => a.role === RoleName.SUPER_ADMIN);
+    return (
+      user.workspace?.portal === 'platform_admin' &&
+      user.activeAssignment?.role === RoleName.SUPER_ADMIN &&
+      user.workspace.assignmentId === user.activeAssignment.id
+    );
   }
 
   static getHighestRoleRank(user: AuthUser): number {
-    return Math.max(
-      ...user.assignments.map((a) => ROLE_HIERARCHY[a.role as RoleName] ?? 0),
-      0,
-    );
+    return ROLE_HIERARCHY[user.activeAssignment.role as RoleName] ?? 0;
   }
 
   static assertCanAssignRole(user: AuthUser, targetRole: RoleName): void {
@@ -27,7 +28,8 @@ export class ScopeHelper {
 
   static assertDistributorAccess(user: AuthUser, distributorId: string): void {
     if (this.isSuperAdmin(user)) return;
-    const ok = user.assignments.some((a) => a.distributorId === distributorId);
+    const active = user.activeAssignment;
+    const ok = active.distributorId === distributorId;
     if (!ok) {
       throw new ForbiddenException('Access denied to this distributor');
     }
@@ -39,13 +41,13 @@ export class ScopeHelper {
     distributorId?: string,
   ): void {
     if (this.isSuperAdmin(user)) return;
-    const ok = user.assignments.some(
-      (a) =>
+    const a = user.activeAssignment;
+    const ok =
         (a.role === RoleName.DISTRIBUTOR_ADMIN &&
           distributorId &&
           a.distributorId === distributorId) ||
-        a.organisationId === organisationId,
-    );
+        a.role === RoleName.ORGANISATION_ADMIN &&
+        a.organisationId === organisationId;
     if (!ok) {
       throw new ForbiddenException('Access denied to this organisation');
     }
@@ -58,16 +60,15 @@ export class ScopeHelper {
     distributorId?: string,
   ): void {
     if (this.isSuperAdmin(user)) return;
-    const ok = user.assignments.some(
-      (a) =>
+    const a = user.activeAssignment;
+    const ok =
         (a.role === RoleName.DISTRIBUTOR_ADMIN &&
           distributorId &&
           a.distributorId === distributorId) ||
         (a.role === RoleName.ORGANISATION_ADMIN &&
           organisationId &&
           a.organisationId === organisationId) ||
-        a.societyId === societyId,
-    );
+        (a.role === RoleName.SOCIETY_ADMIN && a.societyId === societyId);
     if (!ok) {
       throw new ForbiddenException('Access denied to this society');
     }

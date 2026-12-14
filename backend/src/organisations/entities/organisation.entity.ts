@@ -8,6 +8,9 @@ export class Organisation extends BaseAuditEntity {
   @Column({ name: 'distributor_id' })
   distributorId: string;
 
+  @Column({ name: 'parent_organisation_id', nullable: true })
+  parentOrganisationId: string | null;
+
   @ManyToOne(() => Distributor, (dist) => dist.organisations)
   @JoinColumn({ name: 'distributor_id' })
   distributor: Distributor;
