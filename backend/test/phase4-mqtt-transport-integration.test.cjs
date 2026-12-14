@@ -180,7 +180,7 @@ test('Phase 4 Real MQTT.js Transport: CONNECT, scoped SUBSCRIBE, FC03 TCP round-
 
   // Disconnect -> writeRegister must reject immediately & never replay on reconnect
   comm.disconnect();
-  await assert.rejects(() => comm.writeRegister(dev, 251, 999, false), /not connected/);
+  await assert.rejects(() => comm.writeRegister(dev, 251, 999, false, { internalSystemReason: 'phase4_test' }), /not connected/);
   const countBeforeReconnect = localBroker.publishedFrames.length;
   await comm.connect();
   await new Promise((r) => setTimeout(r, 60));

@@ -44,23 +44,12 @@ import { ProjectsModule } from './projects/projects.module';
 import { ComplaintsModule } from './complaints/complaints.module';
 import { ResidentialModule } from './residential/residential.module';
 import { SeedService } from './database/seed.service';
+import { buildSqliteTypeOrmOptions } from './database/sqlite-config';
 
 @Module({
   imports: [
-    TypeOrmModule.forRoot({
-      type: 'sqlite',
-      database: (() => {
-        const isTest =
-          process.env.NODE_ENV === 'test' ||
-          process.env.MQTT_TEST_ISOLATED === 'true' ||
-          Boolean(process.env.JEST_WORKER_ID);
-        const dbPath = process.env.SQLITE_DB_PATH || 'saark_bms.sqlite';
-        if (isTest && (dbPath === 'saark_bms.sqlite' || dbPath.endsWith('/saark_bms.sqlite') || dbPath.endsWith('\\saark_bms.sqlite'))) {
-          throw new Error('Blocked production SQLite database in test isolation mode; set SQLITE_DB_PATH=:memory: or a temp path');
-        }
-        return dbPath;
-      })(),
-      entities: [
+    TypeOrmModule.forRoot(
+      buildSqliteTypeOrmOptions([
         Distributor,
         Organisation,
         Society,
@@ -86,9 +75,8 @@ import { SeedService } from './database/seed.service';
         Project,
         Complaint,
         ResidentMembership,
-      ],
-      synchronize: true,
-    }),
+      ]),
+    ),
     TypeOrmModule.forFeature([
       Distributor,
       Organisation,

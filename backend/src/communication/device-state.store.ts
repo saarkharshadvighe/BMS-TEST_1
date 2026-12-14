@@ -18,6 +18,7 @@ export interface AuthoritativeDeviceState {
   physicalBusKey: string;
   slaveAddress: number;
   registers: number[];
+  desiredRegisters: Record<number, number>;
   validity: RegisterValidity[];
   registerObservedAtMs: number[];
   lastSuccessAtMs: number | null;
@@ -25,15 +26,20 @@ export interface AuthoritativeDeviceState {
   availability: DeviceAvailability;
   connectionStatus: 'Connected' | 'Not Connected';
   stateRevision: number;
+  metadataRevision: number;
   sessionEpoch: number;
   configGeneration: number;
   lastObservationSeq: number;
   dirty: boolean;
+  dirtyDesired: boolean;
+  firstDirtyAtMs: number | null;
   persistedRevision: number;
   lastPersistedAtMs: number | null;
   pendingWriteCount: number;
   persistenceInFlight: boolean;
   persistenceError: string | null;
+  persistenceErrorKind: 'recoverable' | 'permanent' | null;
+  persistenceDegraded: boolean;
   persistenceRetryCount: number;
   persistenceTimer: NodeJS.Timeout | null;
   deleted: boolean;
@@ -42,9 +48,11 @@ export interface AuthoritativeDeviceState {
 export interface DeviceStateSnapshot {
   deviceId: string;
   registers: number[];
+  desiredRegisters: Record<number, number>;
   validity: RegisterValidity[];
   registerObservedAtMs: number[];
   stateRevision: number;
+  metadataRevision: number;
   sessionEpoch: number;
   configGeneration: number;
   lastSuccessAtMs: number | null;
@@ -72,8 +80,37 @@ export interface DeviceStateChangeEvent {
 
 export type PersistDeviceFn = (
   deviceId: string,
-  patch: { holdingRegisters: number[]; connectionStatus: string },
+  patch: {
+    holdingRegisters?: number[];
+    desiredRegisters?: Record<string, number>;
+    connectionStatus?: string;
+  },
 ) => Promise<void>;
+
+export function classifyPersistenceError(err: unknown): 'recoverable' | 'permanent' {
+  const msg = (err instanceof Error ? err.message : String(err)).toUpperCase();
+  if (
+    msg.includes('SQLITE_BUSY') ||
+    msg.includes('SQLITE_LOCKED') ||
+    msg.includes('EBUSY') ||
+    msg.includes('TIMEOUT') ||
+    msg.includes('LOCKED')
+  ) {
+    return 'recoverable';
+  }
+  if (
+    msg.includes('SQLITE_READONLY') ||
+    msg.includes('SQLITE_FULL') ||
+    msg.includes('SQLITE_CORRUPT') ||
+    msg.includes('SQLITE_NOTADB') ||
+    msg.includes('SQLITE_CANTOPEN') ||
+    msg.includes('NO SUCH TABLE') ||
+    msg.includes('CLOSED')
+  ) {
+    return 'permanent';
+  }
+  return 'recoverable';
+}
 
 export class DeviceStateStore {
   private readonly states = new Map<string, AuthoritativeDeviceState>();
@@ -81,10 +118,19 @@ export class DeviceStateStore {
   private observationSeq = 0;
   private readonly listeners = new Set<(ev: DeviceStateChangeEvent) => void>();
   private readonly maxListeners = 64;
-  private readonly maxPersistenceRetries = 10;
+  private readonly maxPersistenceRetries = Number(process.env.DB_MAX_PERSIST_RETRIES ?? 10);
+  private readonly recoveryProbeMs = Number(process.env.DB_RECOVERY_PROBE_MS ?? 15000);
   private readonly batchWindowMs: number;
   private persister: PersistDeviceFn | null = null;
   private shuttingDown = false;
+  private persistenceSuccesses = 0;
+  private persistenceFailures = 0;
+  private persistenceRetries = 0;
+  private persistenceRetryExhaustions = 0;
+  private persistenceRecoveries = 0;
+  private stalePersistenceRejections = 0;
+  private configGenerationConflicts = 0;
+  private lastPersistenceLatencyMs = 0;
 
   constructor(batchWindowMs = Number(process.env.DB_PERSIST_BATCH_MS ?? 25)) {
     this.batchWindowMs = Math.max(0, batchWindowMs);
@@ -158,12 +204,24 @@ export class DeviceStateStore {
       }
     }
 
+    const desiredRegisters: Record<number, number> = {};
+    if (dev.desiredRegisters && typeof dev.desiredRegisters === 'object') {
+      for (const [k, raw] of Object.entries(dev.desiredRegisters)) {
+        const addr = Number(k);
+        const val = Number(raw);
+        if (Number.isInteger(addr) && addr >= 0 && addr < 1000 && Number.isFinite(val)) {
+          desiredRegisters[addr] = Math.min(65535, Math.max(0, Math.trunc(val)));
+        }
+      }
+    }
+
     const state: AuthoritativeDeviceState = {
       deviceId: dev.id,
       topicDeviceId: resolveCanonicalTopicId(dev.topicDeviceId, dev.macAddress, dev.id),
       physicalBusKey: resolveCanonicalBusKey(dev.topicDeviceId, dev.macAddress, dev.id),
       slaveAddress: Number(dev.slaveAddress) || 1,
       registers,
+      desiredRegisters,
       validity,
       registerObservedAtMs: observedAt,
       lastSuccessAtMs: null,
@@ -171,15 +229,20 @@ export class DeviceStateStore {
       availability: dev.isEnabled === false ? 'disabled' : 'initializing',
       connectionStatus: dev.connectionStatus === 'Connected' ? 'Connected' : 'Not Connected',
       stateRevision: 1,
+      metadataRevision: 1,
       sessionEpoch: this.sessionEpoch,
       configGeneration,
       lastObservationSeq: 0,
       dirty: false,
+      dirtyDesired: false,
+      firstDirtyAtMs: null,
       persistedRevision: 1,
       lastPersistedAtMs: null,
       pendingWriteCount: 0,
       persistenceInFlight: false,
       persistenceError: null,
+      persistenceErrorKind: null,
+      persistenceDegraded: false,
       persistenceRetryCount: 0,
       persistenceTimer: null,
       deleted: false,
@@ -202,9 +265,11 @@ export class DeviceStateStore {
     return {
       deviceId: st.deviceId,
       registers: [...st.registers],
+      desiredRegisters: { ...st.desiredRegisters },
       validity: [...st.validity],
       registerObservedAtMs: [...st.registerObservedAtMs],
       stateRevision: st.stateRevision,
+      metadataRevision: st.metadataRevision,
       sessionEpoch: st.sessionEpoch,
       configGeneration: st.configGeneration,
       lastSuccessAtMs: st.lastSuccessAtMs,
@@ -325,10 +390,10 @@ export class DeviceStateStore {
   }
 
   /**
-   * Applies local/offline register mutations (e.g. non-MQTT local edit or slot settings sync)
-   * atomically without clobbering concurrent polling updates on other addresses.
+   * Stores offline local desired configuration separately from observed hardware registers.
+   * Never mutates holdingRegisters, hardware validity, or observation timestamps.
    */
-  applyLocalRegisterPatch(deviceId: string, patches: Record<number, number>): number[] {
+  applyLocalDesiredConfig(deviceId: string, patches: Record<number, number>): number[] {
     const st = this.states.get(deviceId);
     if (!st || st.deleted) return [];
     const changed: number[] = [];
@@ -337,19 +402,23 @@ export class DeviceStateStore {
       const val = Number(raw);
       if (!Number.isInteger(addr) || addr < 0 || addr >= 1000 || !Number.isFinite(val)) continue;
       const clamped = Math.min(65535, Math.max(0, Math.trunc(val)));
-      if (st.registers[addr] !== clamped) {
-        st.registers[addr] = clamped;
+      if (st.desiredRegisters[addr] !== clamped) {
+        st.desiredRegisters[addr] = clamped;
         changed.push(addr);
       }
-      st.validity[addr] = 'persisted';
     }
     if (changed.length > 0) {
-      st.stateRevision += 1;
-      st.dirty = true;
+      st.metadataRevision += 1;
+      st.dirtyDesired = true;
+      if (st.firstDirtyAtMs === null) st.firstDirtyAtMs = Date.now();
       this.schedulePersistence(st);
-      this.emitChange(st, changed, 'pending');
+      this.emitChange(st, [], 'pending');
     }
     return changed;
+  }
+
+  applyLocalRegisterPatch(deviceId: string, patches: Record<number, number>): number[] {
+    return this.applyLocalDesiredConfig(deviceId, patches);
   }
 
   updateDeviceAvailability(
@@ -416,7 +485,8 @@ export class DeviceStateStore {
   }
 
   schedulePersistence(st: AuthoritativeDeviceState, immediate = false) {
-    if (this.shuttingDown || st.deleted || !this.persister || !st.dirty) return;
+    if (this.shuttingDown || st.deleted || !this.persister || (!st.dirty && !st.dirtyDesired)) return;
+    if (st.firstDirtyAtMs === null) st.firstDirtyAtMs = Date.now();
     if (st.persistenceInFlight) return;
     if (st.persistenceTimer) {
       if (!immediate) return;
@@ -433,58 +503,110 @@ export class DeviceStateStore {
   async flushDeviceState(deviceId: string): Promise<boolean> {
     const st = this.states.get(deviceId);
     if (!st || st.deleted || !this.persister) return false;
-    if (!st.dirty) return true;
+    if (!st.dirty && !st.dirtyDesired) return true;
     if (st.persistenceInFlight) return false;
 
     const targetRevision = st.stateRevision;
+    const targetMetadataRevision = st.metadataRevision;
     const targetConfigGen = st.configGeneration;
-    const snapshotRegs = [...st.registers];
-    const snapshotConn = st.connectionStatus;
+    const flushObserved = st.dirty;
+    const flushDesired = st.dirtyDesired;
+    const snapshotRegs = flushObserved ? [...st.registers] : undefined;
+    const snapshotConn = flushObserved ? st.connectionStatus : undefined;
+    const snapshotDesired: Record<string, number> | undefined = flushDesired
+      ? Object.fromEntries(Object.entries(st.desiredRegisters).map(([k, v]) => [String(k), v]))
+      : undefined;
 
     st.persistenceInFlight = true;
+    const startedMs = performance.now();
     try {
-      await this.persister(deviceId, {
-        holdingRegisters: snapshotRegs,
-        connectionStatus: snapshotConn,
-      });
+      const patch: {
+        holdingRegisters?: number[];
+        desiredRegisters?: Record<string, number>;
+        connectionStatus?: string;
+      } = {};
+      if (snapshotRegs !== undefined) patch.holdingRegisters = snapshotRegs;
+      if (snapshotConn !== undefined) patch.connectionStatus = snapshotConn;
+      if (snapshotDesired !== undefined) patch.desiredRegisters = snapshotDesired;
+
+      await this.persister(deviceId, patch);
+      this.lastPersistenceLatencyMs = Math.round((performance.now() - startedMs) * 100) / 100;
 
       const current = this.states.get(deviceId);
       if (!current || current.deleted || current.configGeneration !== targetConfigGen) {
+        if (current && current.configGeneration !== targetConfigGen) {
+          this.configGenerationConflicts += 1;
+        }
+        this.stalePersistenceRejections += 1;
         st.persistenceInFlight = false;
         return false;
       }
 
-      current.persistedRevision = Math.max(current.persistedRevision, targetRevision);
+      const wasDegradedOrRetrying = current.persistenceDegraded || current.persistenceRetryCount > 0;
+      if (flushObserved) {
+        current.persistedRevision = Math.max(current.persistedRevision, targetRevision);
+      }
       current.lastPersistedAtMs = Date.now();
       current.persistenceError = null;
+      current.persistenceErrorKind = null;
+      current.persistenceDegraded = false;
       current.persistenceRetryCount = 0;
       current.dirty = current.stateRevision > current.persistedRevision;
+      current.dirtyDesired = flushDesired
+        ? current.metadataRevision > targetMetadataRevision
+        : current.dirtyDesired;
+      if (!current.dirty && !current.dirtyDesired) {
+        current.firstDirtyAtMs = null;
+      }
       current.persistenceInFlight = false;
+      this.persistenceSuccesses += 1;
+      if (wasDegradedOrRetrying) {
+        this.persistenceRecoveries += 1;
+      }
 
-      if (current.dirty && !this.shuttingDown) {
+      if ((current.dirty || current.dirtyDesired) && !this.shuttingDown) {
         this.schedulePersistence(current, true);
       } else {
         this.emitChange(current, [], 'persisted');
       }
       return true;
     } catch (err) {
+      this.persistenceFailures += 1;
       const current = this.states.get(deviceId);
       if (current && !current.deleted) {
         current.persistenceInFlight = false;
-        current.dirty = true;
+        if (flushObserved) current.dirty = true;
+        if (flushDesired) current.dirtyDesired = true;
         current.persistenceError = err instanceof Error ? err.message : String(err);
+        current.persistenceErrorKind = classifyPersistenceError(err);
         current.persistenceRetryCount += 1;
         this.emitChange(current, [], 'error');
 
-        if (!this.shuttingDown && current.persistenceRetryCount <= this.maxPersistenceRetries) {
-          const retryDelay = Math.min(
-            10000,
-            100 * Math.pow(2, Math.min(5, current.persistenceRetryCount - 1)),
-          );
-          current.persistenceTimer = setTimeout(() => {
-            current.persistenceTimer = null;
-            void this.flushDeviceState(deviceId);
-          }, retryDelay);
+        if (!this.shuttingDown) {
+          if (
+            current.persistenceErrorKind === 'recoverable' &&
+            current.persistenceRetryCount <= this.maxPersistenceRetries
+          ) {
+            this.persistenceRetries += 1;
+            const retryDelay = Math.min(
+              10000,
+              100 * Math.pow(2, Math.min(5, current.persistenceRetryCount - 1)),
+            );
+            current.persistenceTimer = setTimeout(() => {
+              current.persistenceTimer = null;
+              void this.flushDeviceState(deviceId);
+            }, retryDelay);
+          } else {
+            if (!current.persistenceDegraded) {
+              this.persistenceRetryExhaustions += 1;
+            }
+            current.persistenceDegraded = true;
+            // Bounded slow recovery probe so dirty state is never abandoned permanently
+            current.persistenceTimer = setTimeout(() => {
+              current.persistenceTimer = null;
+              void this.flushDeviceState(deviceId);
+            }, this.recoveryProbeMs);
+          }
         }
       }
       return false;
@@ -501,7 +623,7 @@ export class DeviceStateStore {
     }
 
     const dirtyIds = Array.from(this.states.values())
-      .filter((s) => s.dirty && !s.deleted)
+      .filter((s) => (s.dirty || s.dirtyDesired) && !s.deleted)
       .map((s) => s.deviceId);
     if (dirtyIds.length === 0) return { flushed: 0, remainingDirty: 0 };
 
@@ -517,21 +639,46 @@ export class DeviceStateStore {
       new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
     ]);
 
-    const remainingDirty = Array.from(this.states.values()).filter((s) => s.dirty && !s.deleted).length;
+    const remainingDirty = Array.from(this.states.values()).filter(
+      (s) => (s.dirty || s.dirtyDesired) && !s.deleted,
+    ).length;
     return { flushed, remainingDirty };
   }
 
   getMetricsSummary() {
     let dirtyDevices = 0;
+    let pendingPersistence = 0;
     let persistenceErrors = 0;
+    let degradedDevices = 0;
+    let oldestDirtyAgeMs = 0;
+    const now = Date.now();
     for (const st of this.states.values()) {
-      if (st.dirty) dirtyDevices += 1;
+      if (st.dirty || st.dirtyDesired) {
+        dirtyDevices += 1;
+        if (st.firstDirtyAtMs !== null) {
+          oldestDirtyAgeMs = Math.max(oldestDirtyAgeMs, now - st.firstDirtyAtMs);
+        }
+      }
+      if (st.persistenceInFlight) pendingPersistence += 1;
       if (st.persistenceError) persistenceErrors += 1;
+      if (st.persistenceDegraded) degradedDevices += 1;
     }
     return {
       trackedStateDevices: this.states.size,
       dirtyDevices,
+      pendingPersistence,
       persistenceErrors,
+      degradedDevices,
+      databaseDegraded: degradedDevices > 0,
+      persistenceSuccesses: this.persistenceSuccesses,
+      persistenceFailures: this.persistenceFailures,
+      persistenceRetries: this.persistenceRetries,
+      persistenceRetryExhaustions: this.persistenceRetryExhaustions,
+      persistenceRecoveries: this.persistenceRecoveries,
+      stalePersistenceRejections: this.stalePersistenceRejections,
+      configGenerationConflicts: this.configGenerationConflicts,
+      oldestDirtyAgeMs,
+      lastPersistenceLatencyMs: this.lastPersistenceLatencyMs,
       sessionEpoch: this.sessionEpoch,
     };
   }

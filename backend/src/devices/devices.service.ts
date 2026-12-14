@@ -488,20 +488,30 @@ export class DevicesService {
       }
     }
 
-    Object.assign(existing, dto, {
+    const {
+      holdingRegisters: _ignoredRegs,
+      connectionStatus: _ignoredConn,
+      desiredRegisters: _ignoredDesired,
+      ...allowedDto
+    } = dto as any;
+    const metadataPatch: Record<string, any> = {
+      ...allowedDto,
       topicDeviceId:
         dto.topicDeviceId !== undefined || dto.macAddress !== undefined
           ? resolveCanonicalTopicId(nextTopicId, nextMac, existing.id)
           : existing.topicDeviceId,
       sensorSlots: normalizedSlots,
-      holdingRegisters: this.ensureRegisterBank(
-        existing.holdingRegisters,
-        normalizedSlots,
-      ),
-      connectionStatus: 'Not Connected',
       updatedBy: user.username,
-    });
-    const saved = await this.repo.save(existing);
+    };
+    if (typeof this.repo.update === 'function') {
+      await this.repo.update(existing.id, metadataPatch);
+    } else {
+      Object.assign(existing, metadataPatch);
+      await this.repo.save(existing);
+    }
+    const saved =
+      (await this.repo.findOne({ where: { id: existing.id, deletedAt: IsNull() } })) ??
+      ({ ...existing, ...metadataPatch } as Device);
     this.communicationService?.onDeviceUpserted?.(saved);
 
     await this.auditLogsService.log({
@@ -718,13 +728,19 @@ export class DevicesService {
     );
 
     const prev = { ...existing };
-    existing.sensorSlots = slots;
-    existing.holdingRegisters = this.ensureRegisterBank(
-      existing.holdingRegisters,
-      slots,
-    );
-    existing.updatedBy = user.username;
-    const saved = await this.repo.save(existing);
+    if (typeof this.repo.update === 'function') {
+      await this.repo.update(existing.id, {
+        sensorSlots: slots,
+        updatedBy: user.username,
+      });
+    } else {
+      existing.sensorSlots = slots;
+      existing.updatedBy = user.username;
+      await this.repo.save(existing);
+    }
+    const saved =
+      (await this.repo.findOne({ where: { id: existing.id, deletedAt: IsNull() } })) ??
+      ({ ...existing, sensorSlots: slots, updatedBy: user.username } as Device);
 
     await this.auditLogsService.log({
       userId: user.userId,
@@ -801,6 +817,8 @@ export class DevicesService {
       connectionStatus: snap?.connectionStatus ?? dev.connectionStatus,
       totalRegisters: 1000,
       registers: regs,
+      desiredRegisters: snap?.desiredRegisters ?? dev.desiredRegisters ?? {},
+      registerValidity: snap?.validity ?? null,
       validity: snap?.validity,
       stateRevision: snap?.stateRevision ?? 1,
       sessionEpoch: snap?.sessionEpoch ?? null,
@@ -859,9 +877,20 @@ export class DevicesService {
     const normalized = Array.from(byAddr.values()).sort(
       (a, b) => a.address - b.address,
     );
-    existing.customRegisterBank = normalized;
-    existing.updatedBy = user.username;
-    await this.repo.save(existing);
+    if (typeof this.repo.update === 'function') {
+      await this.repo.update(existing.id, {
+        customRegisterBank: normalized,
+        updatedBy: user.username,
+      });
+    } else {
+      existing.customRegisterBank = normalized;
+      existing.updatedBy = user.username;
+      await this.repo.save(existing);
+    }
+    const updatedDev =
+      (await this.repo.findOne({ where: { id: existing.id, deletedAt: IsNull() } })) ??
+      ({ ...existing, customRegisterBank: normalized } as Device);
+    this.communicationService?.onDeviceUpserted?.(updatedDev);
 
     await this.auditLogsService.log({
       userId: user.userId,
@@ -1078,6 +1107,7 @@ export class DevicesService {
               user,
               deviceId: existing.id,
               expectedTowerId: existing.towerId,
+              registerAddress: address,
               requireSuperAdmin: isSystemComm,
             }),
         },
@@ -1131,10 +1161,19 @@ export class DevicesService {
     }
 
     const prev = { ...existing };
-    existing.deletedAt = new Date();
-    existing.isEnabled = false;
-    existing.updatedBy = user.username;
-    await this.repo.save(existing);
+    const deletedAt = new Date();
+    if (typeof this.repo.update === 'function') {
+      await this.repo.update(existing.id, {
+        deletedAt,
+        isEnabled: false,
+        updatedBy: user.username,
+      });
+    } else {
+      existing.deletedAt = deletedAt;
+      existing.isEnabled = false;
+      existing.updatedBy = user.username;
+      await this.repo.save(existing);
+    }
     this.communicationService?.onDeviceRemoved?.(existing.id);
 
     await this.auditLogsService.log({

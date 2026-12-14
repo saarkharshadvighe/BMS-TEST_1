@@ -392,7 +392,7 @@ test('Section 7 Communication Safety: CRC error, wrong slave, foreign REQ, case 
       }
       origHandle(topic, buf, pub);
     };
-    await comm.writeRegister(dev, 251, 999);
+    await comm.writeRegister(dev, 251, 999, true, { internalSystemReason: 'acceptance_test' });
     const snap = comm.getAuthoritativeSnapshot(dev);
     assert.equal(fc06Count, 1, 'Must NOT blindly retry FC06 on verification mismatch');
     assert.equal(snap.registers[251], 0, 'Preserves actual observed hardware value');

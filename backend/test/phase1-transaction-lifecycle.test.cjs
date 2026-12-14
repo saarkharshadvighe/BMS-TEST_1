@@ -134,11 +134,11 @@ test('Phase 1 Write Queue: FIFO ordering, overflow cap, post-timeout recovery, a
 
   // Queue cap = 4; fill 4 queued items synchronously, 5th must reject with overload error
   slave.delayMs = 35;
-  const p0 = comm.writeRegister(dev, 251, 10, false);
-  const p1 = comm.writeRegister(dev, 251, 20, false);
-  const p2 = comm.writeRegister(dev, 251, 30, false);
-  const p3 = comm.writeRegister(dev, 251, 40, false);
-  const p4 = comm.writeRegister(dev, 251, 50, false);
+  const p0 = comm.writeRegister(dev, 251, 10, false, { internalSystemReason: 'phase1_test' });
+  const p1 = comm.writeRegister(dev, 251, 20, false, { internalSystemReason: 'phase1_test' });
+  const p2 = comm.writeRegister(dev, 251, 30, false, { internalSystemReason: 'phase1_test' });
+  const p3 = comm.writeRegister(dev, 251, 40, false, { internalSystemReason: 'phase1_test' });
+  const p4 = comm.writeRegister(dev, 251, 50, false, { internalSystemReason: 'phase1_test' });
   await assert.rejects(() => p4, /write queue full/);
 
   // Normal read yields or sees bus busy while writes are active/queued (burst fairness)
@@ -154,7 +154,7 @@ test('Phase 1 Write Queue: FIFO ordering, overflow cap, post-timeout recovery, a
   // FC06 queued during FC03 timeout executes after post-timeout guard
   slave.offline = true;
   const timedOutRead = comm.readRegisters(dev, 150, 5);
-  const queuedAfterTimeout = comm.writeRegister(dev, 252, 777, true);
+  const queuedAfterTimeout = comm.writeRegister(dev, 252, 777, true, { internalSystemReason: 'phase1_test' });
   await assert.rejects(() => timedOutRead, /timed out/);
   slave.offline = false;
   slave.delayMs = 5;
@@ -196,7 +196,7 @@ test('Phase 1 Validation & Guard: rejects bad CRC, wrong slave/gateway/FC/byteCo
 
   // Wrong FC06 echoed value is rejected -> write timeout -> read-back sees actual value 0 -> unknown
   slave.offline = true;
-  const writeP = comm.writeRegister(dev, 255, 111, false);
+  const writeP = comm.writeRegister(dev, 255, 111, false, { internalSystemReason: 'phase1_test' });
   setTimeout(() => {
     broker.dispatchPublish('WM_VAL/MODBUS/RES/1/9600/8/0/1', buildFc06Res(1, 255, 999)); // wrong echoed value
   }, 15);
@@ -225,7 +225,7 @@ test('Phase 1 Connection Lifecycle: disconnect settles active/queued ops, reconn
   await new Promise((r) => setTimeout(r, 20));
 
   const activeRead = comm.readRegisters(dev, 150, 2);
-  const queuedWrite = comm.writeRegister(dev, 260, 444, false);
+  const queuedWrite = comm.writeRegister(dev, 260, 444, false, { internalSystemReason: 'phase1_test' });
 
   comm.disconnect();
   await assert.rejects(() => activeRead, /MQTT disconnected/);

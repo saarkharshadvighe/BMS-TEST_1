@@ -201,7 +201,7 @@ test('Section 3 Soak Test (600s): file-backed SQLite + 50 passive devices + 25 W
       const idx = (seq++ * 3) % 50;
       if (idx % 15 === 14) return;
       try {
-        await comm.writeRegister(savedDevices[idx], 180, (seq % 2) + 1);
+        await comm.writeRegister(savedDevices[idx], 180, (seq % 2) + 1, true, { internalSystemReason: 'stress_test' });
         writesOk++;
       } catch {}
     }, 2000);

@@ -374,7 +374,7 @@ test('Phase 6 Multi-User Broadcast: 100 authorized viewers receive FC06 verified
     assert.equal(reqsBefore, 0, '100 viewer subscriptions generated 0 MQTT requests');
 
     // Single authorized write (FC06 + mandatory FC03 read-back verification)
-    await comm.writeRegister(devices.get('dev-org1'), 180, 1);
+    await comm.writeRegister(devices.get('dev-org1'), 180, 1, true, { internalSystemReason: 'phase6_test' });
 
     const deltas = await Promise.all(
       viewers.map((c) => c.waitFor((m) => m.type === 'device:delta' && m.changedRegisters?.['180'] === 1, 3000)),

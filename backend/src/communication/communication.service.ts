@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'crypto';
 import { hostname } from 'os';
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Logger,
   OnModuleDestroy,
@@ -50,6 +51,10 @@ import {
 } from './mqtt-rate-limiter';
 import { CommunicationLatencyMetrics } from './communication-latency-metrics';
 import { canCoalescePendingRead } from './register-read-planner';
+
+export type WriteAuthorizationContext =
+  | { authorizeBeforeDispatch: () => Promise<boolean> | boolean; internalSystemReason?: never }
+  | { internalSystemReason: string; authorizeBeforeDispatch?: never };
 
 export type HardwareWriteStatus =
   | 'verified'
@@ -836,6 +841,7 @@ export class CommunicationService
                   deviceId: targetDev.id,
                   expectedTowerId: targetDev.towerId,
                   requireSuperAdmin: true,
+                  registerAddress: logicalAddr,
                 }),
             }
           : undefined,
@@ -912,6 +918,7 @@ export class CommunicationService
                   deviceId: dev.id,
                   expectedTowerId: dev.towerId,
                   requireSuperAdmin: true,
+                  registerAddress: addr,
                 }),
             }
           : undefined,
@@ -1894,8 +1901,17 @@ export class CommunicationService
     address: number,
     value: number,
     _verifyReadBack = true,
-    opts?: { authorizeBeforeDispatch?: () => Promise<boolean> | boolean },
+    authContext?: WriteAuthorizationContext,
   ): Promise<HardwareWriteResult> {
+    const hasCallback = typeof authContext?.authorizeBeforeDispatch === 'function';
+    const hasInternalReason =
+      typeof authContext?.internalSystemReason === 'string' &&
+      authContext.internalSystemReason.trim().length > 0;
+    if (!hasCallback && !hasInternalReason) {
+      this.metrics.writesRejected += 1;
+      throw new ForbiddenException('Explicit command authorization context is required');
+    }
+    const opts = authContext;
     if (this.shuttingDown || !this.client?.connected) {
       this.metrics.writesRejected += 1;
       throw new BadRequestException('MQTT broker is not connected');

@@ -46,6 +46,8 @@ function makeDev(id, tid = 'WM_GA', slave = '1', autoPolling = false) {
   };
 }
 
+const AUTH_TEST = { internalSystemReason: 'gate_a_test_fixture' };
+
 test('Gate A Matrix Cases A-F: FC06 ACK + FC03 read-back decision matrix & metrics', async () => {
   const broker = new MockMqttBroker();
   const slave = new PassiveModbusSlave({ topicDeviceId: 'WM_GA1', slaveId: 1, delayMs: 5 });
@@ -63,7 +65,7 @@ test('Gate A Matrix Cases A-F: FC06 ACK + FC03 read-back decision matrix & metri
 
   try {
     // Case A: Valid FC06 ACK + matching FC03
-    const resA = await comm.writeRegister(dev, 157, 1);
+    const resA = await comm.writeRegister(dev, 157, 1, true, AUTH_TEST);
     assert.equal(resA.status, 'verified');
     assert.equal(resA.acknowledged, true);
     assert.equal(resA.verified, true);
@@ -89,7 +91,7 @@ test('Gate A Matrix Cases A-F: FC06 ACK + FC03 read-back decision matrix & metri
 
     mode = 'ack_only_no_mutate';
     fc06Count = 0;
-    const resB = await comm.writeRegister(dev, 251, 555);
+    const resB = await comm.writeRegister(dev, 251, 555, true, AUTH_TEST);
     assert.equal(fc06Count, 1, 'No blind FC06 retry');
     assert.equal(resB.status, 'mismatch');
     assert.equal(resB.acknowledged, true);
@@ -101,7 +103,7 @@ test('Gate A Matrix Cases A-F: FC06 ACK + FC03 read-back decision matrix & metri
 
     // Case C: Valid FC06 ACK + FC03 timeout
     mode = 'drop_fc03';
-    const resC = await comm.writeRegister(dev, 251, 777);
+    const resC = await comm.writeRegister(dev, 251, 777, true, AUTH_TEST);
     assert.equal(resC.status, 'unverified_timeout');
     assert.equal(resC.acknowledged, true);
     assert.equal(resC.verified, false);
@@ -111,7 +113,7 @@ test('Gate A Matrix Cases A-F: FC06 ACK + FC03 read-back decision matrix & metri
 
     // Case D: FC06 ACK timeout + matching FC03
     mode = 'drop_ack_but_mutate';
-    const resD = await comm.writeRegister(dev, 251, 333);
+    const resD = await comm.writeRegister(dev, 251, 333, true, AUTH_TEST);
     assert.equal(resD.status, 'observed_after_ack_timeout');
     assert.equal(resD.acknowledged, false);
     assert.equal(resD.verified, false);
@@ -121,7 +123,7 @@ test('Gate A Matrix Cases A-F: FC06 ACK + FC03 read-back decision matrix & metri
 
     // Case E: FC06 ACK timeout + mismatching FC03
     mode = 'drop_ack_no_mutate';
-    const resE = await comm.writeRegister(dev, 251, 444);
+    const resE = await comm.writeRegister(dev, 251, 444, true, AUTH_TEST);
     assert.equal(resE.status, 'mismatch_after_ack_timeout');
     assert.equal(resE.acknowledged, false);
     assert.equal(resE.verified, false);
@@ -129,7 +131,7 @@ test('Gate A Matrix Cases A-F: FC06 ACK + FC03 read-back decision matrix & metri
 
     // Case F: FC06 ACK timeout + FC03 timeout
     mode = 'drop_all';
-    const resF = await comm.writeRegister(dev, 251, 888);
+    const resF = await comm.writeRegister(dev, 251, 888, true, AUTH_TEST);
     assert.equal(resF.status, 'unknown');
     assert.equal(resF.acknowledged, false);
     assert.equal(resF.verified, false);
@@ -155,13 +157,13 @@ test('Gate A Frame Validation, Disconnect Safety & No Stale Replay', async () =>
   try {
     // Reject write when disconnected before publish
     await comm.disconnect();
-    await assert.rejects(() => comm.writeRegister(dev, 157, 1), /not connected/i);
+    await assert.rejects(() => comm.writeRegister(dev, 157, 1, true, AUTH_TEST), /not connected/i);
 
     await comm.connect(() => broker.createClient());
     await new Promise((r) => setTimeout(r, 30));
 
     // Invalid FC06 echoed address/value & bad CRC ignored until real ACK arrives
-    const wp = comm.writeRegister(dev, 157, 1);
+    const wp = comm.writeRegister(dev, 157, 1, true, AUTH_TEST);
     await new Promise((r) => setTimeout(r, 2));
     const wrongAddr = buildModbusRtuWriteSingleBytes(1, 999, 1);
     const wrongVal = buildModbusRtuWriteSingleBytes(1, 157, 0);
@@ -173,7 +175,7 @@ test('Gate A Frame Validation, Disconnect Safety & No Stale Replay', async () =>
 
     // Disconnect after publish does NOT replay stale write on reconnect
     const reqsBefore = broker.publishedMessages.filter((m) => m.topic.includes('/REQ/')).length;
-    const pDrop = comm.writeRegister(dev, 157, 0);
+    const pDrop = comm.writeRegister(dev, 157, 0, true, AUTH_TEST);
     await new Promise((r) => setTimeout(r, 2));
     await comm.disconnect();
     const dropRes = await pDrop;
@@ -256,7 +258,32 @@ test('Gate A Diagnostic Safety (A-02 & A-03): retains blocked, bus overlap preve
     assert.equal(dRead.registers[0], 77);
 
     const fc06Hex = Array.from(buildModbusRtuWriteSingleBytes(1, 157, 1)).map((b) => b.toString(16).padStart(2, '0')).join(' ');
-    const dWrite = await comm.publishMqttCommand({ topic: 'WM_DIAG/MODBUS/REQ/1/9600/8/0/1', payload: fc06Hex, format: 'hex', retain: false });
+    await assert.rejects(
+      () => comm.publishMqttCommand({ topic: 'WM_DIAG/MODBUS/REQ/1/9600/8/0/1', payload: fc06Hex, format: 'hex', retain: false }),
+      /Explicit command authorization context is required/i,
+    );
+    comm.dataSource = {
+      getRepository: (ent) => {
+        const name = ent?.name || '';
+        if (name === 'User') {
+          return {
+            findOne: async () => ({
+              id: 'u-sa', isEnabled: true, deletedAt: null,
+              assignments: [{ id: 'a-sa', role: 'super_admin', isEnabled: true, deletedAt: null }],
+            }),
+          };
+        }
+        if (name === 'Device') return { findOne: async () => dev };
+        if (name === 'Tower') return { findOne: async () => ({ id: dev.towerId, societyId: 'soc-diag' }) };
+        if (name === 'Society') return { findOne: async () => ({ id: 'soc-diag', organisationId: 'org-diag', distributorId: 'dist-diag' }) };
+        return { findOne: async () => null };
+      },
+    };
+    const superAdminUser = { userId: 'u-sa', workspace: { portal: 'platform_admin', assignmentId: 'a-sa' } };
+    const dWrite = await comm.publishMqttCommand(
+      { topic: 'WM_DIAG/MODBUS/REQ/1/9600/8/0/1', payload: fc06Hex, format: 'hex', retain: false },
+      superAdminUser,
+    );
     assert.equal(dWrite.managed, true);
     assert.equal(dWrite.writeResult.verified, true);
     assert.equal(overlapDetected, false, 'RS485 single-flight must never overlap during concurrent diagnostic + auto-poll');

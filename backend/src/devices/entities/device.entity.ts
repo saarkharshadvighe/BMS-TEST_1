@@ -109,4 +109,7 @@ export class Device extends BaseAuditEntity {
 
   @Column({ name: 'custom_register_bank', type: 'simple-json', nullable: true })
   customRegisterBank: CustomRegisterDef[] | null;
+
+  @Column({ name: 'desired_registers', type: 'simple-json', nullable: true })
+  desiredRegisters: Record<string, number> | null;
 }

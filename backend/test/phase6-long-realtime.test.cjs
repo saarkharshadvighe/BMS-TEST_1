@@ -255,7 +255,7 @@ test('Phase 6 Gate Combined 60s Real-Time Stress (100 devices + 25 WS viewers + 
       const idx = (seq++ * 7) % 80;
       if (idx % 20 === 19) return;
       try {
-        await comm.writeRegister(devices.get(`rt-dev-${idx}`), 180, (seq % 2) + 1);
+        await comm.writeRegister(devices.get(`rt-dev-${idx}`), 180, (seq % 2) + 1, true, { internalSystemReason: 'stress_test' });
         writesOk++;
       } catch {}
     }, 500);

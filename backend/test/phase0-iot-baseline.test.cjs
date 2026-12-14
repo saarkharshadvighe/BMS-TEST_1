@@ -146,7 +146,7 @@ test('Phase 0 Baseline: FC03 read, FC06 write + read-back, multi-gateway isolati
   assert.equal(devices.get('dev-b').holdingRegisters[155], 33);
 
   const w0 = performance.now();
-  const wRes = await comm.writeRegister(devA, 251, 350, true);
+  const wRes = await comm.writeRegister(devA, 251, 350, true, { internalSystemReason: 'phase0_test' });
   const fc06Ms = performance.now() - w0;
   assert.equal(wRes.status, 'verified');
   assert.equal(slaveA.registers[251], 350);
@@ -232,7 +232,7 @@ test('Phase 1 Resolved ISS-02: FC06 queued while FC03 is inFlight dispatches aut
 
   const readPromise = comm.readRegisters(dev, 150, 5);
   const wStart = performance.now();
-  const writePromise = comm.writeRegister(dev, 251, 123, true);
+  const writePromise = comm.writeRegister(dev, 251, 123, true, { internalSystemReason: 'phase0_test' });
 
   await readPromise;
   const wRes = await writePromise;
@@ -264,9 +264,14 @@ test('Phase 3 Resolved ISS-04: Slow FC03 preserves concurrent register mutation 
   await slowRead;
   await comm.flushDeviceState('d-race');
   assert.equal(
-    devices.get('d-race').holdingRegisters[251],
+    devices.get('d-race').desiredRegisters[251],
     999,
-    'RESOLVED ISS-04: Concurrent register 251=999 preserved alongside FC03 [150..154]',
+    'RESOLVED ISS-04 + B-05: Concurrent local desired config 251=999 preserved alongside FC03 [150..154]',
+  );
+  assert.equal(
+    devices.get('d-race').holdingRegisters[251],
+    0,
+    'B-05: Local desired config does not overwrite observed holdingRegisters[251]',
   );
   assert.equal(devices.get('d-race').holdingRegisters[150], 42);
   comm.disconnect();

@@ -114,7 +114,7 @@ test(`Phase 5 Stress (${Math.round(DURATION_MS / 1000)}s): 100 devices (independ
   const writeTimer = setInterval(() => {
     const target = devs[writesDone % 10];
     writesDone += 1;
-    void comm.writeRegister(target, 251, 300 + (writesDone % 50), true).catch(() => {});
+    void comm.writeRegister(target, 251, 300 + (writesDone % 50), true, { internalSystemReason: 'stress_test' }).catch(() => {});
   }, 400);
 
   await new Promise((r) => setTimeout(r, DURATION_MS));

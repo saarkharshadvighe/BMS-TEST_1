@@ -193,7 +193,7 @@ test('Section 2 Combined 60s Stress (100 passive devices + 100 real WS clients +
       const idx = (seq++ * 7) % 80;
       if (idx % 20 === 19) return;
       try {
-        await comm.writeRegister(devices.get(`c60-${idx}`), 180, (seq % 2) + 1);
+        await comm.writeRegister(devices.get(`c60-${idx}`), 180, (seq % 2) + 1, true, { internalSystemReason: 'stress_test' });
         writesOk++;
       } catch {}
     }, 500);

@@ -20,8 +20,9 @@ export async function revalidateDbAuthorization(params: {
   deviceId?: string;
   expectedTowerId?: string;
   requireSuperAdmin?: boolean;
+  registerAddress?: number;
 }): Promise<boolean> {
-  const { dataSource, user, deviceId, expectedTowerId, requireSuperAdmin } = params;
+  const { dataSource, user, deviceId, expectedTowerId, requireSuperAdmin, registerAddress } = params;
   if (!dataSource || typeof dataSource.getRepository !== 'function' || !user?.userId) {
     return false;
   }
@@ -126,6 +127,31 @@ export async function revalidateDbAuthorization(params: {
     }
     if (expectedTowerId && freshDev.towerId !== expectedTowerId) {
       return false;
+    }
+
+    if (registerAddress !== undefined) {
+      const customEntry = Array.isArray(freshDev.customRegisterBank)
+        ? freshDev.customRegisterBank.find((c) => c.address === registerAddress)
+        : undefined;
+      const isReadOnly =
+        customEntry?.access === 'ro' ||
+        (customEntry?.access !== 'rw' &&
+          ((registerAddress >= 28 && registerAddress <= 39) ||
+            (registerAddress >= 101 && registerAddress <= 104) ||
+            registerAddress === 378 ||
+            (registerAddress >= 380 && registerAddress <= 382) ||
+            (registerAddress >= 151 && registerAddress <= 228 && (registerAddress - 151) % 10 !== 6)));
+      if (isReadOnly) {
+        return false;
+      }
+      const isSystemComm =
+        (registerAddress >= 336 && registerAddress <= 352) ||
+        (registerAddress >= 375 && registerAddress <= 377) ||
+        registerAddress === 401 ||
+        registerAddress === 402;
+      if (isSystemComm && freshAssignment.role !== RoleName.SUPER_ADMIN) {
+        return false;
+      }
     }
 
     const towerRepo = dataSource.getRepository(Tower);

@@ -152,12 +152,12 @@ test('Phase 5 Coalescing & Actuator Verification: 2 overlapping reads send 1 REQ
 
   // Mandatory actuator verification on RELAY_ON_OFF_CMD_1 (157) AND non-actuator config (251) even when verifyReadBack=false
   const reqsBeforeWrite = slave.reqCount;
-  const wRes = await comm.writeRegister(dev, 157, 1, false);
+  const wRes = await comm.writeRegister(dev, 157, 1, false, { internalSystemReason: 'phase5_test' });
   assert.equal(wRes.status, 'verified');
   assert.equal(slave.reqCount - reqsBeforeWrite, 2, 'Actuator FC06 + targeted FC03 verification = 2 requests');
 
   const reqsBeforeCfg = slave.reqCount;
-  const cfgRes = await comm.writeRegister(dev, 251, 350, false);
+  const cfgRes = await comm.writeRegister(dev, 251, 350, false, { internalSystemReason: 'phase5_test' });
   assert.equal(cfgRes.status, 'verified');
   assert.equal(slave.reqCount - reqsBeforeCfg, 2, 'Non-actuator config FC06 + mandatory FC03 verification = 2 requests');
 
