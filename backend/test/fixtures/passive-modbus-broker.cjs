@@ -178,6 +178,12 @@ class MockMqttClient extends EventEmitter {
     if (typeof cb === 'function') cb(null, []);
   }
 
+  unsubscribe(topics, cb) {
+    const list = Array.isArray(topics) ? topics : [topics];
+    for (const t of list) this.subscriptions.delete(t);
+    if (typeof cb === 'function') cb(null);
+  }
+
   publish(topic, payload, _opts, cb) {
     if (!this.connected) {
       const err = new Error('Mock client disconnected');

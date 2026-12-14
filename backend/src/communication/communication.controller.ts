@@ -90,4 +90,22 @@ export class CommunicationController {
   updateBrokerSettings(@Body() dto: any) {
     return this.service.updateBrokerSettings(dto);
   }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Get('diagnostics/status')
+  getDiagnosticStatus() {
+    return this.service.getDiagnosticSessionStatus();
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Post('diagnostics/start')
+  startDiagnostics(@Body() dto: { topicFilter?: string; ttlMs?: number }) {
+    return this.service.startDiagnosticSession(dto);
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Post('diagnostics/stop')
+  stopDiagnostics() {
+    return this.service.stopDiagnosticSession();
+  }
 }

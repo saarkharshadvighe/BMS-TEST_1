@@ -1,4 +1,5 @@
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
+import { hostname } from 'os';
 import {
   BadRequestException,
   Injectable,
@@ -37,6 +38,11 @@ import {
   DeviceStateSnapshot,
   DeviceStateStore,
 } from './device-state.store';
+import {
+  MqttRateLimiter,
+  MqttReconnectPolicy,
+  PublishPurpose,
+} from './mqtt-rate-limiter';
 
 export interface ModbusPacketLog {
   id: number;
@@ -164,10 +170,11 @@ export class CommunicationService
   private readonly modbusLogs: ModbusPacketLog[] = [];
   private logSeq = 0;
 
-  // Global REQ/s token bucket
-  private readonly globalReqPerSec = Number(process.env.GLOBAL_REQ_PER_SEC || 200);
-  private tokens = this.globalReqPerSec;
-  private lastRefillMs = Date.now();
+  // Centralized rate limiter & controlled reconnect policy
+  readonly rateLimiter = new MqttRateLimiter();
+  readonly reconnectPolicy = new MqttReconnectPolicy();
+  private readonly instanceClientId = `SAARK_PLATFORM_${hostname().replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'HOST'}_${process.pid}_${randomBytes(2).toString('hex')}`;
+  private static activeEngine: CommunicationService | null = null;
 
   private readonly pollTimeoutMs = Number(process.env.POLL_TIMEOUT_MS || 2500);
   private readonly writeTimeoutMs = Number(process.env.WRITE_TIMEOUT_MS || 5000);
@@ -177,10 +184,16 @@ export class CommunicationService
   private readonly initialJitterMaxMs = Number(process.env.POLL_JITTER_MAX_MS ?? 5000);
   private readonly postTimeoutGuardMs = Number(process.env.POST_TIMEOUT_GUARD_MS ?? 500);
   private readonly lateResponseWindowMs = Number(process.env.LATE_RESPONSE_WINDOW_MS ?? 5000);
+  private readonly maxDiagTtlMs = Number(process.env.MQTT_DIAGNOSTIC_TTL_MS || 600000);
   private globalInFlight = 0;
   private maxObservedGlobalInFlight = 0;
   private shuttingDown = false;
+  private explicitDisconnect = false;
   private connectionEpoch = 0;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private customClientFactory: ((url: string, opts: mqtt.IClientOptions) => MqttClient) | undefined;
+  private diagSession: { active: boolean; topicFilter: string; expiresAtMs: number; timer: NodeJS.Timeout | null } | null = null;
+  private lastForeignWarnMs = 0;
 
   // Metrics counters
   private metrics = {
@@ -194,12 +207,16 @@ export class CommunicationService
     invalidRes: 0,
     exceptions: 0,
     foreignReq: 0,
+    ignoredUnowned: 0,
     publishErrors: 0,
+    subscriptionErrors: 0,
+    rateLimited: 0,
     reconnects: 0,
     writesOk: 0,
     writesUncertain: 0,
     writesCancelled: 0,
     lastRttMs: 0,
+    lastConnectedAtMs: 0,
   };
 
   constructor(
@@ -245,7 +262,11 @@ export class CommunicationService
 
   async onModuleDestroy() {
     this.shuttingDown = true;
+    this.stopDiagnosticSession();
     this.disconnect();
+    if (CommunicationService.activeEngine === this) {
+      CommunicationService.activeEngine = null;
+    }
     await this.stateStore.flushAllDirtyOnShutdown(1500);
   }
 
@@ -270,6 +291,9 @@ export class CommunicationService
         activeBuses: this.busByDevice.size,
         trackedDevices: this.deviceStates.size,
         ...this.stateStore.getMetricsSummary(),
+        rateLimiter: this.rateLimiter.getSnapshot(),
+        diagSessionActive: Boolean(this.diagSession?.active),
+        activeSubscriptions: this.gatewaySubRefCount.size,
       },
       supportedFutureProtocols: ['MQTT', 'Modbus RTU/TCP', 'LoRaWAN'],
     };
@@ -317,26 +341,81 @@ export class CommunicationService
     return st;
   }
 
+  private subscribeTopic(topic: string) {
+    if (!this.client?.connected) return;
+    this.client.subscribe(topic, { qos: 0 }, (err) => {
+      if (err) {
+        this.metrics.subscriptionErrors += 1;
+        this.logger.warn(`MQTT subscribe failed for ${topic}: ${err.message}`);
+      }
+    });
+  }
+
   private acquireGatewaySubscription(topicDeviceId: string) {
-    const topic = `${topicDeviceId}/MODBUS/RES/#`;
-    const prev = this.gatewaySubRefCount.get(topic) ?? 0;
-    this.gatewaySubRefCount.set(topic, prev + 1);
-    if (prev === 0 && this.client?.connected) {
-      this.client.subscribe(topic, { qos: 0 });
+    for (const suffix of ['RES/#', 'REQ/#']) {
+      const topic = `${topicDeviceId}/MODBUS/${suffix}`;
+      const prev = this.gatewaySubRefCount.get(topic) ?? 0;
+      this.gatewaySubRefCount.set(topic, prev + 1);
+      if (prev === 0 && this.client?.connected) {
+        this.subscribeTopic(topic);
+      }
     }
   }
 
   private releaseGatewaySubscription(topicDeviceId: string) {
-    const topic = `${topicDeviceId}/MODBUS/RES/#`;
-    const prev = this.gatewaySubRefCount.get(topic) ?? 0;
-    if (prev <= 1) {
-      this.gatewaySubRefCount.delete(topic);
-      if (this.client?.connected) {
-        this.client.unsubscribe(topic);
+    for (const suffix of ['RES/#', 'REQ/#']) {
+      const topic = `${topicDeviceId}/MODBUS/${suffix}`;
+      const prev = this.gatewaySubRefCount.get(topic) ?? 0;
+      if (prev <= 1) {
+        this.gatewaySubRefCount.delete(topic);
+        if (this.client?.connected) {
+          this.client.unsubscribe(topic);
+        }
+      } else {
+        this.gatewaySubRefCount.set(topic, prev - 1);
       }
-    } else {
-      this.gatewaySubRefCount.set(topic, prev - 1);
     }
+  }
+
+  /**
+   * Centralized application-side MQTT publish gateway.
+   * All hardware and diagnostic publishes must pass through here.
+   */
+  private publishControlled(
+    purpose: PublishPurpose,
+    topic: string,
+    payload: Buffer,
+    opts: { qos: 0 | 1; retain?: boolean; expectedEpoch?: number },
+    cb: (err?: Error | null) => void,
+  ): boolean {
+    if (this.shuttingDown || !this.mqttConnected || !this.client?.connected) {
+      cb(new BadRequestException('MQTT broker is not connected'));
+      return false;
+    }
+    if (opts.expectedEpoch !== undefined && opts.expectedEpoch !== this.connectionEpoch) {
+      cb(new Error('Connection epoch expired before publish'));
+      return false;
+    }
+    if (!this.rateLimiter.tryAcquire(purpose)) {
+      this.metrics.rateLimited += 1;
+      cb(new BadRequestException(`MQTT publish rate limit reached (${purpose})`));
+      return false;
+    }
+    this.metrics.reqOut += 1;
+    this.client.publish(
+      topic,
+      payload,
+      { qos: opts.qos, retain: Boolean(opts.retain) },
+      (err) => {
+        if (err) this.metrics.publishErrors += 1;
+        cb(err);
+      },
+    );
+    return true;
+  }
+
+  private takeToken(purpose: PublishPurpose = 'auto_poll'): boolean {
+    return this.rateLimiter.tryAcquire(purpose);
   }
 
   getDeviceRuntimeStates(): DeviceRuntimeState[] {
@@ -472,21 +551,6 @@ export class CommunicationService
     }
   }
 
-  private takeToken(): boolean {
-    const now = Date.now();
-    const elapsedSec = (now - this.lastRefillMs) / 1000;
-    if (elapsedSec > 0) {
-      this.tokens = Math.min(
-        this.globalReqPerSec,
-        this.tokens + elapsedSec * this.globalReqPerSec,
-      );
-      this.lastRefillMs = now;
-    }
-    if (this.tokens < 1) return false;
-    this.tokens -= 1;
-    return true;
-  }
-
   private formatHex(buf: Buffer): string {
     return Array.from(buf)
       .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
@@ -594,20 +658,35 @@ export class CommunicationService
       decodedSummary = `Manual Text (${buf.length}B): ${rawPayload.slice(0, 80)}`;
     }
 
-    if (topic.includes('/MODBUS/REQ/')) {
+    // Protect owned physical RS485 buses from untracked diagnostic REQ collisions
+    const reqParts = topic.split('/');
+    const reqModbusIdx = reqParts.indexOf('MODBUS');
+    if (reqModbusIdx >= 1 && reqParts[reqModbusIdx + 1] === 'REQ') {
+      const targetTid = reqParts[reqModbusIdx - 1];
+      const busKey = this.busKeyByTopicId.get(targetTid) ?? resolveCanonicalBusKey(targetTid);
+      const ownedBus = this.busByDevice.get(busKey);
+      if (ownedBus && (ownedBus.inFlight || ownedBus.guardUntilMs > Date.now())) {
+        throw new BadRequestException(
+          `Owned RS485 bus "${targetTid}" is busy or in recovery guard; wait before diagnostic REQ`,
+        );
+      }
       this.recordEcho(topic, buf);
     }
-    const qos = dto.qos === 1 ? 1 : 0;
+    const qos: 0 | 1 = dto.qos === 1 ? 1 : 0;
     const retain = Boolean(dto.retain);
 
     await new Promise<void>((resolve, reject) => {
-      this.client!.publish(topic, buf, { qos, retain }, (err) => {
-        if (err) return reject(err);
-        resolve();
-      });
+      this.publishControlled(
+        'diagnostic',
+        topic,
+        buf,
+        { qos, retain, expectedEpoch: this.connectionEpoch },
+        (err) => {
+          if (err) return reject(err);
+          resolve();
+        },
+      );
     });
-
-    this.metrics.reqOut += 1;
     this.pushModbusLog({
       direction: 'OUT',
       kind: topic.includes('/MODBUS/REQ/') ? 'REQ' : 'RAW',
@@ -658,7 +737,69 @@ export class CommunicationService
     this.recentSentReqKeys.set(key, Date.now() + 30000);
   }
 
+  getDiagnosticSessionStatus() {
+    if (!this.diagSession || !this.diagSession.active) {
+      return { active: false, topicFilter: null, expiresAt: null };
+    }
+    return {
+      active: true,
+      topicFilter: this.diagSession.topicFilter,
+      expiresAt: new Date(this.diagSession.expiresAtMs).toISOString(),
+    };
+  }
+
+  startDiagnosticSession(dto?: { topicFilter?: string; ttlMs?: number }) {
+    if (this.shuttingDown || !this.client?.connected) {
+      throw new BadRequestException('MQTT broker is not connected');
+    }
+    this.stopDiagnosticSession();
+    const filter = (dto?.topicFilter || '+/MODBUS/#').trim() || '+/MODBUS/#';
+    const ttl = Math.min(this.maxDiagTtlMs, Math.max(5000, Number(dto?.ttlMs || this.maxDiagTtlMs)));
+    const expiresAtMs = Date.now() + ttl;
+    this.subscribeTopic(filter);
+    const timer = setTimeout(() => {
+      this.stopDiagnosticSession();
+    }, ttl);
+    this.diagSession = { active: true, topicFilter: filter, expiresAtMs, timer };
+    return this.getDiagnosticSessionStatus();
+  }
+
+  stopDiagnosticSession() {
+    if (this.diagSession) {
+      if (this.diagSession.timer) clearTimeout(this.diagSession.timer);
+      const filter = this.diagSession.topicFilter;
+      this.diagSession.active = false;
+      this.diagSession = null;
+      if (this.client?.connected && !this.gatewaySubRefCount.has(filter)) {
+        this.client.unsubscribe(filter);
+      }
+    }
+    return { active: false };
+  }
+
+  private scheduleReconnect() {
+    if (this.shuttingDown || this.explicitDisconnect || this.reconnectTimer) return;
+    const delayMs = this.reconnectPolicy.nextDelayMs();
+    this.metrics.reconnects += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.shuttingDown || this.explicitDisconnect) return;
+      void this.connect(this.customClientFactory).catch(() => {
+        this.scheduleReconnect();
+      });
+    }, delayMs);
+  }
+
   async connect(customClientFactory?: (url: string, opts: mqtt.IClientOptions) => MqttClient) {
+    if (
+      !this.isTestIsolationMode() &&
+      CommunicationService.activeEngine &&
+      CommunicationService.activeEngine !== this
+    ) {
+      throw new BadRequestException('Duplicate CommunicationService engine in same process');
+    }
+    CommunicationService.activeEngine = this;
+
     const settings = await this.getBrokerSettings();
     const host = this.isTestIsolationMode()
       ? process.env.MQTT_HOST || '127.0.0.1'
@@ -671,19 +812,28 @@ export class CommunicationService
     this.wireMode =
       settings.wireAddressingMode === 'one-based' ? 'one-based' : 'zero-based';
 
-    this.disconnect();
+    this.disconnectInternal(false);
+    this.explicitDisconnect = false;
     this.shuttingDown = false;
+    this.customClientFactory = customClientFactory;
     this.connectionEpoch += 1;
+
+    const configuredId = process.env.MQTT_CLIENT_ID || settings.clientId;
+    const effectiveClientId =
+      configuredId && configuredId !== 'SAARK_PLATFORM_21D3599C'
+        ? configuredId
+        : this.instanceClientId;
+
     const url = `${useTls ? 'mqtts' : 'mqtt'}://${host}:${port}`;
-    this.logger.log(`Connecting MQTT 3.1.1 client to ${url} (clientId=${settings.clientId})`);
+    this.logger.log(`Connecting MQTT 3.1.1 client to ${url} (clientId=${effectiveClientId})`);
 
     const opts: mqtt.IClientOptions = {
-      clientId: settings.clientId || `SAARK_PLATFORM_${Date.now().toString(16)}`,
+      clientId: effectiveClientId,
       protocolVersion: 4,
       keepalive: settings.keepAliveSeconds || 60,
       clean: true,
-      reconnectPeriod: 3000,
-      resubscribe: true,
+      reconnectPeriod: 0, // Controlled single reconnect loop via MqttReconnectPolicy
+      resubscribe: false, // Application-managed reference-counted subscriptions only
       queueQoSZero: false,
       username,
       password,
@@ -695,10 +845,14 @@ export class CommunicationService
     this.client.on('connect', () => {
       this.mqttConnected = true;
       this.mqttError = null;
-      this.logger.log(`Connected to MQTT broker ${host}:${port}`);
-      if (settings.rawModbusDiagEnabled && settings.rawModbusTopicFilter) {
-        this.client?.subscribe(settings.rawModbusTopicFilter, { qos: 0 });
+      this.metrics.lastConnectedAtMs = Date.now();
+      this.reconnectPolicy.reset();
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
       }
+      this.logger.log(`Connected to MQTT broker ${host}:${port}`);
+      // Do NOT subscribe to +/MODBUS/# on normal startup (ISS-03), even if legacy settings exist
       this.syncOwnedDevicesAndPoll().catch(() => {});
     });
 
@@ -708,6 +862,7 @@ export class CommunicationService
 
     this.client.on('close', () => {
       this.mqttConnected = false;
+      this.scheduleReconnect();
     });
 
     this.client.on('error', (err) => {
@@ -723,6 +878,18 @@ export class CommunicationService
   }
 
   disconnect() {
+    this.disconnectInternal(true);
+  }
+
+  private disconnectInternal(explicit: boolean) {
+    if (explicit) {
+      this.explicitDisconnect = true;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.stopDiagnosticSession();
     this.connectionEpoch += 1;
     // Pause active range-poll timers on disconnect, preserving user-active intents for reconnect recovery
     for (const [devId, rp] of this.rangePollByDevice.entries()) {
@@ -771,6 +938,13 @@ export class CommunicationService
     const kind = parts[modbusIdx + 1];
     const topicSlave = Number(parts[modbusIdx + 2] || 0);
 
+    // Ignore unowned gateway traffic unless an authorized diagnostic session is active
+    const isOwnedGateway = this.busKeyByTopicId.has(topicDeviceId);
+    if (!isOwnedGateway && !this.diagSession?.active) {
+      this.metrics.ignoredUnowned += 1;
+      return;
+    }
+
     if (kind === 'REQ') {
       const key = `${topic}|${buf.toString('hex')}`;
       const exp = this.recentSentReqKeys.get(key);
@@ -786,7 +960,10 @@ export class CommunicationService
         hex: this.formatHex(buf),
         decodedSummary: `Foreign REQ (Slave ${topicSlave}) — another poller detected!`,
       });
-      this.logger.warn(`Foreign MODBUS/REQ detected on ${topic}`);
+      if (Date.now() - this.lastForeignWarnMs >= 5000) {
+        this.lastForeignWarnMs = Date.now();
+        this.logger.warn(`Foreign MODBUS/REQ detected on ${topic}`);
+      }
       return;
     }
 
@@ -1142,7 +1319,7 @@ export class CommunicationService
     dev: Device,
     startAddr: number,
     qty: number,
-    opts?: { isVerification?: boolean; expectedConfigGeneration?: number },
+    opts?: { isVerification?: boolean; expectedConfigGeneration?: number; purpose?: PublishPurpose },
   ): Promise<number[]> {
     if (this.shuttingDown || !this.client?.connected) {
       throw new BadRequestException('MQTT broker is not connected');
@@ -1156,6 +1333,7 @@ export class CommunicationService
       this.deviceStates.set(dev.id, rt);
     }
     const configGenAtStart = opts?.expectedConfigGeneration ?? rt.configGeneration;
+    const purpose: PublishPurpose = opts?.purpose ?? (opts?.isVerification ? 'write_verification' : 'auto_poll');
 
     if (bus.guardUntilMs > Date.now()) {
       if (opts?.isVerification) {
@@ -1175,9 +1353,6 @@ export class CommunicationService
     }
     if (this.globalInFlight >= this.maxGlobalInFlight) {
       throw new BadRequestException('Global max in-flight concurrency reached');
-    }
-    if (!this.takeToken()) {
-      throw new BadRequestException('Global REQ/s rate limit reached');
     }
     bus.consecutiveWrites = 0;
 
@@ -1241,7 +1416,6 @@ export class CommunicationService
 
       this.setBusInFlight(bus, tx);
 
-      this.metrics.reqOut += 1;
       this.pushModbusLog({
         direction: 'OUT',
         kind: 'REQ',
@@ -1249,14 +1423,19 @@ export class CommunicationService
         hex: this.formatHex(frame),
         decodedSummary: `Slave ${slaveId} • FC03 Read Start=${startAddr} (wire ${wireStart}) Qty=${qty}`,
       });
-      this.client!.publish(topic, frame, { qos: 0 }, (err) => {
-        if (err) {
-          this.metrics.publishErrors += 1;
-          this.releaseInFlight(bus, tx, 'failed', 'MQTT publish failed', undefined, err);
-        } else if (!tx.settled && bus.inFlight === tx) {
-          tx.state = 'awaiting_response';
-        }
-      });
+      this.publishControlled(
+        purpose,
+        topic,
+        frame,
+        { qos: 0, retain: false, expectedEpoch: epochAtStart },
+        (err) => {
+          if (err) {
+            this.releaseInFlight(bus, tx, 'failed', 'MQTT publish failed', undefined, err);
+          } else if (!tx.settled && bus.inFlight === tx) {
+            tx.state = 'awaiting_response';
+          }
+        },
+      );
     });
 
     const latestRt = this.deviceStates.get(dev.id);
@@ -1565,7 +1744,6 @@ export class CommunicationService
 
             this.setBusInFlight(bus, tx);
 
-            this.metrics.reqOut += 1;
             this.pushModbusLog({
               direction: 'OUT',
               kind: 'REQ',
@@ -1573,16 +1751,20 @@ export class CommunicationService
               hex: this.formatHex(frame),
               decodedSummary: `Slave ${slaveId} • FC06 Write Addr=${address} (wire ${wireAddr}) Val=${value}`,
             });
-            // Use QoS 0 for FC06 to prevent MQTT.js from queueing/replaying stale actuator writes across reconnects;
-            // reliability is enforced at the application layer via FC06 echo + FC03 read-back verification.
-            this.client!.publish(topic, frame, { qos: 0 }, (err) => {
-              if (err) {
-                this.metrics.publishErrors += 1;
-                this.releaseInFlight(bus, tx, 'uncertain', 'MQTT publish error', undefined, err);
-              } else if (!tx.settled && bus.inFlight === tx) {
-                tx.state = 'awaiting_response';
-              }
-            });
+            // Route through centralized publishControlled gateway (QoS 0 + rate limit + epoch guard)
+            this.publishControlled(
+              'register_write',
+              topic,
+              frame,
+              { qos: 0, retain: false, expectedEpoch: epochAtQueue },
+              (err) => {
+                if (err) {
+                  this.releaseInFlight(bus, tx, 'uncertain', 'MQTT publish error', undefined, err);
+                } else if (!tx.settled && bus.inFlight === tx) {
+                  tx.state = 'awaiting_response';
+                }
+              },
+            );
           });
 
           // Never blind retry FC06 on unknown: perform 1 bounded FC03 read-back verification

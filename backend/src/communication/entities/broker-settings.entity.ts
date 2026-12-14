@@ -20,7 +20,7 @@ export class BrokerSettings {
   @Column({ name: 'wire_addressing_mode', default: 'zero-based' })
   wireAddressingMode: string;
 
-  @Column({ name: 'raw_modbus_diag_enabled', default: true })
+  @Column({ name: 'raw_modbus_diag_enabled', default: false })
   rawModbusDiagEnabled: boolean;
 
   @Column({ name: 'raw_modbus_topic_filter', default: '+/MODBUS/#' })

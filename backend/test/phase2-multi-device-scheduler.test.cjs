@@ -8,6 +8,8 @@ process.env.WRITE_TIMEOUT_MS = '120';
 process.env.POST_TIMEOUT_GUARD_MS = '30';
 process.env.POLL_JITTER_MAX_MS = '15';
 process.env.MAX_GLOBAL_INFLIGHT = '20';
+process.env.MQTT_MAX_PUBLISH_RPS = '500';
+process.env.MQTT_PUBLISH_BURST = '100';
 process.env.GLOBAL_REQ_PER_SEC = '500';
 
 require('reflect-metadata');
