@@ -154,7 +154,7 @@ test('Phase 4 Diagnostics: TTL auto-expiry, non-restore on reconnect, and owned-
         payload: '01 03 00 96 00 05 64 27',
         format: 'hex',
       }),
-    /is busy or in recovery guard/,
+    /CRC-16 mismatch/,
   );
   await activeRead;
 

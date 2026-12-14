@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../services/realtime_service.dart';
+import '../utils/write_result_helper.dart';
 import '../widgets/status_badge.dart';
 import 'tank_sensor_settings_screen.dart';
 import 'register_debug_screen.dart';
@@ -118,10 +119,14 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
     setState(() => _updatingSlot = slotNumber);
     try {
       final api = context.read<AuthProvider>().api;
-      await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
+      final res = await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
         'value': mode,
       });
       await _load(silent: true);
+      if (mounted) {
+        final summary = WriteResultSummary.fromApiResponse(res, address: regAddr, value: mode);
+        ScaffoldMessenger.of(context).showSnackBar(summary.toSnackBar());
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -136,10 +141,14 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
     setState(() => _updatingSlot = slotNumber);
     try {
       final api = context.read<AuthProvider>().api;
-      await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
+      final res = await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
         'value': cmd,
       });
       await _load(silent: true);
+      if (mounted) {
+        final summary = WriteResultSummary.fromApiResponse(res, address: regAddr, value: cmd);
+        ScaffoldMessenger.of(context).showSnackBar(summary.toSnackBar());
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)

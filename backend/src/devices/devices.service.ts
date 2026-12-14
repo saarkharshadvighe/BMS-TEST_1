@@ -23,6 +23,7 @@ import { Distributor } from '../distributors/entities/distributor.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { isActuatorOrModeRegister } from '../communication/register-read-planner';
 import { CommunicationService } from '../communication/communication.service';
 import {
   resolveCanonicalBusKey,
@@ -972,6 +973,15 @@ export class DevicesService {
       ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
     }
 
+    const hwConnected = Boolean(this.communicationService?.isHardwareConnected?.());
+    const simMode = Boolean(this.communicationService?.getStatusSummary?.()?.simulationMode);
+
+    if (!hwConnected && !simMode && isActuatorOrModeRegister(address)) {
+      throw new BadRequestException(
+        'Controller is offline / MQTT disconnected; hardware actuator command rejected',
+      );
+    }
+
     const slots = this.normalizeSensorSlots(existing.sensorSlots);
     const snap = this.communicationService?.getAuthoritativeSnapshot?.(existing);
     const regs = this.ensureRegisterBank(snap?.registers ?? existing.holdingRegisters, slots);
@@ -991,7 +1001,8 @@ export class DevicesService {
         if (offset === 3) st.sensorToTankHeightCm = intVal;
         if (offset === 4) {
           st.relayControlMode = intVal;
-          if (intVal === 0) {
+          // Only simulate feedback registers in explicit simulation mode (never fabricate real hardware state)
+          if (simMode && !hwConnected && intVal === 0) {
             const liveBase = 151 + i * 10;
             const cmdVal = regs[liveBase + 6] !== 0 ? 1 : 0;
             localPatches[liveBase + 7] = cmdVal;
@@ -1017,37 +1028,51 @@ export class DevicesService {
         s.settings = st;
       }
 
-      // Sync RELAY_ON_OFF_CMD_{i} -> RELAY_ON_OFF_STATUS_{i} when in Manual mode (0)
-      const liveBase = 151 + i * 10;
-      if (address === liveBase + 6) {
-        const s = slots[i];
-        const mode = s.settings?.relayControlMode ?? 0;
-        if (mode === 0) {
-          const statusVal = intVal !== 0 ? 1 : 0;
-          localPatches[liveBase + 7] = statusVal;
-          if (s.slotNumber <= 4) {
-            localPatches[31 + s.slotNumber] = statusVal;
+      // Only simulate RELAY_ON_OFF_STATUS / RL_* in explicit simulation mode
+      if (simMode && !hwConnected) {
+        const liveBase = 151 + i * 10;
+        if (address === liveBase + 6) {
+          const s = slots[i];
+          const mode = s.settings?.relayControlMode ?? 0;
+          if (mode === 0) {
+            const statusVal = intVal !== 0 ? 1 : 0;
+            localPatches[liveBase + 7] = statusVal;
+            if (s.slotNumber <= 4) {
+              localPatches[31 + s.slotNumber] = statusVal;
+            }
           }
         }
       }
     }
 
-    let hwWriteStatus: string = 'saved_local';
-    if (this.communicationService?.isHardwareConnected?.()) {
+    let hwWriteStatus = 'saved_local_config';
+    let writeResult: any = null;
+    if (hwConnected) {
       const res = await this.communicationService.writeRegister(
         existing,
         address,
         intVal,
         true,
       );
+      writeResult = res;
       hwWriteStatus = res.status;
-      if (typeof this.repo.update === 'function') {
+      if (res.verified && typeof this.repo.update === 'function') {
         await this.repo.update(existing.id, {
           sensorSlots: slots,
           updatedBy: user.username,
         });
       }
       await this.communicationService.flushDeviceState?.(existing.id);
+    } else if (simMode) {
+      hwWriteStatus = 'simulated';
+      this.communicationService?.applyLocalRegisterPatch?.(existing, localPatches);
+      if (typeof this.repo.update === 'function') {
+        await this.repo.update(existing.id, {
+          sensorSlots: slots,
+          updatedBy: user.username,
+        });
+      }
+      await this.communicationService?.flushDeviceState?.(existing.id);
     } else {
       this.communicationService?.applyLocalRegisterPatch?.(existing, localPatches);
       if (typeof this.repo.update === 'function') {
@@ -1072,7 +1097,7 @@ export class DevicesService {
       updatedValues: { address, value: intVal, hwWriteStatus },
     });
 
-    return { address, value: intVal, hwWriteStatus };
+    return { address, value: intVal, hwWriteStatus, writeResult };
   }
 
   async remove(user: AuthUser, id: string) {

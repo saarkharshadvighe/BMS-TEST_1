@@ -10,6 +10,47 @@ export function toModbusWireAddress(
   return holdingRegIndex;
 }
 
+export function fromModbusWireAddress(
+  wireAddress: number,
+  mode: WireAddressingMode = 'zero-based',
+): number {
+  if (mode === 'one-based') {
+    return wireAddress + 1;
+  }
+  return wireAddress;
+}
+
+export interface DecodedModbusRequest {
+  valid: boolean;
+  slaveId: number;
+  functionCode: number;
+  wireAddress: number;
+  qtyOrValue: number;
+  error?: string;
+}
+
+export function decodeModbusRtuRequest(bytes: Uint8Array): DecodedModbusRequest {
+  if (bytes.length !== 8) {
+    return { valid: false, slaveId: 0, functionCode: 0, wireAddress: 0, qtyOrValue: 0, error: `Unsupported request frame length ${bytes.length} (expected 8)` };
+  }
+  const expectedCrc = computeModbusCrc16(bytes.subarray(0, 6));
+  const actualCrc = bytes[6] | (bytes[7] << 8);
+  if (expectedCrc !== actualCrc) {
+    return { valid: false, slaveId: bytes[0], functionCode: bytes[1], wireAddress: 0, qtyOrValue: 0, error: 'CRC-16 mismatch' };
+  }
+  const slaveId = bytes[0];
+  const functionCode = bytes[1];
+  if (functionCode !== 3 && functionCode !== 6) {
+    return { valid: false, slaveId, functionCode, wireAddress: 0, qtyOrValue: 0, error: `Unsupported Modbus FC0${functionCode} (only FC03/FC06 permitted)` };
+  }
+  const wireAddress = (bytes[2] << 8) | bytes[3];
+  const qtyOrValue = (bytes[4] << 8) | bytes[5];
+  if (functionCode === 3 && (qtyOrValue < 1 || qtyOrValue > 125)) {
+    return { valid: false, slaveId, functionCode, wireAddress, qtyOrValue, error: `Invalid FC03 quantity ${qtyOrValue}` };
+  }
+  return { valid: true, slaveId, functionCode, wireAddress, qtyOrValue };
+}
+
 export function computeModbusCrc16(bytes: Uint8Array | number[]): number {
   let crc = 0xffff;
   for (let idx = 0; idx < bytes.length; idx++) {

@@ -17,7 +17,9 @@ import {
   buildModbusRtuReadBytes,
   buildModbusRtuWriteSingleBytes,
   computeRs485WireTimeMs,
+  decodeModbusRtuRequest,
   decodeModbusRtuResponse,
+  fromModbusWireAddress,
   matchModbusResponse,
   toModbusWireAddress,
   WireAddressingMode,
@@ -45,6 +47,32 @@ import {
 } from './mqtt-rate-limiter';
 import { CommunicationLatencyMetrics } from './communication-latency-metrics';
 import { canCoalescePendingRead } from './register-read-planner';
+
+export type HardwareWriteStatus =
+  | 'verified'
+  | 'mismatch'
+  | 'unverified_timeout'
+  | 'observed_after_ack_timeout'
+  | 'mismatch_after_ack_timeout'
+  | 'unknown'
+  | 'rejected'
+  | 'cancelled'
+  | 'transport_error';
+
+export interface HardwareWriteResult {
+  status: HardwareWriteStatus;
+  value: number;
+  requestedValue: number;
+  observedValue: number | null;
+  acknowledged: boolean;
+  verified: boolean;
+  executionUncertain: boolean;
+  failureReason: string | null;
+  persistenceStatus: 'clean' | 'pending' | 'persisted' | 'error';
+  deviceId: string;
+  registerAddress: number;
+  transactionId: string;
+}
 
 export interface ModbusPacketLog {
   id: number;
@@ -229,8 +257,14 @@ export class CommunicationService
     rateLimited: 0,
     reconnects: 0,
     writesOk: 0,
+    writesAcked: 0,
+    writesMismatch: 0,
+    writesUnverifiedTimeout: 0,
+    writesObservedAfterAckTimeout: 0,
     writesUncertain: 0,
     writesCancelled: 0,
+    writesRejected: 0,
+    diagRejected: 0,
     lastRttMs: 0,
     lastConnectedAtMs: 0,
   };
@@ -411,6 +445,11 @@ export class CommunicationService
     }
     if (opts.expectedEpoch !== undefined && opts.expectedEpoch !== this.connectionEpoch) {
       cb(new Error('Connection epoch expired before publish'));
+      return false;
+    }
+    if (opts.retain && topic.includes('/MODBUS/REQ/')) {
+      this.metrics.writesRejected += 1;
+      cb(new BadRequestException('Retained MQTT messages are forbidden on hardware REQ topics'));
       return false;
     }
     if (!this.rateLimiter.tryAcquire(purpose)) {
@@ -696,22 +735,68 @@ export class CommunicationService
       decodedSummary = `Manual Text (${buf.length}B): ${rawPayload.slice(0, 80)}`;
     }
 
-    // Protect owned physical RS485 buses from untracked diagnostic REQ collisions
+    const qos: 0 | 1 = dto.qos === 1 ? 1 : 0;
+    const retain = Boolean(dto.retain);
+
+    // Protect owned physical RS485 buses: route /MODBUS/REQ/ through managed transaction engine
     const reqParts = topic.split('/');
     const reqModbusIdx = reqParts.indexOf('MODBUS');
     if (reqModbusIdx >= 1 && reqParts[reqModbusIdx + 1] === 'REQ') {
+      if (retain) {
+        this.metrics.diagRejected += 1;
+        throw new BadRequestException('Retained MQTT messages are forbidden on hardware REQ topics');
+      }
+      if (format !== 'hex') {
+        this.metrics.diagRejected += 1;
+        throw new BadRequestException('Hardware MODBUS/REQ commands must use binary HEX format');
+      }
+      const parsedReq = decodeModbusRtuRequest(buf);
+      if (!parsedReq.valid) {
+        this.metrics.diagRejected += 1;
+        throw new BadRequestException(parsedReq.error || 'Invalid or unsupported Modbus RTU request');
+      }
       const targetTid = reqParts[reqModbusIdx - 1];
-      const busKey = this.busKeyByTopicId.get(targetTid) ?? resolveCanonicalBusKey(targetTid);
-      const ownedBus = this.busByDevice.get(busKey);
-      if (ownedBus && (ownedBus.inFlight || ownedBus.guardUntilMs > Date.now())) {
+      const allDevices = await this.deviceRepo.find({ where: { deletedAt: IsNull() } });
+      const targetDev = allDevices.find(
+        (d) =>
+          d.isEnabled !== false &&
+          this.resolveTopicDeviceId(d) === targetTid &&
+          (Number(d.slaveAddress) || 1) === parsedReq.slaveId,
+      );
+      if (!targetDev) {
+        this.metrics.diagRejected += 1;
         throw new BadRequestException(
-          `Owned RS485 bus "${targetTid}" is busy or in recovery guard; wait before diagnostic REQ`,
+          `Untracked or disabled target "${targetTid}" slave ${parsedReq.slaveId}; raw hardware REQ rejected`,
         );
       }
-      this.recordEcho(topic, buf);
+      const logicalAddr = fromModbusWireAddress(parsedReq.wireAddress, this.wireMode);
+      if (parsedReq.functionCode === 3) {
+        const registers = await this.readRegisters(targetDev, logicalAddr, parsedReq.qtyOrValue);
+        return {
+          published: true,
+          managed: true,
+          fc: 3,
+          deviceId: targetDev.id,
+          address: logicalAddr,
+          registers,
+          topic,
+          format,
+          bytes: buf.length,
+        };
+      }
+      const writeResult = await this.writeRegister(targetDev, logicalAddr, parsedReq.qtyOrValue, true);
+      return {
+        published: writeResult.status !== 'rejected' && writeResult.status !== 'cancelled',
+        managed: true,
+        fc: 6,
+        deviceId: targetDev.id,
+        address: logicalAddr,
+        writeResult,
+        topic,
+        format,
+        bytes: buf.length,
+      };
     }
-    const qos: 0 | 1 = dto.qos === 1 ? 1 : 0;
-    const retain = Boolean(dto.retain);
 
     await new Promise<void>((resolve, reject) => {
       this.publishControlled(
@@ -756,7 +841,7 @@ export class CommunicationService
     }
     if (fc === 6) {
       const res = await this.writeRegister(dev, addr, qv, true);
-      return { ok: true, fc: 6, address: addr, ...res };
+      return { ok: res.verified, fc: 6, address: addr, ...res };
     }
     throw new BadRequestException('Only FC03 (Read) and FC06 (Write) are supported');
   }
@@ -1733,10 +1818,15 @@ export class CommunicationService
     dev: Device,
     address: number,
     value: number,
-    verifyReadBack = false,
-  ): Promise<{ status: 'acked' | 'unknown'; value: number }> {
+    _verifyReadBack = true,
+  ): Promise<HardwareWriteResult> {
     if (this.shuttingDown || !this.client?.connected) {
+      this.metrics.writesRejected += 1;
       throw new BadRequestException('MQTT broker is not connected');
+    }
+    if (dev.deletedAt || dev.isEnabled === false) {
+      this.metrics.writesRejected += 1;
+      throw new BadRequestException('Device is disabled or deleted');
     }
     const topicDeviceId = this.resolveTopicDeviceId(dev);
     const physicalBusKey = this.resolvePhysicalBusKey(dev);
@@ -1748,6 +1838,7 @@ export class CommunicationService
     }
     const configGenAtQueue = rt.configGeneration;
     if (bus.writeQueue.length >= this.writeQueueCap) {
+      this.metrics.writesRejected += 1;
       throw new BadRequestException('Per-device write queue full (overload protection)');
     }
 
@@ -1756,7 +1847,7 @@ export class CommunicationService
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      const finishResolve = (res: { status: 'acked' | 'unknown'; value: number }) => {
+      const finishResolve = (res: HardwareWriteResult) => {
         if (settled) return;
         settled = true;
         resolve(res);
@@ -1772,8 +1863,17 @@ export class CommunicationService
         connectionEpoch: epochAtQueue,
         cancel: (reason: string) => finishReject(new Error(reason)),
         run: async () => {
-          if (this.shuttingDown || !this.client?.connected || epochAtQueue !== this.connectionEpoch) {
-            finishReject(new Error('MQTT disconnected before write dispatch'));
+          const latestRt = this.deviceStates.get(dev.id);
+          if (
+            this.shuttingDown ||
+            !this.client?.connected ||
+            epochAtQueue !== this.connectionEpoch ||
+            !latestRt ||
+            !latestRt.isEnabled ||
+            latestRt.configGeneration !== configGenAtQueue
+          ) {
+            this.metrics.writesCancelled += 1;
+            finishReject(new Error('Write cancelled before dispatch (disconnected, disabled, or reconfigured)'));
             return;
           }
           const slaveId = Number(dev.slaveAddress) || 1;
@@ -1786,7 +1886,7 @@ export class CommunicationService
           const writeMonoStart = performance.now();
           this.lastWriteAtByDevice.set(dev.id, createdAtMs);
           this.lastWriteSeqByDevice.set(dev.id, ++this.txSeqCounter);
-          const outcome = await new Promise<'acked' | 'unknown'>((resOutcome) => {
+          const ackOutcome = await new Promise<'acked' | 'timed_out' | 'transport_error' | 'aborted'>((resOutcome) => {
             const tx: PendingTx = {
               requestId,
               txSeq: this.txSeqCounter,
@@ -1809,7 +1909,15 @@ export class CommunicationService
               timer: null,
               settled: false,
               resolve: () => resOutcome('acked'),
-              reject: () => resOutcome('unknown'),
+              reject: (err) => {
+                if (err?.message?.includes('MQTT publish error')) {
+                  resOutcome('transport_error');
+                } else if (err?.message?.includes('MQTT disconnected') || err?.message?.includes('shutdown')) {
+                  resOutcome('aborted');
+                } else {
+                  resOutcome('timed_out');
+                }
+              },
             };
 
             tx.timer = setTimeout(() => {
@@ -1848,23 +1956,18 @@ export class CommunicationService
             );
           });
 
-          // Mandatory FC03 read-back verification preserved across all write paths
-          this.latencyMetrics.fc06Ack.record(performance.now() - writeMonoStart);
           this.stateStore.initializeDeviceState(dev, configGenAtQueue);
-          const mustVerify = true;
-          if (mustVerify) {
-            try {
-              const read = await this.readRegisters(dev, address, 1, {
-                isVerification: true,
-                expectedConfigGeneration: configGenAtQueue,
-              });
-              if (read[0] === value) {
-                this.metrics.writesOk += 1;
-                this.latencyMetrics.fc06Verified.record(performance.now() - writeMonoStart);
-                finishResolve({ status: 'acked', value });
-                return;
-              }
-            } catch {}
+          const snapPersistence = () => {
+            const snap = this.stateStore.getDeviceSnapshot(dev.id);
+            if (!snap) return 'clean' as const;
+            if (snap.persistenceError) return 'error' as const;
+            if (snap.persistencePending) return 'pending' as const;
+            return 'persisted' as const;
+          };
+
+          // Case H: Disconnect or transport failure during FC06
+          if (ackOutcome === 'transport_error' || ackOutcome === 'aborted') {
+            this.metrics.writesUncertain += 1;
             this.stateStore.applyWriteOutcome({
               deviceId: dev.id,
               address,
@@ -1872,23 +1975,192 @@ export class CommunicationService
               configGeneration: configGenAtQueue,
               observationSeq: this.stateStore.nextObservationSeq(),
             });
-          } else if (outcome === 'acked') {
+            finishResolve({
+              status: ackOutcome === 'transport_error' ? 'transport_error' : 'unknown',
+              value,
+              requestedValue: value,
+              observedValue: null,
+              acknowledged: false,
+              verified: false,
+              executionUncertain: true,
+              failureReason: ackOutcome === 'transport_error' ? 'MQTT publish error' : 'Disconnected after publish',
+              persistenceStatus: snapPersistence(),
+              deviceId: dev.id,
+              registerAddress: address,
+              transactionId: requestId,
+            });
+            return;
+          }
+
+          if (ackOutcome === 'acked') {
+            this.metrics.writesAcked += 1;
+            this.latencyMetrics.fc06Ack.record(performance.now() - writeMonoStart);
+          }
+
+          // Mandatory FC03 read-back verification preserved across all write paths
+          let observedValue: number | null = null;
+          let readErr: string | null = null;
+          try {
+            const read = await this.readRegisters(dev, address, 1, {
+              isVerification: true,
+              expectedConfigGeneration: configGenAtQueue,
+            });
+            observedValue = read[0];
+          } catch (err: any) {
+            readErr = err?.message || 'FC03 verification failed';
+          }
+
+          if (ackOutcome === 'acked') {
+            if (observedValue === value) {
+              // Case A: Valid FC06 ACK + matching FC03
+              this.metrics.writesOk += 1;
+              this.latencyMetrics.fc06Verified.record(performance.now() - writeMonoStart);
+              finishResolve({
+                status: 'verified',
+                value,
+                requestedValue: value,
+                observedValue,
+                acknowledged: true,
+                verified: true,
+                executionUncertain: false,
+                failureReason: null,
+                persistenceStatus: snapPersistence(),
+                deviceId: dev.id,
+                registerAddress: address,
+                transactionId: requestId,
+              });
+              return;
+            }
+            if (observedValue !== null) {
+              // Case B: Valid FC06 ACK + mismatching FC03
+              this.metrics.writesMismatch += 1;
+              this.stateStore.applyWriteOutcome({
+                deviceId: dev.id,
+                address,
+                verified: false,
+                configGeneration: configGenAtQueue,
+                observationSeq: this.stateStore.nextObservationSeq(),
+              });
+              finishResolve({
+                status: 'mismatch',
+                value,
+                requestedValue: value,
+                observedValue,
+                acknowledged: true,
+                verified: false,
+                executionUncertain: true,
+                failureReason: `FC03 read-back mismatch (requested ${value}, observed ${observedValue})`,
+                persistenceStatus: snapPersistence(),
+                deviceId: dev.id,
+                registerAddress: address,
+                transactionId: requestId,
+              });
+              return;
+            }
+            // Case C: Valid FC06 ACK + FC03 timeout
+            this.metrics.writesUnverifiedTimeout += 1;
             this.stateStore.applyWriteOutcome({
               deviceId: dev.id,
               address,
-              observedValue: value,
-              verified: true,
+              verified: false,
               configGeneration: configGenAtQueue,
               observationSeq: this.stateStore.nextObservationSeq(),
             });
+            finishResolve({
+              status: 'unverified_timeout',
+              value,
+              requestedValue: value,
+              observedValue: null,
+              acknowledged: true,
+              verified: false,
+              executionUncertain: true,
+              failureReason: readErr || 'FC03 verification timed out',
+              persistenceStatus: snapPersistence(),
+              deviceId: dev.id,
+              registerAddress: address,
+              transactionId: requestId,
+            });
+            return;
           }
-          if (outcome === 'acked') {
-            this.metrics.writesOk += 1;
-            this.latencyMetrics.fc06Verified.record(performance.now() - writeMonoStart);
-          } else {
-            this.metrics.writesUncertain += 1;
+
+          // ackOutcome === 'timed_out'
+          if (observedValue === value) {
+            // Case D: FC06 ACK timeout + matching FC03
+            this.metrics.writesObservedAfterAckTimeout += 1;
+            this.stateStore.applyWriteOutcome({
+              deviceId: dev.id,
+              address,
+              verified: false,
+              configGeneration: configGenAtQueue,
+              observationSeq: this.stateStore.nextObservationSeq(),
+            });
+            finishResolve({
+              status: 'observed_after_ack_timeout',
+              value,
+              requestedValue: value,
+              observedValue,
+              acknowledged: false,
+              verified: false,
+              executionUncertain: true,
+              failureReason: 'FC06 ACK timed out; requested value was later observed via FC03',
+              persistenceStatus: snapPersistence(),
+              deviceId: dev.id,
+              registerAddress: address,
+              transactionId: requestId,
+            });
+            return;
           }
-          finishResolve({ status: outcome, value });
+
+          if (observedValue !== null) {
+            // Case E: FC06 ACK timeout + mismatching FC03
+            this.metrics.writesMismatch += 1;
+            this.stateStore.applyWriteOutcome({
+              deviceId: dev.id,
+              address,
+              verified: false,
+              configGeneration: configGenAtQueue,
+              observationSeq: this.stateStore.nextObservationSeq(),
+            });
+            finishResolve({
+              status: 'mismatch_after_ack_timeout',
+              value,
+              requestedValue: value,
+              observedValue,
+              acknowledged: false,
+              verified: false,
+              executionUncertain: true,
+              failureReason: `FC06 ACK timed out and FC03 observed ${observedValue}`,
+              persistenceStatus: snapPersistence(),
+              deviceId: dev.id,
+              registerAddress: address,
+              transactionId: requestId,
+            });
+            return;
+          }
+
+          // Case F: FC06 ACK timeout + FC03 timeout
+          this.metrics.writesUncertain += 1;
+          this.stateStore.applyWriteOutcome({
+            deviceId: dev.id,
+            address,
+            verified: false,
+            configGeneration: configGenAtQueue,
+            observationSeq: this.stateStore.nextObservationSeq(),
+          });
+          finishResolve({
+            status: 'unknown',
+            value,
+            requestedValue: value,
+            observedValue: null,
+            acknowledged: false,
+            verified: false,
+            executionUncertain: true,
+            failureReason: readErr || 'Both FC06 ACK and FC03 verification timed out',
+            persistenceStatus: snapPersistence(),
+            deviceId: dev.id,
+            registerAddress: address,
+            transactionId: requestId,
+          });
         },
       };
 

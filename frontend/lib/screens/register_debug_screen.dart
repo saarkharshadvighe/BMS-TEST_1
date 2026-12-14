@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../services/realtime_service.dart';
+import '../utils/write_result_helper.dart';
 
 class _RegDef {
   final int address;
@@ -683,19 +684,19 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
               if (!formKey.currentState!.validate()) return;
               final newVal = int.parse(ctrl.text.trim());
               try {
-                await context.read<AuthProvider>().api.patch(
+                final res = await context.read<AuthProvider>().api.patch(
                   '/devices/${widget.deviceId}/registers/$address',
                   {'value': newVal},
                 );
                 if (ctx.mounted) Navigator.pop(ctx);
                 await _load(silent: true);
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Holding_Reg[$address] updated to $newVal'),
-                      duration: const Duration(seconds: 2),
-                    ),
+                  final summary = WriteResultSummary.fromApiResponse(
+                    res,
+                    address: address,
+                    value: newVal,
                   );
+                  ScaffoldMessenger.of(context).showSnackBar(summary.toSnackBar());
                 }
               } catch (e) {
                 if (ctx.mounted) {

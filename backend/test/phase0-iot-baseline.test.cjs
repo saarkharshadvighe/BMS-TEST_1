@@ -140,7 +140,7 @@ test('Phase 0 Baseline: FC03 read, FC06 write + read-back, multi-gateway isolati
   const w0 = performance.now();
   const wRes = await comm.writeRegister(devA, 251, 350, true);
   const fc06Ms = performance.now() - w0;
-  assert.equal(wRes.status, 'acked');
+  assert.equal(wRes.status, 'verified');
   assert.equal(slaveA.registers[251], 350);
   assert.equal(slaveB.registers[251], 0);
 
@@ -230,7 +230,7 @@ test('Phase 1 Resolved ISS-02: FC06 queued while FC03 is inFlight dispatches aut
   const wRes = await writePromise;
   const totalWriteMs = performance.now() - wStart;
 
-  assert.equal(wRes.status, 'acked');
+  assert.equal(wRes.status, 'verified');
   assert.equal(wRes.value, 123);
   assert.equal(slave.registers[251], 123);
   console.log(`[Phase 1 Metrics] Queued FC06+ReadBack after active FC03=${totalWriteMs.toFixed(1)}ms`);

@@ -148,7 +148,7 @@ test('Phase 1 Write Queue: FIFO ordering, overflow cap, post-timeout recovery, a
   );
 
   const results = await Promise.all([p0, p1, p2, p3]);
-  assert.ok(results.every((r) => r.status === 'acked'));
+  assert.ok(results.every((r) => r.status === 'verified'));
   assert.equal(slave.registers[251], 40, 'FIFO order preserved so last write wins');
 
   // FC06 queued during FC03 timeout executes after post-timeout guard
@@ -159,7 +159,7 @@ test('Phase 1 Write Queue: FIFO ordering, overflow cap, post-timeout recovery, a
   slave.offline = false;
   slave.delayMs = 5;
   const afterTimeoutRes = await queuedAfterTimeout;
-  assert.equal(afterTimeoutRes.status, 'acked');
+  assert.equal(afterTimeoutRes.status, 'verified');
   assert.equal(slave.registers[252], 777);
   comm.disconnect();
 });
