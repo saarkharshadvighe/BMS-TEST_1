@@ -101,6 +101,24 @@ export class MqttRateLimiter {
     return true;
   }
 
+  /**
+   * Returns exact milliseconds until 1 token is available for the given purpose,
+   * preventing busy-spin wakeup loops when rate capacity is exhausted.
+   */
+  msUntilNextToken(purpose: PublishPurpose = 'auto_poll'): number {
+    this.refill();
+    const globalWaitMs =
+      this.tokens >= 1 ? 0 : Math.ceil(((1 - this.tokens) / this.sustainedRps) * 1000);
+    if (purpose === 'diagnostic') {
+      const diagWaitMs =
+        this.diagTokens >= 1
+          ? 0
+          : Math.ceil(((1 - this.diagTokens) / this.diagnosticMaxRps) * 1000);
+      return Math.max(globalWaitMs, diagWaitMs);
+    }
+    return globalWaitMs;
+  }
+
   getSnapshot() {
     this.refill();
     return {

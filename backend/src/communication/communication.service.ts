@@ -43,6 +43,11 @@ import {
   MqttReconnectPolicy,
   PublishPurpose,
 } from './mqtt-rate-limiter';
+import { CommunicationLatencyMetrics } from './communication-latency-metrics';
+import {
+  canCoalescePendingRead,
+  isActuatorOrModeRegister,
+} from './register-read-planner';
 
 export interface ModbusPacketLog {
   id: number;
@@ -67,6 +72,13 @@ type TxState =
   | 'aborted'
   | 'uncertain';
 
+interface CoalescedReadWaiter {
+  startAddr: number;
+  qty: number;
+  resolve: (regs: number[]) => void;
+  reject: (err: Error) => void;
+}
+
 interface PendingTx {
   requestId: string;
   deviceId: string;
@@ -89,6 +101,7 @@ interface PendingTx {
   completionReason?: string;
   timer: NodeJS.Timeout | null;
   settled: boolean;
+  coalescedWaiters?: CoalescedReadWaiter[];
   resolve: (res: { registers?: number[]; writeValue?: number }) => void;
   reject: (err: Error) => void;
 }
@@ -173,6 +186,9 @@ export class CommunicationService
   // Centralized rate limiter & controlled reconnect policy
   readonly rateLimiter = new MqttRateLimiter();
   readonly reconnectPolicy = new MqttReconnectPolicy();
+  readonly latencyMetrics = new CommunicationLatencyMetrics();
+  private readonly lastWriteAtByDevice = new Map<string, number>();
+  private readonly maxCoalescedWaiters = 16;
   private readonly instanceClientId = `SAARK_PLATFORM_${hostname().replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'HOST'}_${process.pid}_${randomBytes(2).toString('hex')}`;
   private static activeEngine: CommunicationService | null = null;
 
@@ -292,6 +308,7 @@ export class CommunicationService
         trackedDevices: this.deviceStates.size,
         ...this.stateStore.getMetricsSummary(),
         rateLimiter: this.rateLimiter.getSnapshot(),
+        latency: this.latencyMetrics.getSummary(),
         diagSessionActive: Boolean(this.diagSession?.active),
         activeSubscriptions: this.gatewaySubRefCount.size,
       },
@@ -488,8 +505,18 @@ export class CommunicationService
 
     if (err) {
       tx.reject(err);
+      if (tx.coalescedWaiters) {
+        for (const w of tx.coalescedWaiters) w.reject(err);
+      }
     } else {
       tx.resolve(result ?? {});
+      if (tx.coalescedWaiters && tx.fc === 3) {
+        const allRegs = result?.registers ?? [];
+        for (const w of tx.coalescedWaiters) {
+          const offset = w.startAddr - tx.startAddr;
+          w.resolve(allRegs.slice(offset, offset + w.qty));
+        }
+      }
     }
 
     this.scheduleDispatch(bus);
@@ -530,6 +557,17 @@ export class CommunicationService
           bus.dispatchScheduled = false;
           this.scheduleDispatch(bus);
         }, 25);
+        return;
+      }
+
+      const tokenWaitMs = this.rateLimiter.msUntilNextToken('register_write');
+      if (tokenWaitMs > 0) {
+        bus.dispatchScheduled = true;
+        bus.dispatchTimer = setTimeout(() => {
+          bus.dispatchTimer = null;
+          bus.dispatchScheduled = false;
+          this.scheduleDispatch(bus);
+        }, Math.max(10, tokenWaitMs));
         return;
       }
 
@@ -1243,6 +1281,7 @@ export class CommunicationService
 
     bus.pollTimer = setTimeout(() => {
       bus.pollTimer = null;
+      this.latencyMetrics.schedulerWakeups += 1;
       void this.runBusPollTick(bus);
     }, delay);
   }
@@ -1260,6 +1299,12 @@ export class CommunicationService
     }
     if (this.globalInFlight >= this.maxGlobalInFlight) {
       this.scheduleBusWakeup(bus, 25);
+      return;
+    }
+
+    const tokenWaitMs = this.rateLimiter.msUntilNextToken('auto_poll');
+    if (tokenWaitMs > 0) {
+      this.scheduleBusWakeup(bus, Math.max(10, tokenWaitMs));
       return;
     }
 
@@ -1343,7 +1388,34 @@ export class CommunicationService
         throw new BadRequestException('RS485 bus in post-timeout recovery guard');
       }
     }
+    const slaveId = Number(dev.slaveAddress) || 1;
+    const epochAtStart = this.connectionEpoch;
+    const lastWriteAtMs = this.lastWriteAtByDevice.get(dev.id) ?? 0;
+
     if (bus.inFlight) {
+      if (
+        canCoalescePendingRead(bus.inFlight, {
+          deviceId: dev.id,
+          physicalBusKey,
+          slaveAddress: slaveId,
+          startAddr,
+          qty,
+          configGeneration: configGenAtStart,
+          connectionEpoch: epochAtStart,
+          createdAtMs: Date.now(),
+          lastWriteAtMs,
+        })
+      ) {
+        if (!bus.inFlight.coalescedWaiters) {
+          bus.inFlight.coalescedWaiters = [];
+        }
+        if (bus.inFlight.coalescedWaiters.length < this.maxCoalescedWaiters) {
+          this.latencyMetrics.coalescedReads += 1;
+          return new Promise<number[]>((resolve, reject) => {
+            bus.inFlight!.coalescedWaiters!.push({ startAddr, qty, resolve, reject });
+          });
+        }
+      }
       this.metrics.pollsSkippedInflight += 1;
       throw new BadRequestException('RS485 bus busy (in-flight request)');
     }
@@ -1356,14 +1428,13 @@ export class CommunicationService
     }
     bus.consecutiveWrites = 0;
 
-    const slaveId = Number(dev.slaveAddress) || 1;
     const wireStart = toModbusWireAddress(startAddr, this.wireMode);
     const frame = buildModbusRtuReadBytes(slaveId, 3, wireStart, qty);
     const topic = this.buildReqTopic(dev, topicDeviceId);
     this.recordEcho(topic, frame);
 
     const createdAtMs = Date.now();
-    const epochAtStart = this.connectionEpoch;
+    const monoStart = performance.now();
     const regs = await new Promise<number[]>((resolve, reject) => {
       const tx: PendingTx = {
         requestId: randomUUID(),
@@ -1451,8 +1522,10 @@ export class CommunicationService
     latestRt.lastSuccessAtMs = Date.now();
     latestRt.lastLatencyMs = Math.max(0, Date.now() - createdAtMs);
     this.metrics.pollsOk += 1;
+    this.latencyMetrics.fc03.record(performance.now() - monoStart);
 
     // Atomically merge only [startAddr..startAddr+qty-1] into authoritative DeviceStateStore
+    const mergeStart = performance.now();
     this.stateStore.initializeDeviceState(dev, configGenAtStart);
     this.stateStore.applyReadResponse({
       deviceId: dev.id,
@@ -1461,6 +1534,7 @@ export class CommunicationService
       configGeneration: configGenAtStart,
       observationSeq: this.stateStore.nextObservationSeq(),
     });
+    this.latencyMetrics.stateMerge.record(performance.now() - mergeStart);
     return regs;
   }
 
@@ -1706,6 +1780,8 @@ export class CommunicationService
           this.recordEcho(topic, frame);
 
           const createdAtMs = Date.now();
+          const writeMonoStart = performance.now();
+          this.lastWriteAtByDevice.set(dev.id, createdAtMs);
           const outcome = await new Promise<'acked' | 'unknown'>((resOutcome) => {
             const tx: PendingTx = {
               requestId,
@@ -1768,8 +1844,13 @@ export class CommunicationService
           });
 
           // Never blind retry FC06 on unknown: perform 1 bounded FC03 read-back verification
+          this.latencyMetrics.fc06Ack.record(performance.now() - writeMonoStart);
           this.stateStore.initializeDeviceState(dev, configGenAtQueue);
-          if (outcome === 'unknown' || verifyReadBack) {
+          const mustVerify =
+            outcome === 'unknown' ||
+            verifyReadBack ||
+            isActuatorOrModeRegister(address);
+          if (mustVerify) {
             try {
               const read = await this.readRegisters(dev, address, 1, {
                 isVerification: true,
@@ -1777,6 +1858,7 @@ export class CommunicationService
               });
               if (read[0] === value) {
                 this.metrics.writesOk += 1;
+                this.latencyMetrics.fc06Verified.record(performance.now() - writeMonoStart);
                 finishResolve({ status: 'acked', value });
                 return;
               }
@@ -1800,6 +1882,7 @@ export class CommunicationService
           }
           if (outcome === 'acked') {
             this.metrics.writesOk += 1;
+            this.latencyMetrics.fc06Verified.record(performance.now() - writeMonoStart);
           } else {
             this.metrics.writesUncertain += 1;
           }
