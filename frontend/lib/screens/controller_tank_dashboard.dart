@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../services/realtime_service.dart';
 import '../widgets/status_badge.dart';
 import 'tank_sensor_settings_screen.dart';
 import 'register_debug_screen.dart';
@@ -33,6 +34,8 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
   bool _loading = true;
   String? _error;
   Timer? _timer;
+  StreamSubscription<String>? _wsSub;
+  DateTime _lastWsRefresh = DateTime.fromMillisecondsSinceEpoch(0);
   Map<String, dynamic>? _selectedTankForSettings;
   bool _showRegisterDebug = false;
   int? _updatingSlot;
@@ -41,9 +44,27 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
   void initState() {
     super.initState();
     _load();
+    final token = context.read<AuthProvider>().token;
+    RealtimeService.instance.subscribeDevice(widget.deviceId, token: token);
+    _wsSub = RealtimeService.instance.onDeviceUpdate
+        .where((id) => id == widget.deviceId)
+        .listen((_) {
+      if (!mounted) return;
+      final now = DateTime.now();
+      if (now.difference(_lastWsRefresh).inMilliseconds < 250) return;
+      _lastWsRefresh = now;
+      _load(silent: true);
+    });
     _timer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (mounted && _data?['simulationMode'] == true) {
+      if (!mounted) return;
+      if (_data?['simulationMode'] == true) {
         _load(silent: true);
+      } else if (!RealtimeService.instance.isConnected) {
+        // Fallback REST refresh every ~15s only when WebSocket is offline
+        if (DateTime.now().difference(_lastWsRefresh).inSeconds >= 15) {
+          _lastWsRefresh = DateTime.now();
+          _load(silent: true);
+        }
       }
     });
   }
@@ -51,6 +72,8 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
   @override
   void dispose() {
     _timer?.cancel();
+    _wsSub?.cancel();
+    RealtimeService.instance.unsubscribeDevice(widget.deviceId);
     super.dispose();
   }
 

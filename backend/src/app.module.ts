@@ -32,6 +32,7 @@ import { DevicesModule } from './devices/devices.module';
 import { HierarchyModule } from './hierarchy/hierarchy.module';
 import { AuditLogsModule } from './audit-logs/audit-logs.module';
 import { CommunicationModule } from './communication/communication.module';
+import { RealtimeModule } from './realtime/realtime.module';
 import { SocietyOpsModule } from './society-ops/society-ops.module';
 import { StaffMember } from './society-ops/entities/staff-member.entity';
 import { SocietyProblem } from './society-ops/entities/society-problem.entity';
@@ -109,6 +110,7 @@ import { SeedService } from './database/seed.service';
     DevicesModule,
     HierarchyModule,
     CommunicationModule,
+    RealtimeModule,
     SocietyOpsModule,
     DistributorApplicationsModule,
     BuildersModule,

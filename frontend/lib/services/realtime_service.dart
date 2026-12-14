@@ -1,0 +1,309 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'package:flutter/foundation.dart';
+import '../core/constants.dart';
+import 'realtime_socket.dart';
+
+class DeviceRealtimeState {
+  final String deviceId;
+  int sessionEpoch;
+  int configGeneration;
+  int stateRevision;
+  int persistedRevision;
+  String availability;
+  String connectionStatus;
+  String? lastSuccessAt;
+  bool isStale;
+  List<int> registerValues;
+
+  DeviceRealtimeState({
+    required this.deviceId,
+    required this.sessionEpoch,
+    required this.configGeneration,
+    required this.stateRevision,
+    required this.persistedRevision,
+    required this.availability,
+    required this.connectionStatus,
+    required this.lastSuccessAt,
+    required this.isStale,
+    required this.registerValues,
+  });
+}
+
+class RealtimeService extends ChangeNotifier {
+  static final RealtimeService instance = RealtimeService._();
+  RealtimeService._();
+
+  RealtimeSocketChannel? _channel;
+  String? _token;
+  bool _authenticated = false;
+  bool _connecting = false;
+  bool _manualDisconnect = false;
+  int _reconnectAttempt = 0;
+  Timer? _reconnectTimer;
+  Timer? _pingTimer;
+  final _random = Random();
+
+  final Map<String, int> _deviceRefCounts = {};
+  final Map<String, int> _scopeRefCounts = {};
+  final Map<String, DeviceRealtimeState> _states = {};
+  final StreamController<String> _deviceUpdateController =
+      StreamController<String>.broadcast();
+
+  bool get isConnected => _channel != null && _authenticated;
+  Stream<String> get onDeviceUpdate => _deviceUpdateController.stream;
+
+  DeviceRealtimeState? getDeviceState(String deviceId) => _states[deviceId];
+
+  static String buildWebSocketUrl() {
+    final base = Uri.parse(AppConstants.apiBaseUrl);
+    final scheme = base.scheme == 'https' ? 'wss' : 'ws';
+    final pathPrefix = base.path.endsWith('/')
+        ? base.path.substring(0, base.path.length - 1)
+        : base.path;
+    return Uri(
+      scheme: scheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
+      path: '$pathPrefix/realtime',
+    ).toString();
+  }
+
+  void ensureConnected(String? token) {
+    if (token == null || token.isEmpty) return;
+    if (_token == token && (_channel != null || _connecting)) return;
+    if (_token != token) {
+      _closeSocketOnly();
+      _token = token;
+    }
+    _manualDisconnect = false;
+    _connect();
+  }
+
+  Future<void> _connect() async {
+    if (_connecting || _channel != null || _token == null || _manualDisconnect) {
+      return;
+    }
+    _connecting = true;
+    try {
+      final url = buildWebSocketUrl();
+      _channel = await connectRealtimeSocket(
+        url,
+        onOpen: () {
+          _connecting = false;
+          _authenticated = false;
+          if (_token != null) {
+            _sendJson({'type': 'auth', 'token': _token});
+          }
+        },
+        onMessage: _handleMessage,
+        onClose: (code, _) {
+          _connecting = false;
+          _authenticated = false;
+          _pingTimer?.cancel();
+          _pingTimer = null;
+          _channel = null;
+          notifyListeners();
+          // 4001 = auth rejected / expired -> do not spin reconnect
+          if (!_manualDisconnect && code != 4001) {
+            _scheduleReconnect();
+          }
+        },
+        onError: (_) {
+          _connecting = false;
+          _authenticated = false;
+          _channel = null;
+          if (!_manualDisconnect) {
+            _scheduleReconnect();
+          }
+        },
+      );
+    } catch (_) {
+      _connecting = false;
+      _channel = null;
+      if (!_manualDisconnect) {
+        _scheduleReconnect();
+      }
+    }
+  }
+
+  void _scheduleReconnect() {
+    if (_reconnectTimer != null || _manualDisconnect || _token == null) return;
+    final expMs = min(30000, 1000 * pow(2, min(_reconnectAttempt, 5)).toInt());
+    final jitter = _random.nextInt(500);
+    _reconnectAttempt++;
+    _reconnectTimer = Timer(Duration(milliseconds: expMs + jitter), () {
+      _reconnectTimer = null;
+      _connect();
+    });
+  }
+
+  void _sendJson(Map<String, dynamic> msg) {
+    _channel?.sendText(jsonEncode(msg));
+  }
+
+  void _handleMessage(String raw) {
+    try {
+      final msg = jsonDecode(raw) as Map<String, dynamic>;
+      final type = msg['type']?.toString();
+      if (type == 'auth:ack') {
+        _authenticated = true;
+        _reconnectAttempt = 0;
+        _pingTimer?.cancel();
+        _pingTimer = Timer.periodic(const Duration(seconds: 25), (_) {
+          _sendJson({'type': 'ping'});
+        });
+        for (final deviceId in _deviceRefCounts.keys) {
+          _sendJson({'type': 'device:subscribe', 'deviceId': deviceId});
+        }
+        for (final towerId in _scopeRefCounts.keys) {
+          _sendJson({'type': 'scope:subscribe', 'towerId': towerId});
+        }
+        notifyListeners();
+        return;
+      }
+
+      if (type == 'device:snapshot') {
+        final deviceId = msg['deviceId']?.toString();
+        if (deviceId == null) return;
+        final regsRaw = (msg['registerValues'] as List<dynamic>?) ?? const [];
+        final regs = regsRaw.map((e) => (e as num?)?.toInt() ?? 0).toList();
+        _states[deviceId] = DeviceRealtimeState(
+          deviceId: deviceId,
+          sessionEpoch: (msg['sessionEpoch'] as num?)?.toInt() ?? 0,
+          configGeneration: (msg['configGeneration'] as num?)?.toInt() ?? 0,
+          stateRevision: (msg['stateRevision'] as num?)?.toInt() ?? 0,
+          persistedRevision: (msg['persistedRevision'] as num?)?.toInt() ?? 0,
+          availability: msg['availability']?.toString() ?? 'unknown',
+          connectionStatus:
+              msg['connectionStatus']?.toString() ?? 'Not Connected',
+          lastSuccessAt: msg['lastSuccessAt']?.toString(),
+          isStale: msg['isStale'] == true,
+          registerValues: regs,
+        );
+        _deviceUpdateController.add(deviceId);
+        notifyListeners();
+        return;
+      }
+
+      if (type == 'device:delta') {
+        final deviceId = msg['deviceId']?.toString();
+        if (deviceId == null) return;
+        final current = _states[deviceId];
+        final nextEpoch = (msg['sessionEpoch'] as num?)?.toInt() ?? 0;
+        final nextGen = (msg['configGeneration'] as num?)?.toInt() ?? 0;
+        final baseRev = (msg['baseRevision'] as num?)?.toInt() ?? 0;
+        final nextRev = (msg['stateRevision'] as num?)?.toInt() ?? 0;
+
+        if (current == null ||
+            current.sessionEpoch != nextEpoch ||
+            current.configGeneration != nextGen ||
+            baseRev > current.stateRevision) {
+          _sendJson({'type': 'device:resync', 'deviceId': deviceId});
+          return;
+        }
+        if (nextRev <= current.stateRevision) return;
+
+        final changed = msg['changedRegisters'] as Map<String, dynamic>? ?? {};
+        changed.forEach((k, v) {
+          final addr = int.tryParse(k);
+          if (addr != null && addr >= 0) {
+            while (current.registerValues.length <= addr) {
+              current.registerValues.add(0);
+            }
+            current.registerValues[addr] = (v as num?)?.toInt() ?? 0;
+          }
+        });
+        current.stateRevision = nextRev;
+        current.persistedRevision =
+            (msg['persistedRevision'] as num?)?.toInt() ??
+                current.persistedRevision;
+        current.availability =
+            msg['availability']?.toString() ?? current.availability;
+        current.connectionStatus =
+            current.availability == 'online' ? 'Connected' : 'Not Connected';
+        current.lastSuccessAt =
+            msg['observationAt']?.toString() ?? current.lastSuccessAt;
+        current.isStale = false;
+        _deviceUpdateController.add(deviceId);
+        notifyListeners();
+        return;
+      }
+
+      if (type == 'device:resync_required') {
+        final deviceId = msg['deviceId']?.toString();
+        if (deviceId != null) {
+          _sendJson({'type': 'device:resync', 'deviceId': deviceId});
+        }
+      }
+    } catch (_) {}
+  }
+
+  void subscribeDevice(String deviceId, {String? token}) {
+    if (token != null && token.isNotEmpty) {
+      ensureConnected(token);
+    }
+    final count = (_deviceRefCounts[deviceId] ?? 0) + 1;
+    _deviceRefCounts[deviceId] = count;
+    if (count == 1 && isConnected) {
+      _sendJson({'type': 'device:subscribe', 'deviceId': deviceId});
+    }
+  }
+
+  void unsubscribeDevice(String deviceId) {
+    final count = _deviceRefCounts[deviceId] ?? 0;
+    if (count <= 1) {
+      _deviceRefCounts.remove(deviceId);
+      if (isConnected) {
+        _sendJson({'type': 'device:unsubscribe', 'deviceId': deviceId});
+      }
+    } else {
+      _deviceRefCounts[deviceId] = count - 1;
+    }
+  }
+
+  void subscribeScope(String towerId, {String? token}) {
+    if (token != null && token.isNotEmpty) {
+      ensureConnected(token);
+    }
+    final count = (_scopeRefCounts[towerId] ?? 0) + 1;
+    _scopeRefCounts[towerId] = count;
+    if (count == 1 && isConnected) {
+      _sendJson({'type': 'scope:subscribe', 'towerId': towerId});
+    }
+  }
+
+  void unsubscribeScope(String towerId) {
+    final count = _scopeRefCounts[towerId] ?? 0;
+    if (count <= 1) {
+      _scopeRefCounts.remove(towerId);
+      if (isConnected) {
+        _sendJson({'type': 'scope:unsubscribe', 'towerId': towerId});
+      }
+    } else {
+      _scopeRefCounts[towerId] = count - 1;
+    }
+  }
+
+  void _closeSocketOnly() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _pingTimer?.cancel();
+    _pingTimer = null;
+    _authenticated = false;
+    _connecting = false;
+    _channel?.close();
+    _channel = null;
+  }
+
+  void disconnect() {
+    _manualDisconnect = true;
+    _token = null;
+    _deviceRefCounts.clear();
+    _scopeRefCounts.clear();
+    _states.clear();
+    _closeSocketOnly();
+    notifyListeners();
+  }
+}

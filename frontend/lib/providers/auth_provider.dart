@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../core/api_client.dart';
+import '../services/realtime_service.dart';
 
 class WorkspaceSelectionRequired implements Exception {
   final List<dynamic> assignments;
@@ -164,6 +165,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    RealtimeService.instance.disconnect();
     _token = null;
     _user = null;
     _workspace = null;

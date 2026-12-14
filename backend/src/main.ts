@@ -34,6 +34,9 @@ async function bootstrap() {
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api/docs', app, document);
 
+  const { RealtimeService } = await import('./realtime/realtime.service');
+  app.get(RealtimeService).attachToHttpServer(app.getHttpServer());
+
   const port = process.env.PORT || 3000;
   await app.listen(port);
   console.log(`SAARK BMS Backend running on http://localhost:${port}`);

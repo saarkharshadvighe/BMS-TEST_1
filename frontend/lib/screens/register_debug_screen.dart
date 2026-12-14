@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../services/realtime_service.dart';
 
 class _RegDef {
   final int address;
@@ -153,13 +154,32 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   Timer? _timer;
   String? _updatedAt;
+  StreamSubscription<String>? _wsSub;
 
   @override
   void initState() {
     super.initState();
     _load();
+    final token = context.read<AuthProvider>().token;
+    RealtimeService.instance.subscribeDevice(widget.deviceId, token: token);
+    _wsSub = RealtimeService.instance.onDeviceUpdate
+        .where((id) => id == widget.deviceId)
+        .listen((_) {
+      if (!mounted || !_autoRefresh) return;
+      final st = RealtimeService.instance.getDeviceState(widget.deviceId);
+      if (st == null || st.registerValues.isEmpty) return;
+      final next = List<int>.generate(
+        1000,
+        (i) => i < st.registerValues.length ? st.registerValues[i] : 0,
+      );
+      setState(() {
+        _prevRegisters = _registers;
+        _registers = next;
+        if (st.lastSuccessAt != null) _updatedAt = st.lastSuccessAt;
+      });
+    });
     _timer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (mounted && _autoRefresh) {
+      if (mounted && _autoRefresh && !RealtimeService.instance.isConnected) {
         _load(silent: true);
       }
     });
@@ -168,6 +188,8 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _wsSub?.cancel();
+    RealtimeService.instance.unsubscribeDevice(widget.deviceId);
     _searchCtrl.dispose();
     super.dispose();
   }

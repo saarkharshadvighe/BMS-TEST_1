@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../services/realtime_service.dart';
 import 'controller_tank_dashboard.dart';
 
 class TowerTankViewerScreen extends StatefulWidget {
@@ -21,13 +22,29 @@ class _TowerTankViewerScreenState extends State<TowerTankViewerScreen> {
   String? _error;
   List<Map<String, dynamic>> _tanks = [];
   Timer? _timer;
+  StreamSubscription<String>? _wsSub;
+  DateTime _lastWsRefresh = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
     super.initState();
     _load();
+    final token = context.read<AuthProvider>().token;
+    RealtimeService.instance.subscribeScope(widget.towerId, token: token);
+    _wsSub = RealtimeService.instance.onDeviceUpdate.listen((_) {
+      if (!mounted) return;
+      final now = DateTime.now();
+      if (now.difference(_lastWsRefresh).inMilliseconds < 300) return;
+      _lastWsRefresh = now;
+      _load(silent: true);
+    });
     _timer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (mounted && _simulationMode) {
+      if (!mounted) return;
+      if (_simulationMode) {
+        _load(silent: true);
+      } else if (!RealtimeService.instance.isConnected &&
+          DateTime.now().difference(_lastWsRefresh).inSeconds >= 15) {
+        _lastWsRefresh = DateTime.now();
         _load(silent: true);
       }
     });
@@ -36,6 +53,8 @@ class _TowerTankViewerScreenState extends State<TowerTankViewerScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _wsSub?.cancel();
+    RealtimeService.instance.unsubscribeScope(widget.towerId);
     super.dispose();
   }
 

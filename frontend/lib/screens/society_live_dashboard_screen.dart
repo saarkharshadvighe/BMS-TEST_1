@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../services/realtime_service.dart';
 
 class SocietyLiveDashboardScreen extends StatefulWidget {
   final String? societyId;
@@ -24,13 +25,30 @@ class _SocietyLiveDashboardScreenState
   bool _loading = true;
   String? _error;
   Timer? _timer;
+  StreamSubscription<String>? _wsSub;
+  DateTime _lastWsRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+  final Set<String> _subscribedDevices = {};
 
   @override
   void initState() {
     super.initState();
     _load();
+    final token = context.read<AuthProvider>().token;
+    RealtimeService.instance.ensureConnected(token);
+    _wsSub = RealtimeService.instance.onDeviceUpdate.listen((deviceId) {
+      if (!mounted || !_subscribedDevices.contains(deviceId)) return;
+      final now = DateTime.now();
+      if (now.difference(_lastWsRefresh).inMilliseconds < 300) return;
+      _lastWsRefresh = now;
+      _load(silent: true);
+    });
     _timer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (mounted && _data?['simulationMode'] == true) {
+      if (!mounted) return;
+      if (_data?['simulationMode'] == true) {
+        _load(silent: true);
+      } else if (!RealtimeService.instance.isConnected &&
+          DateTime.now().difference(_lastWsRefresh).inSeconds >= 15) {
+        _lastWsRefresh = DateTime.now();
         _load(silent: true);
       }
     });
@@ -39,6 +57,11 @@ class _SocietyLiveDashboardScreenState
   @override
   void dispose() {
     _timer?.cancel();
+    _wsSub?.cancel();
+    for (final id in _subscribedDevices) {
+      RealtimeService.instance.unsubscribeDevice(id);
+    }
+    _subscribedDevices.clear();
     super.dispose();
   }
 
@@ -54,6 +77,16 @@ class _SocietyLiveDashboardScreenState
       final q = widget.societyId != null ? '?societyId=${widget.societyId}' : '';
       final res = await api.get('/society-ops/dashboard$q');
       if (!mounted) return;
+      final token = context.read<AuthProvider>().token;
+      final tanks = (res['tanks'] as List<dynamic>?) ?? const [];
+      for (final t in tanks) {
+        if (t is Map && t['deviceId'] != null) {
+          final id = t['deviceId'].toString();
+          if (_subscribedDevices.add(id)) {
+            RealtimeService.instance.subscribeDevice(id, token: token);
+          }
+        }
+      }
       setState(() {
         _data = Map<String, dynamic>.from(res);
         _loading = false;
