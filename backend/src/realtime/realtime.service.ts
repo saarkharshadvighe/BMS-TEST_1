@@ -61,6 +61,11 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
   private unsubStateChange: (() => void) | null = null;
   private expirySweepTimer: NodeJS.Timeout | null = null;
   private clientSeq = 0;
+  private snapshotsSent = 0;
+  private deltasSent = 0;
+  private resyncsRequested = 0;
+  private backpressureDrops = 0;
+  private authRejections = 0;
 
   constructor(
     private readonly communicationService: CommunicationService,
@@ -229,6 +234,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     if (msg.type === 'auth') {
       const ok = await this.authenticateClient(client, String(msg.token || ''));
       if (!ok) {
+        this.authRejections += 1;
         this.sendJson(client, { type: 'subscription:error', error: 'Invalid or expired token' });
         this.closeClient(client, 4001, 'Unauthorized');
       }
@@ -317,6 +323,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
         persistenceError: snap.persistenceError,
       };
       this.sendJson(client, { type: 'device:snapshot', ...payload });
+      this.snapshotsSent += 1;
       return true;
     } catch (err: any) {
       this.sendJson(client, {
@@ -406,9 +413,11 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       }
       if (client.socket.writableLength > this.maxSocketBufferBytes) {
         client.droppedDeltas += 1;
+        this.backpressureDrops += 1;
         if (client.droppedDeltas >= this.maxDroppedBeforeDisconnect) {
           this.closeClient(client, 1008, 'Slow client backpressure');
         } else if (client.droppedDeltas === 1) {
+          this.resyncsRequested += 1;
           this.sendJson(client, { type: 'device:resync_required', deviceId });
         }
         continue;
@@ -416,6 +425,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       client.droppedDeltas = 0;
       if (client.socket.writable) {
         client.socket.write(encoded);
+        this.deltasSent += 1;
       }
     }
   }
@@ -517,6 +527,11 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       connectedClients: this.clients.size,
       activeDeviceRooms: this.deviceRooms.size,
       pendingDeltaBatches: this.pendingBatches.size,
+      snapshotsSent: this.snapshotsSent,
+      deltasSent: this.deltasSent,
+      resyncsRequested: this.resyncsRequested,
+      backpressureDrops: this.backpressureDrops,
+      authRejections: this.authRejections,
     };
   }
 }
