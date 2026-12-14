@@ -121,7 +121,29 @@ export class CommunicationService
     private readonly deviceRepo: Repository<Device>,
   ) {}
 
+  private isTestIsolationMode(): boolean {
+    return (
+      process.env.NODE_ENV === 'test' ||
+      process.env.MQTT_TEST_ISOLATED === 'true' ||
+      Boolean(process.env.JEST_WORKER_ID)
+    );
+  }
+
+  private assertTestBrokerSafe(host: string) {
+    if (!this.isTestIsolationMode()) return;
+    const normalized = (host || '').trim().toLowerCase();
+    const allowedLocal = ['localhost', '127.0.0.1', '::1', 'emqx', 'mock'];
+    if (!allowedLocal.includes(normalized) || normalized.includes('saark.in')) {
+      throw new BadRequestException(
+        `Blocked production/external MQTT broker "${host}" in test isolation mode`,
+      );
+    }
+  }
+
   async onModuleInit() {
+    if (this.isTestIsolationMode()) {
+      return;
+    }
     if (process.env.MQTT_AUTO_CONNECT === 'true') {
       await this.connect().catch((e) =>
         this.logger.warn(`Auto-connect skipped/failed: ${e.message}`),
@@ -367,9 +389,12 @@ export class CommunicationService
     this.recentSentReqKeys.set(key, Date.now() + 30000);
   }
 
-  async connect() {
+  async connect(customClientFactory?: (url: string, opts: mqtt.IClientOptions) => MqttClient) {
     const settings = await this.getBrokerSettings();
-    const host = process.env.MQTT_HOST || settings.mqttHost;
+    const host = this.isTestIsolationMode()
+      ? process.env.MQTT_HOST || '127.0.0.1'
+      : process.env.MQTT_HOST || settings.mqttHost;
+    this.assertTestBrokerSafe(host);
     const port = Number(process.env.MQTT_PORT || settings.mqttPort);
     const useTls = process.env.MQTT_TLS === 'true';
     const username = process.env.MQTT_USERNAME || undefined;
@@ -381,7 +406,7 @@ export class CommunicationService
     const url = `${useTls ? 'mqtts' : 'mqtt'}://${host}:${port}`;
     this.logger.log(`Connecting MQTT 3.1.1 client to ${url} (clientId=${settings.clientId})`);
 
-    this.client = mqtt.connect(url, {
+    const opts: mqtt.IClientOptions = {
       clientId: settings.clientId || `SAARK_PLATFORM_${Date.now().toString(16)}`,
       protocolVersion: 4,
       keepalive: settings.keepAliveSeconds || 60,
@@ -391,7 +416,10 @@ export class CommunicationService
       queueQoSZero: false,
       username,
       password,
-    });
+    };
+    this.client = customClientFactory
+      ? customClientFactory(url, opts)
+      : mqtt.connect(url, opts);
 
     this.client.on('connect', () => {
       this.mqttConnected = true;
@@ -932,6 +960,9 @@ export class CommunicationService
       );
     }
 
+    if (dto.mqttHost !== undefined) {
+      this.assertTestBrokerSafe(dto.mqttHost);
+    }
     current.mqttHost =
       dto.mqttHost !== undefined && dto.mqttHost.trim().length > 0
         ? dto.mqttHost.trim()

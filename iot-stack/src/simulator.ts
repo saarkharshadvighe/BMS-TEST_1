@@ -4,6 +4,9 @@ import { computeModbusCrc16 } from './modbus-raw';
 
 const SIM_DEVICES = Number(process.env.SIM_DEVICES || 50);
 const MQTT_HOST = process.env.MQTT_HOST || 'emqx';
+if (MQTT_HOST.toLowerCase().includes('saark.in')) {
+  throw new Error(`Refusing to run simulator against production broker: ${MQTT_HOST}`);
+}
 const MQTT_PORT = Number(process.env.MQTT_PORT || 1883);
 const PG_URL =
   process.env.DATABASE_URL ||

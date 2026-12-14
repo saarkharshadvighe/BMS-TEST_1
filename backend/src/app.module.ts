@@ -48,7 +48,17 @@ import { SeedService } from './database/seed.service';
   imports: [
     TypeOrmModule.forRoot({
       type: 'sqlite',
-      database: process.env.SQLITE_DB_PATH || 'saark_bms.sqlite',
+      database: (() => {
+        const isTest =
+          process.env.NODE_ENV === 'test' ||
+          process.env.MQTT_TEST_ISOLATED === 'true' ||
+          Boolean(process.env.JEST_WORKER_ID);
+        const dbPath = process.env.SQLITE_DB_PATH || 'saark_bms.sqlite';
+        if (isTest && (dbPath === 'saark_bms.sqlite' || dbPath.endsWith('/saark_bms.sqlite') || dbPath.endsWith('\\saark_bms.sqlite'))) {
+          throw new Error('Blocked production SQLite database in test isolation mode; set SQLITE_DB_PATH=:memory: or a temp path');
+        }
+        return dbPath;
+      })(),
       entities: [
         Distributor,
         Organisation,
