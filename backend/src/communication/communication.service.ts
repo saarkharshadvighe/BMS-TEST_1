@@ -1690,6 +1690,10 @@ export class CommunicationService
 
     const nowMs = Date.now();
     const busDevices = this.getBusDevices(bus.physicalBusKey);
+    if (busDevices.length === 0 && !bus.inFlight && bus.writeQueue.length === 0) {
+      this.cleanupStaleBusMapping(bus.physicalBusKey, bus.topicDeviceId, '');
+      return;
+    }
     const due = selectNextDueDevice(busDevices, nowMs, bus.lastPolledDeviceId);
     if (!due) {
       this.scheduleBusWakeup(bus);
