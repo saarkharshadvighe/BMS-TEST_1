@@ -1,0 +1,160 @@
+export type WireAddressingMode = 'zero-based' | 'one-based';
+
+export function toModbusWireAddress(
+  holdingRegIndex: number,
+  mode: WireAddressingMode = 'zero-based',
+): number {
+  if (mode === 'one-based') {
+    return Math.max(0, holdingRegIndex - 1);
+  }
+  return holdingRegIndex;
+}
+
+export function computeModbusCrc16(bytes: Uint8Array | number[]): number {
+  let crc = 0xffff;
+  for (let idx = 0; idx < bytes.length; idx++) {
+    crc ^= bytes[idx] & 0xff;
+    for (let i = 0; i < 8; i++) {
+      if ((crc & 0x0001) !== 0) {
+        crc = (crc >> 1) ^ 0xa001;
+      } else {
+        crc = crc >> 1;
+      }
+    }
+  }
+  return crc & 0xffff;
+}
+
+export function buildModbusRtuReadBytes(
+  slaveId: number,
+  functionCode: 3 | 4,
+  startAddress: number,
+  quantity: number,
+): Buffer {
+  const frame = [
+    slaveId & 0xff,
+    functionCode & 0xff,
+    (startAddress >> 8) & 0xff,
+    startAddress & 0xff,
+    (quantity >> 8) & 0xff,
+    quantity & 0xff,
+  ];
+  const crc = computeModbusCrc16(frame);
+  frame.push(crc & 0xff, (crc >> 8) & 0xff);
+  return Buffer.from(frame);
+}
+
+export function buildModbusRtuWriteSingleBytes(
+  slaveId: number,
+  registerAddress: number,
+  value: number,
+): Buffer {
+  const frame = [
+    slaveId & 0xff,
+    0x06,
+    (registerAddress >> 8) & 0xff,
+    registerAddress & 0xff,
+    (value >> 8) & 0xff,
+    value & 0xff,
+  ];
+  const crc = computeModbusCrc16(frame);
+  frame.push(crc & 0xff, (crc >> 8) & 0xff);
+  return Buffer.from(frame);
+}
+
+export function computeRs485WireTimeMs(
+  reqBytes: number,
+  resBytes: number,
+  baudrate: number,
+  dataBits = 8,
+  parity = 0,
+  stopBits = 1,
+): number {
+  const parityBits = parity === 0 ? 0 : 1;
+  const bitsPerByte = 1 + dataBits + parityBits + stopBits;
+  return ((reqBytes + resBytes) * bitsPerByte * 1000) / Math.max(300, baudrate);
+}
+
+export interface DecodedModbusResponse {
+  valid: boolean;
+  slaveId: number;
+  functionCode: number;
+  isException?: boolean;
+  exceptionCode?: number;
+  registers?: number[];
+  writeAddress?: number;
+  writeValue?: number;
+  error?: string;
+}
+
+export function decodeModbusRtuResponse(bytes: Uint8Array): DecodedModbusResponse {
+  if (bytes.length < 5) {
+    return { valid: false, slaveId: 0, functionCode: 0, error: 'Frame too short' };
+  }
+  const expectedCrc = computeModbusCrc16(bytes.subarray(0, bytes.length - 2));
+  const actualCrc = bytes[bytes.length - 2] | (bytes[bytes.length - 1] << 8);
+  if (expectedCrc !== actualCrc) {
+    return { valid: false, slaveId: bytes[0], functionCode: bytes[1], error: 'CRC mismatch' };
+  }
+
+  const slaveId = bytes[0];
+  const fc = bytes[1];
+
+  if ((fc & 0x80) !== 0) {
+    return {
+      valid: true,
+      slaveId,
+      functionCode: fc & 0x7f,
+      isException: true,
+      exceptionCode: bytes[2],
+    };
+  }
+
+  if (fc === 0x03 || fc === 0x04) {
+    const byteCount = bytes[2];
+    if (bytes.length < 3 + byteCount + 2 || byteCount % 2 !== 0) {
+      return { valid: false, slaveId, functionCode: fc, error: 'Invalid FC03 byte count' };
+    }
+    const registers: number[] = [];
+    for (let i = 0; i < byteCount; i += 2) {
+      registers.push((bytes[3 + i] << 8) | bytes[3 + i + 1]);
+    }
+    return { valid: true, slaveId, functionCode: fc, registers };
+  }
+
+  if (fc === 0x06 && bytes.length >= 8) {
+    const writeAddress = (bytes[2] << 8) | bytes[3];
+    const writeValue = (bytes[4] << 8) | bytes[5];
+    return { valid: true, slaveId, functionCode: fc, writeAddress, writeValue };
+  }
+
+  return { valid: true, slaveId, functionCode: fc };
+}
+
+export interface ExpectedModbusTransaction {
+  slaveId: number;
+  functionCode: 3 | 4 | 6;
+  quantityOrValue: number;
+  expectedWriteAddress?: number;
+}
+
+export function matchModbusResponse(
+  topicSlaveId: number,
+  decoded: DecodedModbusResponse,
+  tx: ExpectedModbusTransaction,
+): boolean {
+  if (!decoded.valid) return false;
+  if (topicSlaveId !== tx.slaveId || decoded.slaveId !== tx.slaveId) return false;
+  if (decoded.functionCode !== tx.functionCode) return false;
+  if (decoded.isException) return true;
+  if (tx.functionCode === 3 || tx.functionCode === 4) {
+    return Boolean(decoded.registers && decoded.registers.length === tx.quantityOrValue);
+  }
+  if (tx.functionCode === 6) {
+    return (
+      decoded.writeAddress !== undefined &&
+      decoded.writeAddress === tx.expectedWriteAddress
+    );
+  }
+  return false;
+}

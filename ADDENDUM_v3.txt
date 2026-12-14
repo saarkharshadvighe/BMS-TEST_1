@@ -1,0 +1,164 @@
+================================================================================
+SAARK BMS - PHASE A: ARCHITECTURE ADDENDUM v3
+Generated: 2026-12-08
+Supplements: ARCHITECTURE_PROPOSAL_v2.txt (no rewrite; Phase A only, no code)
+================================================================================
+
+LEGEND: FACT (file:line / URL) | INFERENCE | ASSUMPTION | UNVERIFIED
+
+--------------------------------------------------------------------------------
+1. SEPARATE TIMEOUTS, QOS 0 POLL LOSS & OWNERSHIP TIMING TABLE
+--------------------------------------------------------------------------------
+[FACT] System 1 uses a single 8000ms timeout for all Modbus requests
+(`D:\clint side\SYSTEM_AUDIT.txt:160`).
+[UNVERIFIED] Real ESP32 MQTT-to-RS485 turnaround time is UNVERIFIED; RS485
+wire time for 79 regs @ 9600 bps is ~196ms [INFERENCE].
+
+- Poll Timeout (`pollTimeoutMs`): Derived as `wireTimeMs + measuredRttMarginMs`,
+  target `2500ms` (2-3s range) [ASSUMPTION, pending 1-device measurement].
+  Shorter poll timeout prevents slow/offline devices from stalling writes.
+- Write Timeout (`writeTimeoutMs`): `5000ms` [ASSUMPTION] (allows 1 FC06
+  transaction + optional EEPROM/relay actuation latency + QoS 1 PUBACK).
+- QoS 0 Poll Loss Handling: [INFERENCE] Under QoS 0, lost `FC03` REQ/RES is NOT
+  retried within the same tick; the slot times out at `pollTimeoutMs`,
+  increments `iot_poll_timeouts_total`, feeds the offline circuit breaker
+  (3 consecutive misses -> backoff), and the next scheduled poll replaces it.
+- Takeover Quiet Period: `quietPeriodMs = max(pollTimeoutMs, writeTimeoutMs) +
+  clockSkewMarginMs` so any in-flight RS485 frame from a crashed previous owner
+  completes/times out on the bus before the new owner publishes `REQ` [INFERENCE].
+
+Timing Table (all values [ASSUMPTION] until measured on hardware):
+| Parameter | Value | Formula / Justification |
+|---|---|---|
+| `pollTimeoutMs` | 2,500 ms | wireTime (~196ms) + margin [ASSUMPTION] |
+| `writeTimeoutMs` | 5,000 ms | FC06 RTT + controller write margin [ASSUMPTION] |
+| `leaseTtlMs` | 15,000 ms | Redis `SET NX PX 15000` [redis.io] |
+| `renewIntervalMs` | 4,000 ms | <= 1/3 of `leaseTtlMs` (allows 2 missed renews) |
+| `publishSafetyMarginMs` | 6,000 ms | `max(poll, write) + 1000ms`; refuse `publish` if `leaseExpiresAt - now < 6000ms` |
+| `quietPeriodMs` | 6,000 ms | `max(pollTimeoutMs, writeTimeoutMs) + 1000ms` |
+| `worstCaseFailoverMs` | 21,000 ms | `leaseTtlMs (15s) + quietPeriodMs (6s)` (graceful handoff = 0ms quiet) |
+
+--------------------------------------------------------------------------------
+2. FC06 DUPLICATE DELIVERY (QOS 1) & WRITE STATE MACHINE
+--------------------------------------------------------------------------------
+[FACT] MQTT QoS 1 guarantees at-least-once delivery (`PUBACK` retry on reconnect/
+loss), meaning duplicates are possible (`D:\clint side\SYSTEM_AUDIT.txt:108,352`).
+- Worker sessions use `clean: true` + `disableAutoRetry` on `mqtt.js` publish
+  after `writeTimeoutMs` so the broker/client does NOT replay stale FC06 frames
+  minutes later [INFERENCE].
+- Write State Machine (tracked in Redis/DB `device_writes` by `correlationId`):
+  `queued` -> `sent` -> `acked` (valid FC06 RES)
+                     -> `unknown` (publish succeeded or timed out at `writeTimeoutMs`
+                        with no RES: write MAY have reached the device!)
+                     -> `failed` (local validation/lease/publish error before wire)
+                     -> `expired` (`expiresAt` passed in queue before `sent`)
+- **No Blind Retry**: NEVER automatically re-publish FC06 from `unknown`!
+- **Read-Back for `unknown`**: On `unknown`, worker immediately issues 1 `FC03`
+  read of that register address: if device value == target, transition to `acked`
+  (write-through + notify UI); if != target, report `unknown/unconfirmed` to API
+  so operator decides whether to re-issue.
+- **Non-Idempotent Registers**: Registers like `RELAY_ON_OFF_CMD_{s}` (if
+  firmware implements toggle vs level), `DO_MOTOR_ON`/`OFF` (`376/375`),
+  `Communication_Auto_Rebbot` (`346`), `default_setting` (`345`)
+  [`register_debug_screen.dart:43,69-70,79-80`]: NEVER auto-retry on `unknown`,
+  require explicit `verifyReadBack` where readable, and enforce a per-device
+  cooldown (e.g. `2000ms` between writes to the same register) [INFERENCE].
+
+--------------------------------------------------------------------------------
+3. REDIS FAILURE BEHAVIOR & REDIS-KILL TEST
+--------------------------------------------------------------------------------
+[FACT] Redis holds ownership leases, worker command queues, and hot state
+(`ARCHITECTURE_PROPOSAL_v2.txt` Sec 2, 5, 6).
+- **Workers when Redis is down/slow**:
+  1) Lease renewal fails or Redis ping latency > `1000ms` -> local `leaseExpiresAt`
+     stops advancing.
+  2) **Safe Default**: Within `publishSafetyMarginMs`, `leaseExpiresAt - now <
+     margin` triggers **STOP PUBLISHING `REQ`** immediately (no split-brain
+     polling!), pause all polling timers, and drop/fail incoming write ACKs.
+  3) Keep MQTT connection alive (passive) or pause timers cleanly until Redis
+     recovers, then re-acquire leases with `quietPeriodMs`.
+- **API & Clients when Redis is down/slow**:
+  * API falls back to PostgreSQL `device_register_state` for read-only views
+    (tagged `stale: true`), rejects `FC06` writes with `503 Service Unavailable`
+    (cannot safely route to owner without lease), and Socket.IO emits
+    `system:degraded` to UI clients.
+- **Phase D Addition — Redis-Kill Test**:
+  * Kill Redis container mid-load (`docker kill redis`), verify all workers halt
+    `MODBUS/REQ` within `leaseTtlMs` (`0` duplicate polls, `0` RS485 writes),
+    restart Redis, verify clean re-election and recovery.
+
+--------------------------------------------------------------------------------
+4. COMMAND ROUTING CRASH CASES & IDEMPOTENCY
+--------------------------------------------------------------------------------
+- **Case A: Worker dies after popping command (`queued` / `sent`)**:
+  * Command is stored in Redis `cmd:inflight:{correlationId}` with `expiresAt`.
+  * If worker dies before `acked`, API `cmd:ack` wait times out; if status is
+    `queued` (never `sent`), API can re-enqueue once to the new owner (if
+    `now < expiresAt`). If `sent` (or uncertain), mark `unknown` and let the
+    new owner perform 1 `FC03` read-back after `quietPeriodMs`.
+- **Case B: API times out while write may have been applied**:
+  * API returns `504` / `202 Accepted (status: unknown)` with `correlationId`.
+  * Worker still completes `FC06` RES -> updates `dev:reg:{deviceId}`, pushes
+    Socket.IO delta to UI, and updates `cmd:status:{correlationId}` to `acked`.
+- **Idempotency Semantics**:
+  * Client sends `Idempotency-Key` header on write. Redis `SET idem:{deviceId}:{key}
+    {correlationId} NX PX 60000` deduplicates retries: duplicate HTTP requests
+    return the **existing `correlationId` and current state** (`queued`/`sent`/
+    `acked`/`unknown`), NEVER issuing a second `FC06` on the RS485 bus.
+
+--------------------------------------------------------------------------------
+5. POLL SCHEDULING WITH VIEWER-DRIVEN FAST POLLING
+--------------------------------------------------------------------------------
+- **Per-Device Priority & Interleave**:
+  * Single-flight queue per `DEVICE_ID`: `1) FC06 Writes` > `2) Viewer-Driven
+    Register-Bank Slice` > `3) Hot Tank Telemetry (150..228)` > `4) Cold Settings`.
+  * When `viewers:{deviceId} > 0`, interleave **1:1** or **2:1** (at most 1-2
+    100-reg bank slices per hot telemetry poll) so tank levels never starve
+    while `RegisterDebugScreen` is open, and never send >1 frame at once on bus.
+- **Per-Device & Global Caps**:
+  * Per-device fast-poll interval >= `max(500ms, minRs485IntervalMs)` [ASSUMPTION,
+    bounded by wire time].
+  * Global fast-poll cap across cluster: e.g. max `10` simultaneously
+    fast-polled devices (`ZSET fast_poll:active` in Redis) and global `REQ/s`
+    token bucket, preventing 50 open debug tabs from saturating the broker.
+
+--------------------------------------------------------------------------------
+6. OFFLINE WRITE POLICY & REGISTER CLASSIFICATION
+--------------------------------------------------------------------------------
+Recommendation: **Reject-with-error (`409 Conflict`)** for all control, motor,
+and comm/system registers; **expiry-based `pending_writes` queue** (e.g. 24h
+TTL, latest-wins per `(deviceId, address)`) ONLY for non-critical tank/sensor
+geometry & threshold settings.
+
+Register Classification (addresses from `register_debug_screen.dart:15-96`,
+`devices.service.ts:100-121`):
+- **READ-ONLY (Never Writable)**:
+  * `28..31` (`DIN_1..4`), `32..35` (`RL_1..4` status), `36..39` (`AIN1..4`),
+    `101..104` (`SENSOR_mA_VALUE1..4`), `151..228` offsets `+0..+5, +7`
+    (`SENSOR_VALUE1`, `FAULT`, `CONNECT`, `Distance`, `Water_level_CM/PCT`,
+    `RELAY_ON_OFF_STATUS`), `378`, `380..382`. `[FACT]`
+- **CONTROL / SYSTEM (Reject with `409` if Offline — NEVER Queue Offline)**:
+  * `157,167,177,187,197,207,217,227` (`RELAY_ON_OFF_CMD_1..8`) — **[UNVERIFIED:
+    157 marked `verified: false` in `D:\clint side\SYSTEM_AUDIT.txt:306`]**.
+  * `375` (`DO_MOTOR_OFF`), `376` (`DO_MOTOR_ON`), `377` (`DO_MOTOR_ON_DELAY`)
+    `[FACT: register_debug_screen.dart:79-81]`.
+  * `336..344` (`SlaveAddress_1..3`, `BAUDRATE1..3`, `PARITY1..3`), `345`
+    (`default_setting`), `346` (`Communication_Auto_Rebbot`), `347`
+    (`AutoRebootTimerIn10Min`), `348` (`modbus_watchdog_act`), `352`
+    (`PROGRAM_MODE`), `401..402` (`MB1/2_MASTER_SLAVE`)
+    `[FACT: register_debug_screen.dart:60-76,92-93]`.
+- **NON-CRITICAL CONFIG (Allow Expiry-Based `pending_writes` Queue if Offline)**:
+  * `251 + (s-1)*10 + 0..3, +6` (`SET_TANK_HEIGHT`, `SET_LOWER_LEVEL_TANK`,
+    `SET_UPPER_LEVEL_TANK`, `SENSOR_TO_TANK_HEIGHT_CM`, `SENSOR_MAX_LIMIT`)
+    `[FACT: register_debug_screen.dart:50-56]`.
+  * `251 + (s-1)*10 + 4` (`SET_RELAY_CONTROL_MODE_{s}`) & `+5`
+    (`SET_SENSOR_TYPE_{s}`), `150` (`SENSOR_ENABLE_MASK`), `349..351`
+    (`FLOAT_ACT`, `FLOAT_D`, `SENSRO_FILTER`), `385..392` (`MODEL_1..8`) —
+    **[UNVERIFIED: enum codes/bitmasks marked `placeholder` in
+    `D:\clint side\SYSTEM_AUDIT.txt:307-310` and `tank_sensor_settings_screen.dart:383,410`]**.
+    *(Note: `SET_RELAY_CONTROL_MODE` should optionally be treated as CONTROL/reject
+    if switching to Manual triggers immediate pump actuation — confirm with firmware.)*
+
+================================================================================
+END OF ADDENDUM v3
+================================================================================

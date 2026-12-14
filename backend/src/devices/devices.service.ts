@@ -1,12 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
 import {
+  CustomRegisterDef,
   Device,
   SensorSlotConfig,
   SensorType,
@@ -454,7 +456,7 @@ export class DevicesService {
       const relayControlMode = settings.relayControlMode ?? 0;
       const relayCmd = regs[liveBase + 6] !== 0 ? 1 : 0;
 
-      if (!comm.simulationMode) {
+      if (!comm.simulationMode && !comm.hardwareConnected) {
         const relayOn =
           relayControlMode === 0 ? relayCmd === 1 : regs[liveBase + 7] !== 0;
         return {
@@ -466,6 +468,35 @@ export class DevicesService {
           currentLiters: null,
           metricLabel: 'Hardware Not Connected',
           status: 'Not Connected',
+          isSimulated: false,
+          settings,
+          relayControlMode,
+          relayCmd,
+          relayOn,
+          relayModeRegAddress: setBase + 4,
+          relayCmdRegAddress: liveBase + 6,
+          relayStatusRegAddress: liveBase + 7,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+
+      if (!comm.simulationMode && comm.hardwareConnected) {
+        const hwPct = Math.min(100, Math.max(0, regs[liveBase + 5] ?? 0));
+        const hwDist = regs[liveBase + 3] ?? 0;
+        const relayOn =
+          relayControlMode === 0 ? relayCmd === 1 : regs[liveBase + 7] !== 0;
+        return {
+          slotNumber: slot.slotNumber,
+          tankName: slot.tankName,
+          sensorType: slot.sensorType,
+          capacityLiters: slot.capacityLiters,
+          levelPercent: hwPct,
+          currentLiters: Math.round((slot.capacityLiters * hwPct) / 100),
+          metricLabel:
+            slot.sensorType === 'Ultrasonic'
+              ? `Distance: ${hwDist} cm`
+              : `Pressure: ${(hwPct * 0.0045).toFixed(2)} bar`,
+          status: hwPct >= 85 ? 'Full' : hwPct <= 25 ? 'Low' : 'Normal',
           isSimulated: false,
           settings,
           relayControlMode,
@@ -667,8 +698,122 @@ export class DevicesService {
       connectionStatus: dev.connectionStatus,
       totalRegisters: 1000,
       registers: regs,
+      customRegisterBank: Array.isArray(dev.customRegisterBank)
+        ? dev.customRegisterBank
+        : [],
       updatedAt: new Date().toISOString(),
     };
+  }
+
+  async updateCustomRegisterBank(
+    user: AuthUser,
+    id: string,
+    rawBank: unknown,
+  ) {
+    if (!Array.isArray(rawBank)) {
+      throw new BadRequestException('customRegisterBank must be an array');
+    }
+    const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!existing) throw new NotFoundException('Device not found');
+
+    const tower = await this.towerRepo.findOne({ where: { id: existing.towerId } });
+    const soc = tower
+      ? await this.socRepo.findOne({ where: { id: tower.societyId } })
+      : null;
+    if (soc) {
+      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    }
+
+    const byAddr = new Map<number, CustomRegisterDef>();
+    for (const item of rawBank) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const addr = Number(rec.address);
+      const name = String(rec.name ?? '').trim();
+      if (!Number.isInteger(addr) || addr < 0 || addr >= 1000 || !name) {
+        continue;
+      }
+      byAddr.set(addr, {
+        address: addr,
+        name,
+        group: String(rec.group ?? 'Custom').trim() || 'Custom',
+        unit: rec.unit ? String(rec.unit).trim() : undefined,
+        access: rec.access === 'ro' ? 'ro' : 'rw',
+        note: rec.note ? String(rec.note).trim() : undefined,
+      });
+    }
+
+    const prev = existing.customRegisterBank ?? [];
+    const normalized = Array.from(byAddr.values()).sort(
+      (a, b) => a.address - b.address,
+    );
+    existing.customRegisterBank = normalized;
+    existing.updatedBy = user.username;
+    await this.repo.save(existing);
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'UPDATE',
+      entityType: 'device_register_bank',
+      entityId: existing.id,
+      distributorId: soc?.distributorId,
+      organisationId: soc?.organisationId,
+      societyId: soc?.id,
+      previousValues: prev,
+      updatedValues: normalized,
+    });
+
+    return {
+      deviceId: existing.id,
+      macAddress: existing.macAddress,
+      customRegisterBank: normalized,
+    };
+  }
+
+  async readRegistersLive(
+    user: AuthUser,
+    id: string,
+    startAddress = 150,
+    count = 79,
+  ) {
+    const dev = await this.findOne(user, id);
+    const qty = Math.min(125, Math.max(1, Math.trunc(count)));
+    const start = Math.min(999, Math.max(0, Math.trunc(startAddress)));
+    const regs = await this.communicationService.readRegisters(dev, start, qty);
+    return {
+      deviceId: dev.id,
+      startAddress: start,
+      count: regs.length,
+      registers: regs,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  async getRangePollingStatus(user: AuthUser, id: string) {
+    const dev = await this.findOne(user, id);
+    return this.communicationService.getRangePollingStatus(dev.id);
+  }
+
+  async startRangePolling(
+    user: AuthUser,
+    id: string,
+    startAddress = 0,
+    count = 100,
+    intervalMs = 2000,
+  ) {
+    const dev = await this.findOne(user, id);
+    return this.communicationService.startRangePolling(
+      dev,
+      startAddress,
+      count,
+      intervalMs,
+    );
+  }
+
+  async stopRangePolling(user: AuthUser, id: string) {
+    const dev = await this.findOne(user, id);
+    return this.communicationService.stopRangePolling(dev);
   }
 
   async updateRegisterValue(
@@ -681,13 +826,40 @@ export class DevicesService {
       throw new BadRequestException('Register address must be between 0 and 999');
     }
     const val = Number(rawValue);
-    if (!Number.isFinite(val)) {
-      throw new BadRequestException('Register value must be a finite number');
+    if (!Number.isFinite(val) || val < 0 || val > 65535) {
+      throw new BadRequestException('Register value must be between 0 and 65535');
     }
     const intVal = Math.trunc(val);
 
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('Device not found');
+
+    const customEntry = Array.isArray(existing.customRegisterBank)
+      ? existing.customRegisterBank.find((c) => c.address === address)
+      : undefined;
+
+    // Role-based register write allowlist (D13/D17), respecting per-device customRegisterBank
+    const isReadOnly =
+      customEntry?.access === 'ro' ||
+      (customEntry?.access !== 'rw' &&
+        ((address >= 28 && address <= 39) ||
+          (address >= 101 && address <= 104) ||
+          address === 378 ||
+          (address >= 380 && address <= 382) ||
+          (address >= 151 && address <= 228 && (address - 151) % 10 !== 6)));
+    if (isReadOnly) {
+      throw new ForbiddenException(`Register ${address} is read-only`);
+    }
+    const isSystemComm =
+      (address >= 336 && address <= 352) ||
+      (address >= 375 && address <= 377) ||
+      address === 401 ||
+      address === 402;
+    if (isSystemComm && !ScopeHelper.isSuperAdmin(user)) {
+      throw new ForbiddenException(
+        `Register ${address} requires SUPER_ADMIN role`,
+      );
+    }
 
     const tower = await this.towerRepo.findOne({ where: { id: existing.towerId } });
     const soc = tower
@@ -754,6 +926,17 @@ export class DevicesService {
       }
     }
 
+    let hwWriteStatus: string = 'saved_local';
+    if (this.communicationService.isHardwareConnected()) {
+      const res = await this.communicationService.writeRegister(
+        existing,
+        address,
+        intVal,
+        true,
+      );
+      hwWriteStatus = res.status;
+    }
+
     existing.sensorSlots = slots;
     existing.holdingRegisters = regs;
     existing.updatedBy = user.username;
@@ -769,10 +952,10 @@ export class DevicesService {
       organisationId: soc?.organisationId,
       societyId: soc?.id,
       previousValues: { address, value: prevVal },
-      updatedValues: { address, value: intVal },
+      updatedValues: { address, value: intVal, hwWriteStatus },
     });
 
-    return { address, value: intVal };
+    return { address, value: intVal, hwWriteStatus };
   }
 
   async remove(user: AuthUser, id: string) {

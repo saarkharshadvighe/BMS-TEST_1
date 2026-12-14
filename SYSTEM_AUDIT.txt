@@ -1,0 +1,422 @@
+system 2 
+
+================================================================================
+SAARK BMS - PHASE 1 SYSTEM AUDIT
+Generated: 2026-12-08
+Repository Root: d:\bms____1\BMS-TEST_1
+================================================================================
+
+NOTE ON PLATFORM BASELINE VS. THIS REPOSITORY
+--------------------------------------------------------------------------------
+[FACT] The prompt references a Node.js backend on :4000 with REST + Socket.IO,
+a React web UI, an active MQTT 3.1.1 client, modbusTailByDevice, 8000 ms
+timeout, and store.json. Those components DO NOT EXIST in this repository
+(d:\bms____1\BMS-TEST_1).
+[FACT] This repository contains:
+  - A NestJS backend listening on port 3000 (REST + Swagger, SQLite + TypeORM,
+    no Socket.IO, no MQTT client library) [backend/src/main.ts:1-33,
+    backend/package.json:15-33, backend/src/app.module.ts:33-54].
+  - A Flutter frontend (compiled to Flutter Web and served on port 8085 via
+    python -m http.server) [frontend/pubspec.yaml:1-24, run.bat:70-77].
+  - No React web UI exists in this repository [directory listing].
+All sections below report strictly what is verified in this repository and mark
+absent/external items as UNVERIFIED.
+
+================================================================================
+1. PROJECT STRUCTURE, ENTRY POINTS, AND RUN/STOP SCRIPTS
+================================================================================
+[FACT] Root files:
+  - run.bat (88 lines): Windows batch launcher [run.bat:1-88].
+  - stop.bat (23 lines): Windows batch stopper [stop.bat:1-23].
+  - README.md, .gitignore, docs/ARCHITECTURE.md.
+
+[FACT] Backend structure (backend/):
+  - Entry point: backend/src/main.ts [backend/src/main.ts:6-33].
+  - Root module: backend/src/app.module.ts [backend/src/app.module.ts:31-79].
+  - Modules under backend/src/:
+    * auth/ (JWT login, /auth/me)
+    * users/ (User, Role, Permission, UserRoleAssignment)
+    * distributors/, organisations/, societies/, towers/, flats/
+    * devices/ (Device, MasterController, SlaveController, DeviceReading)
+    * communication/ (CommunicationService stub + BrokerSettings entity)
+    * hierarchy/ (Hierarchy tree/stats/export)
+    * audit-logs/ (AuditLog persistence)
+    * society-ops/ (StaffMember, SocietyProblem, ChatMessage,
+      ResidentRegistration)
+    * database/seed.service.ts (initial seed data)
+
+[FACT] Frontend structure (frontend/):
+  - Entry point: frontend/lib/main.dart.
+  - Core: frontend/lib/core/constants.dart, frontend/lib/core/api_client.dart.
+  - Providers: frontend/lib/providers/auth_provider.dart, theme_provider.dart.
+  - Screens (24 files under frontend/lib/screens/): login_screen.dart,
+    resident_register_screen.dart, dashboard_screen.dart,
+    hierarchy_explorer_screen.dart, devices_screen.dart,
+    controller_tank_dashboard.dart, tank_sensor_settings_screen.dart,
+    register_debug_screen.dart, broker_settings_screen.dart,
+    towers_screen.dart, tower_details_screen.dart,
+    tower_tank_viewer_screen.dart, residents_screen.dart,
+    resident_verifications_screen.dart, society_live_dashboard_screen.dart,
+    society_staff_screen.dart, society_problems_screen.dart,
+    society_group_chat_screen.dart, distributors_screen.dart,
+    organisations_screen.dart, societies_screen.dart, users_screen.dart,
+    audit_logs_screen.dart, settings_screen.dart.
+  - Widgets (8 files under frontend/lib/widgets/): app_shell.dart,
+    contextual_users_sheet.dart, modbus_controller_dialog.dart,
+    responsive_form_page.dart, sensor_slots_picker.dart, status_badge.dart,
+    stat_card.dart, tower_workspace_sheet.dart.
+  - Assets: frontend/assets/images/tank_shell.png [frontend/pubspec.yaml:22-24].
+
+[FACT] How run.bat works:
+  - Installs backend npm dependencies if backend\node_modules is missing
+    [run.bat:14-25].
+  - Runs `npm run build` if backend\dist\main.js is missing [run.bat:27-38].
+  - Runs `flutter pub get` (with `--offline` fallback) and `flutter build web`
+    if frontend\build\web\index.html is missing [run.bat:41-64].
+  - Launches backend in a new cmd window: `npm run start:prod` (port 3000)
+    [run.bat:67-68].
+  - Launches frontend in a new cmd window: `python -m http.server 8085` inside
+    frontend\build\web (or `flutter run -d web-server --web-port 8085` if
+    python is missing) [run.bat:71-77].
+
+[FACT] How stop.bat works:
+  - Kills titled windows "SAARK BMS Backend*" and "SAARK BMS Frontend*" via
+    taskkill [stop.bat:9-10].
+  - Loops over ports 3000 and 8085, parses `netstat -ano` LISTENING PIDs, and
+    terminates them via `taskkill /PID ... /T /F` [stop.bat:13-20].
+
+================================================================================
+2. TECH STACK + EXACT DEPENDENCY VERSIONS
+================================================================================
+[FACT] Backend (backend/package.json):
+  Dependencies [backend/package.json:15-33]:
+  - @nestjs/common: ^10.4.0
+  - @nestjs/core: ^10.4.0
+  - @nestjs/jwt: ^10.2.0
+  - @nestjs/passport: ^10.0.3
+  - @nestjs/platform-express: ^10.4.0
+  - @nestjs/swagger: ^7.4.0
+  - @nestjs/typeorm: ^10.0.2
+  - bcryptjs: ^2.4.3
+  - class-transformer: ^0.5.1
+  - class-validator: ^0.14.1
+  - passport: ^0.7.0
+  - passport-jwt: ^4.0.1
+  - reflect-metadata: ^0.2.2
+  - rxjs: ^7.8.1
+  - sqlite3: ^5.1.7
+  - typeorm: ^0.3.20
+  - uuid: ^10.0.0
+  DevDependencies [backend/package.json:34-49]:
+  - @nestjs/cli: ^10.4.5, @nestjs/schematics: ^10.1.4,
+    @nestjs/testing: ^10.4.0, jest: ^29.7.0, ts-jest: ^29.1.5,
+    ts-node: ^10.9.2, tsconfig-paths: ^4.2.0, typescript: ^5.5.2.
+  - NO mqtt, aedes, mosca, socket.io, ws, or @nestjs/websockets package is
+    installed [backend/package.json:15-33].
+
+[FACT] Frontend (frontend/pubspec.yaml):
+  - SDK constraint: >=3.3.0 <4.0.0 [frontend/pubspec.yaml:7].
+  Dependencies [frontend/pubspec.yaml:9-15]:
+  - flutter (SDK)
+  - provider: ^6.1.2
+  - http: ^1.2.1
+  - shared_preferences: ^2.2.3
+  DevDependencies [frontend/pubspec.yaml:16-19]:
+  - flutter_test (SDK)
+  - flutter_lints: ^5.0.0
+  - NO mqtt_client or socket_io_client package is installed
+    [frontend/pubspec.yaml:9-15].
+
+================================================================================
+3. MQTT LAYER
+================================================================================
+[FACT] There is NO live MQTT client library or active MQTT connection in either
+the backend or the frontend [backend/package.json:15-33,
+frontend/pubspec.yaml:9-15, backend/src/communication/communication.service.ts:8-32].
+[FACT] CommunicationService implements IHardwareCommunicationService with
+`protocol = 'Simulation'`, `isHardwareConnected() => false`, and
+`getConnectionStatus() => 'Not Connected'` [backend/src/communication/communication.service.ts:8-23].
+[FACT] MQTT 3.1.1 broker configuration IS persisted in SQLite table
+`broker_settings` via BrokerSettings entity and exposed via
+GET/PATCH /communication/broker-settings [backend/src/communication/entities/broker-settings.entity.ts:3-34,
+backend/src/communication/communication.controller.ts:23-31]:
+  - mqttHost: default 'network.saark.in' [broker-settings.entity.ts:8-9]
+  - mqttPort: default 1884 [broker-settings.entity.ts:11-12]
+  - keepAliveSeconds: default 60 (validated 5..3600) [broker-settings.entity.ts:14-15,
+    communication.service.ts:67]
+  - rootTopic: default '' [broker-settings.entity.ts:17-18]
+  - wireAddressingMode: default 'zero-based' ('zero-based' | 'one-based')
+    [broker-settings.entity.ts:20-21, communication.service.ts:81-82]
+  - rawModbusDiagEnabled: default true [broker-settings.entity.ts:23-24]
+  - rawModbusTopicFilter: default '+/MODBUS/#' [broker-settings.entity.ts:26-27]
+  - clientId: default 'SAARK_PLATFORM_21D3599C' [broker-settings.entity.ts:29-30]
+[FACT] `updateBrokerSettings` returns `reconnectQueued: true` in its JSON
+response, but does NOT trigger any actual MQTT client reconnect because no MQTT
+client exists [communication.service.ts:94-98].
+[FACT] Clean session, QoS (pub/sub), retain, LWT, MQTT username/password, TLS,
+and loopback echo filtering for own REQ are NOT PRESENT in code -> UNVERIFIED.
+
+================================================================================
+4. MODBUS LAYER
+================================================================================
+[FACT] There is NO binary Modbus RTU frame builder, frame parser, CRC-16
+calculator, FC03/FC06 serializer, or REQ/RES matcher in this repository
+[verified by full search of backend/src and frontend/lib].
+[FACT] Device entity stores Modbus configuration metadata only
+[backend/src/devices/entities/device.entity.ts:41-99]:
+  - macAddress, masterAddress, topicDeviceId, slaveAddress, fetchingInterval,
+    fetchingIntervalUnit, dataAddress, registerCount, baudrate (default 9600),
+    dataBits (default 8), parity (default 0), stopBits (default 1),
+    autoPolling (default true).
+[FACT] MasterController, SlaveController, and DeviceReading entities exist
+[backend/src/devices/entities/master-controller.entity.ts,
+slave-controller.entity.ts, device-reading.entity.ts], and DeviceReading is
+registered in TypeORM [app.module.ts:45], UNVERIFIED if actively written by
+any hardware pipeline (no MQTT/Modbus ingestion service exists).
+[FACT] Holding registers 0..999 are emulated in memory/SQLite as a 1000-integer
+array (`devices.holdingRegisters`, `simple-json`) [devices.entity.ts:98-99,
+devices.service.ts:89-122]:
+  - Register map (DATA.h naming) is defined in frontend
+    register_debug_screen.dart:15-96 and mirrored in backend
+    devices.service.ts:100-121, 595-620, 664-693:
+    * 28..39: DIN_1..4, RL_1..4, AIN1..4
+    * 101..104: SENSOR_mA_VALUE1..4
+    * 150: SENSOR_ENABLE_MASK
+    * 151 + (s-1)*10 + 0..7 (s=1..8): SENSOR{s}_VALUE1, FAULT, CONNECT,
+      Distance{s}, Water_level_CM_{s}, Water_level_PCT_{s},
+      RELAY_ON_OFF_CMD_{s}, RELAY_ON_OFF_STATUS_{s}
+    * 251 + (s-1)*10 + 0..6 (s=1..8): SET_TANK_HEIGHT_{s},
+      SET_LOWER_LEVEL_TANK_{s}, SET_UPPER_LEVEL_TANK_{s},
+      SENSOR_TO_TANK_HEIGHT_CM_{s}, SET_RELAY_CONTROL_MODE_{s},
+      SET_SENSOR_TYPE_{s}, SENSOR_MAX_LIMIT_{s}
+    * 336..352: Comm & System Config; 375..382: Motor/DO; 385..402: Models/MB.
+[FACT] Modbus RTU REQ/RES correlation without transaction ID: NOT IMPLEMENTED
+in this repo -> UNVERIFIED.
+
+================================================================================
+5. PER-DEVICE SEQUENTIAL QUEUE (modbusTailByDevice)
+================================================================================
+[FACT] `modbusTailByDevice`, 8000 ms request timeout, in-flight skip flags, and
+per-device promise chaining DO NOT EXIST in this repository -> UNVERIFIED.
+[FACT] All register reads (`GET /devices/:id/registers`) and writes
+(`PATCH /devices/:id/registers/:address`, `PATCH /devices/:id/slots/:slotNumber/settings`)
+directly read/write SQLite via TypeORM [devices.service.ts:519-712].
+
+================================================================================
+6. POLLING ENGINE
+================================================================================
+[FACT] Backend hardware polling engine (timers, auto-polling loop, 100-register
+range polling pause logic, offline watchdog) DOES NOT EXIST in this
+repository -> UNVERIFIED.
+[FACT] `Device.autoPolling` and `Device.fetchingInterval` are stored as DB
+columns [device.entity.ts:59-63, 83-84] and displayed in UI
+[modbus_controller_dialog.dart:528], but no backend scheduler/timer reads them.
+[FACT] Client-side UI polling DOES exist via `Timer.periodic` in Flutter:
+  - ControllerTankDashboard: polls `GET /devices/:id/tanks` every 3 seconds when
+    `simulationMode == true` [controller_tank_dashboard.dart:42-46].
+  - RegisterDebugScreen: polls `GET /devices/:id/registers` every 2 seconds when
+    `_autoRefresh == true` [register_debug_screen.dart:143-147].
+  - TowerTankViewerScreen: polls `/towers/:id/overview` & `/devices/:id/tanks`
+    every 3 seconds when `_simulationMode == true` [tower_tank_viewer_screen.dart:29-33].
+  - SocietyLiveDashboardScreen: polls `GET /society-ops/dashboard` every 3
+    seconds when `simulationMode == true` [society_live_dashboard_screen.dart:29-33].
+  - SocietyGroupChatScreen: polls `GET /society-ops/chat/messages` every 4
+    seconds [society_group_chat_screen.dart:31-35].
+
+================================================================================
+7. STATE MANAGEMENT & PERSISTENCE
+================================================================================
+[FACT] No `store.json` file exists in this repository.
+[FACT] Persistent state is stored in SQLite (`saark_bms.sqlite`, configurable via
+`SQLITE_DB_PATH` env var) with TypeORM `synchronize: true`
+[backend/src/app.module.ts:33-54].
+[FACT] In-memory state in backend:
+  - `CommunicationService.simulationMode: boolean` (default `false`, lost on
+    backend restart) [communication.service.ts:10].
+[FACT] Simulation data is NOT persisted; `getTanksDashboard` and
+`getRegistersDebug` compute deterministic sine waves from `Date.now() / 1000`
+on each HTTP GET [devices.service.ts:465-467, 592-620].
+[FACT] Concurrency risk in SQLite writes:
+  - `updateRegisterValue` and `updateSlotSettings` perform read-modify-write on
+    the full 1000-element `holdingRegisters` JSON array in SQLite without row-level
+    locking [devices.service.ts:539-567, 659-697]. Concurrent PATCH requests to
+    different registers on the same device can overwrite each other (lost update).
+  - SQLite single-writer lock under heavy concurrent HTTP writes can produce
+    `SQLITE_BUSY` if multiple writes overlap.
+
+================================================================================
+8. SOCKET.IO + REST API
+================================================================================
+[FACT] Socket.IO / WebSockets: NOT IMPLEMENTED in this repo -> UNVERIFIED.
+[FACT] Transport is HTTP REST (NestJS + Express on port 3000, Swagger at
+/api/docs) [backend/src/main.ts:25-31].
+[FACT] REST endpoints verified in controllers:
+  - Auth (`/auth`): POST login, GET me [auth.controller.ts:25-35].
+  - Users (`/users`): GET, POST, PATCH :id/status [users.controller.ts:26-55].
+  - Distributors (`/distributors`): GET, GET :id, POST, PATCH :id.
+  - Organisations (`/organisations`): GET, GET :id, POST, PATCH :id.
+  - Societies (`/societies`): GET, GET :id, POST, PATCH :id.
+  - Towers (`/towers`): GET, GET :id, GET :id/overview, POST, PATCH :id, DELETE :id.
+  - Flats (`/flats`): GET, POST, POST bulk, PATCH :id, DELETE :id.
+  - Devices (`/devices`): GET, GET :id, GET :id/tanks, GET :id/registers,
+    PATCH :id/registers/:address, PATCH :id/slots/:slotNumber/settings,
+    POST, PATCH :id, DELETE :id [devices.controller.ts:29-116].
+  - Communication (`/communication`): GET status, PATCH simulation,
+    GET broker-settings, PATCH broker-settings [communication.controller.ts:13-31].
+  - Hierarchy (`/hierarchy`): GET tree, GET stats, GET export
+    [hierarchy.controller.ts:14-27].
+  - Audit Logs (`/audit-logs`): GET.
+  - Society Ops (`/society-ops`): GET dashboard, GET/POST staff, PATCH staff/:id,
+    GET/POST problems, PATCH problems/:id/action, GET chat/channels,
+    GET/POST chat/messages, GET registrations, PATCH registrations/:id/verify
+    [society-ops.controller.ts:22-115].
+  - Public Registration (`/society-ops/public`): GET societies, POST register
+    [society-ops.controller.ts:119-130].
+[FACT] Payload note: `GET /devices/:id/registers` returns the full `device`
+object plus a 1000-integer `registers` array every 2 seconds when Debug screen
+auto-refresh is on [devices.service.ts:623-630, register_debug_screen.dart:143].
+`POST /society-ops/chat/messages` accepts base64 `imageDataUrl` directly in JSON
+and stores it in SQLite TEXT column [chat-message.entity.ts:30-31,
+society-ops.service.ts:640-659].
+
+================================================================================
+9. FLUTTER APP & DIRECT BROKER ACCESS
+================================================================================
+[FACT] The Flutter app does NOT connect to the MQTT broker directly and does NOT
+poll hardware over MQTT [frontend/pubspec.yaml:9-15, frontend/lib/core/api_client.dart:1-70].
+[FACT] All Flutter screens communicate exclusively with the NestJS REST API
+(`AppConstants.apiBaseUrl`, default `http://localhost:3000`) via `http` package
+[frontend/lib/core/constants.dart:4-7, api_client.dart:26-58].
+[FACT] Therefore, in the current codebase, there is ZERO MQTT collision risk
+between Flutter and the backend.
+
+================================================================================
+10. SECURITY
+================================================================================
+[FACT] MQTT Auth / TLS / ACL: No MQTT client exists in code -> UNVERIFIED.
+Note that BrokerSettings entity has NO username, password, or TLS/SSL fields
+[broker-settings.entity.ts:3-34].
+[FACT] API Auth:
+  - JWT Bearer authentication via `JwtAuthGuard` and `JwtStrategy`
+    [backend/src/auth/jwt.strategy.ts:8-25], 24h expiry [auth.module.ts:16].
+  - Fallback hardcoded JWT secret in source:
+    `process.env.JWT_SECRET || 'saark-bms-dev-secret-2026'` [jwt.strategy.ts:5].
+  - Password hashing with `bcryptjs` (salt rounds 10) [users.service.ts:81,
+    society-ops.service.ts:218].
+  - RBAC via `RolesGuard` + `ScopeHelper` for hierarchy & tenant isolation
+    [common/guards/roles.guard.ts, common/helpers/scope.helper.ts:5-102].
+[FACT] Security Gaps Observed:
+  - `CommunicationController` uses `@UseGuards(JwtAuthGuard)` WITHOUT `RolesGuard`
+    or `@Roles(...)` [communication.controller.ts:8-31], allowing ANY logged-in
+    user (including `viewer` / `staff`) to toggle simulation mode or overwrite
+    MQTT broker settings.
+  - `app.enableCors()` in `backend/src/main.ts:8` allows all origins (`*`)
+    without origin restriction.
+  - Register write allowlist: `updateRegisterValue` accepts ANY integer address
+    `0..999` with no allowlist restricting read-only vs writable registers
+    [devices.service.ts:639-646].
+  - `SocietyOpsService.sendMessage` / `publicRegisterResident`: no file size
+    limit on `imageDataUrl` base64 payload (only Express default body limit),
+    and no rate-limiting on `/society-ops/public/register` or `/auth/login`.
+
+================================================================================
+11. OFFLINE SAVE BEHAVIOR
+================================================================================
+[FACT] When a register or slot setting is edited while the device is offline
+(`Not Connected`), `updateSlotSettings` and `updateRegisterValue` save the
+values into SQLite (`devices.sensorSlots` and `devices.holdingRegisters`)
+[devices.service.ts:561-567, 694-697].
+[FACT] There is NO pending-write / dirty-sync queue and NO reconnect hook to
+auto-push saved offline changes to a physical device when it comes online ->
+NOT IMPLEMENTED (UNVERIFIED for hardware).
+
+================================================================================
+12. KNOWN GAPS / BUGS / TODOS FOUND
+================================================================================
+[FACT] Hardware/MQTT/Modbus layer is stubbed: `CommunicationService` returns
+`hardwareConnected: false` and `Not Connected` [communication.service.ts:17-31].
+[FACT] Placeholder firmware codes noted in UI:
+  - `tank_sensor_settings_screen.dart:383`: `'Placeholder mode codes pending
+    firmware confirmation'` (for `SET_RELAY_CONTROL_MODE_{s}`, reg 255/265/...).
+  - `tank_sensor_settings_screen.dart:410`: `'Placeholder sensor type codes
+    pending firmware confirmation'` (for `SET_SENSOR_TYPE_{s}`, reg 256/266/...).
+  - Note: Relay command register `157` (`RELAY_ON_OFF_CMD_1`) is mapped in
+    `register_debug_screen.dart:43` and `devices.service.ts:103,607-613`, and no
+    literal `"unverified in DATA.h"` string exists in the codebase.
+[FACT] Hardcoded `http://localhost:3000` default in Flutter `AppConstants.apiBaseUrl`
+[frontend/lib/core/constants.dart:6] requires `--dart-define=API_BASE_URL=...`
+for remote/EC2 deployments.
+[FACT] `RegisterDebugScreen` sends `PATCH /devices/:id/registers/:address` but
+if `simulationMode` is ON, `getRegistersDebug` overwrites live registers 151..158
+with simulated sine-wave values on every GET (except `RELAY_ON_OFF_CMD_{s}` at
+offset +6) [devices.service.ts:595-620].
+[FACT] `TypeOrmModule.forRoot` uses `synchronize: true` in `app.module.ts:53`,
+which is unsafe for production migrations.
+[FACT] `society_group_chat_screen.dart:31-35` polls `GET /society-ops/chat/messages`
+every 4 seconds returning all messages (including full `imageDataUrl` base64
+strings) without pagination or `since` timestamp filtering.
+
+================================================================================
+13. PERFORMANCE BOTTLENECK CANDIDATES (RANKED BY LIKELY IMPACT)
+================================================================================
+1. [FACT] Absence of MQTT/Modbus ingestion & push (Socket.IO/SSE): All UI
+   dashboards poll REST endpoints every 2–4 seconds (`Timer.periodic`), creating
+   N_clients * (0.25..0.5 req/s) HTTP overhead and up to 3–4s UI latency.
+2. [FACT] Unbounded chat payload (`GET /society-ops/chat/messages`) [society-ops.service.ts:624-635]:
+   Returns entire message history including raw base64 `imageDataUrl` every 4s.
+   Once users upload images, payload size will grow to megabytes per poll.
+3. [FACT] SQLite single-writer lock & full-array JSON rewrite [devices.service.ts:659-697,
+   app.module.ts:34]: Rewriting 1000-element JSON arrays and chat/audit rows in
+   SQLite does not scale across multiple backend instances (horizontal scaling
+   impossible with local SQLite file).
+4. [FACT] `GET /devices/:id/registers` returns full Device entity + 1000 ints
+   every 2s [devices.service.ts:623-630, register_debug_screen.dart:143].
+5. [INFERENCE] Once real MQTT + Modbus RTU over RS485 is added: RS485 half-duplex
+   bus serialization (typically 9600 bps, ~100–300 ms per Modbus RTU transaction)
+   will be the physical bottleneck if multiple slaves share one ESP32/RS485 bus
+   and polling intervals are aggressive.
+6. [INFERENCE] Horizontal scaling of NestJS backend without a shared MQTT client
+   strategy (e.g. MQTT 5 Shared Subscriptions or leader-elected poller) would
+   cause duplicate Modbus polling and RS485 bus collisions.
+
+================================================================================
+14. SINGLE POINTS OF FAILURE & RESTART IMPACT
+================================================================================
+[FACT] Local SQLite database (`backend/saark_bms.sqlite`) [app.module.ts:35]:
+  - Single file on one host; cannot be shared across horizontally scaled Node
+    instances.
+  - If lost/corrupted, all users, hierarchy, device configs, registers, staff,
+    problems, and chat history are lost.
+[FACT] Single NestJS process on port 3000 [main.ts:28]:
+  - Restarting backend resets in-memory `CommunicationService.simulationMode`
+    back to `false` [communication.service.ts:10].
+  - All REST clients receive connection errors during restart.
+[FACT] Static frontend server (`python -m http.server 8085`) [run.bat:74]:
+  - Single-threaded Python HTTP server not intended for production concurrency.
+[ASSUMPTION] External MQTT broker (`network.saark.in:1884`) [broker-settings.entity.ts:8-12]:
+  - If single broker node restarts/fails without clustering, all device-to-server
+    telemetry stops. (Actual broker deployment/version is UNVERIFIED.)
+
+================================================================================
+15. OPEN QUESTIONS (CANNOT BE ANSWERED FROM THIS REPOSITORY)
+================================================================================
+1. Where is the Node.js (:4000) + Socket.IO + MQTT + React codebase mentioned in
+   the prompt? Is it in a separate repo/branch, or is this NestJS (:3000) +
+   Flutter repo the target codebase where MQTT/Modbus/Socket.IO should be built?
+2. Expected scale values (devices now/target, fetching interval, registers per
+   poll, concurrent web/Flutter users, hosting environment, current broker
+   software & exact version on `network.saark.in:1884`).
+3. Firmware confirmation for `DATA.h` register codes:
+   - Exact codes for `SET_RELAY_CONTROL_MODE_{s}` (0=Manual, 1=Auto, 2=Timer?)
+     and `SET_SENSOR_TYPE_{s}`.
+   - Whether ESP32 firmware supports MQTT 3.1.1 only or MQTT 5.0 (needed for
+     Shared Subscriptions `$share/...` if scaling horizontally).
+   - Whether ESP32 firmware already serializes RS485 requests internally or
+     relies strictly on server-side per-device queueing.
+   - Exact MQTT topic format (`{DEVICE_ID}/MODBUS/REQ/...` and `.../RES/...`)
+     and whether `wireAddressingMode` (`zero-based` vs `one-based`) applies to
+     all holding registers.
+
+================================================================================
+END OF PHASE 1 AUDIT
+================================================================================

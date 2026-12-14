@@ -1,11 +1,14 @@
-import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CommunicationService } from './communication.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
+import { RoleName } from '../common/enums/role.enum';
 
 @ApiTags('Communication')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('communication')
 export class CommunicationController {
   constructor(private readonly service: CommunicationService) {}
@@ -15,9 +18,66 @@ export class CommunicationController {
     return this.service.getStatusSummary();
   }
 
+  @Roles(RoleName.SUPER_ADMIN)
+  @Post('connect')
+  connect() {
+    return this.service.connect();
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Post('disconnect')
+  disconnect() {
+    this.service.disconnect();
+    return this.service.getStatusSummary();
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
   @Patch('simulation')
   setSimulation(@Body('enabled') enabled: boolean) {
     return this.service.setSimulationMode(Boolean(enabled));
+  }
+
+  @Get('logs')
+  getLogs(
+    @Query('scope') scope?: string,
+    @Query('topicDeviceId') topicDeviceId?: string,
+  ) {
+    return this.service.getModbusLogs(scope || 'registered', topicDeviceId);
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Post('publish')
+  publishRaw(
+    @Body()
+    dto: {
+      topic: string;
+      payload: string;
+      format: 'hex' | 'json' | 'text';
+      qos?: number;
+      retain?: boolean;
+    },
+  ) {
+    return this.service.publishMqttCommand(dto);
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Post('modbus-command')
+  sendModbusCommand(
+    @Body()
+    dto: {
+      deviceId: string;
+      fc: number;
+      address: number;
+      qtyOrValue: number;
+    },
+  ) {
+    return this.service.sendModbusQuickCommand(dto);
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Delete('logs')
+  clearLogs() {
+    return this.service.clearModbusLogs();
   }
 
   @Get('broker-settings')
@@ -25,6 +85,7 @@ export class CommunicationController {
     return this.service.getBrokerSettings();
   }
 
+  @Roles(RoleName.SUPER_ADMIN)
   @Patch('broker-settings')
   updateBrokerSettings(@Body() dto: any) {
     return this.service.updateBrokerSettings(dto);

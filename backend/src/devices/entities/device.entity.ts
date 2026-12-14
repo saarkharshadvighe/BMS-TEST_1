@@ -23,6 +23,15 @@ export interface SensorSlotConfig {
   settings?: TankSensorSettings;
 }
 
+export interface CustomRegisterDef {
+  address: number;
+  name: string;
+  group: string;
+  unit?: string;
+  access?: 'rw' | 'ro';
+  note?: string;
+}
+
 @Entity('devices')
 export class Device extends BaseAuditEntity {
   @Column({ name: 'tower_id' })
@@ -97,4 +106,7 @@ export class Device extends BaseAuditEntity {
 
   @Column({ name: 'holding_registers', type: 'simple-json', nullable: true })
   holdingRegisters: number[] | null;
+
+  @Column({ name: 'custom_register_bank', type: 'simple-json', nullable: true })
+  customRegisterBank: CustomRegisterDef[] | null;
 }

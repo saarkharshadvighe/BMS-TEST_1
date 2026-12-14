@@ -1,0 +1,97 @@
+================================================================================
+SAARK BMS - PHASE A: ARCHITECTURE ADDENDUM v4
+Generated: 2026-12-08
+Supplements: ARCHITECTURE_PROPOSAL_v2.txt & ADDENDUM_v3.txt
+================================================================================
+
+LEGEND: FACT (file:line / URL) | INFERENCE | ASSUMPTION | UNVERIFIED
+
+--------------------------------------------------------------------------------
+1. MONOTONIC LEASE VALIDITY CLOCK (process.hrtime.bigint)
+--------------------------------------------------------------------------------
+- [FACT] Node.js `process.hrtime.bigint()` returns a nanosecond monotonic
+  clock unaffected by wall-clock NTP steps (`https://nodejs.org/api/process.html#processhrtimebigint`).
+- **NTP-Jump Risk**: Comparing `Date.now()` across hosts or against a Redis
+  server timestamp/TTL can cause premature expiry or false validity if NTP steps
+  the OS wall clock forward or backward (`INFERENCE`).
+- **Rule**: Anchor lease validity to the worker's OWN monotonic clock captured
+  **right BEFORE sending** the Redis `SET ... NX PX` / `PEXPIRE` renew call:
+  ```ts
+  const renewSentNs = process.hrtime.bigint();
+  // await redis.eval(RENEW_LUA, ...)
+  const localValidUntilNs = renewSentNs + BigInt(leaseTtlMs - safetyMarginMs) * 1_000_000n;
+  ```
+- Before EVERY `client.publish(REQ)`, check `process.hrtime.bigint() < localValidUntilNs`.
+  (Anchoring to `renewSentNs` rather than response time conservatively bounds
+  network RTT + GC stall inside the safety margin.)
+
+--------------------------------------------------------------------------------
+2. FAILOVER TUNING TABLE ("safe" VS "fast" PROFILES)
+--------------------------------------------------------------------------------
+`detectionDelayMs` = max time from worker crash until Redis TTL expires (`leaseTtlMs`).
+`worstCaseFailoverMs` = `leaseTtlMs + quietPeriodMs` (graceful handoff = ~0ms quiet).
+All timing values below are [ASSUMPTION] pending real ESP32 RTT measurement:
+
+| Parameter | "safe" Profile | "fast" Profile | Notes / Assumptions |
+|---|---|---|---|
+| `leaseTtlMs` | 15,000 ms | 7,000 ms | Max crash detection delay |
+| `renewIntervalMs` | 4,000 ms | 2,000 ms | `safe`: tolerates 2 missed renews; `fast`: tolerates 1-2 missed renews |
+| `pollTimeoutMs` | 2,500 ms | 2,000 ms | Derived from wire time (~196ms) + RTT [UNVERIFIED] |
+| `writeTimeoutMs` | 5,000 ms | 3,000 ms | FC06 RTT + controller actuation |
+| `safetyMarginMs` | 6,000 ms | 4,000 ms | `>= max(poll, write) + 1000ms` |
+| `localValidWindow` | 9,000 ms | 3,000 ms | `leaseTtlMs - safetyMarginMs` (must exceed `renewIntervalMs`) |
+| `quietPeriodMs` | 6,000 ms | 4,000 ms | New owner waits after ungraceful expiry before first REQ |
+| `worstCaseFailover` | **21,000 ms** | **11,000 ms** | `leaseTtlMs + quietPeriodMs` |
+| Split-brain assumption | Safe up to ~6s GC/network pause without dual-REQ | Requires stable LAN/VPC (<2s GC/Redis jitter); >3.5s stall drops lease |
+
+--------------------------------------------------------------------------------
+3. REDIS HIGH AVAILABILITY (PROD VS LOCAL DEV)
+--------------------------------------------------------------------------------
+- **Local Dev / Phase B–D**: Single `redis:7-alpine` container.
+- **Production**: Managed Redis HA (or Redis Sentinel with 1 primary + 1+
+  replica + 3 Sentinels) so Redis is not a single point of failure
+  [https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/].
+  *(Note: On Sentinel failover, workers use `ioredis` Sentinel support; any
+  transient Redis error pauses `REQ` publishing safely per Addendum v3 Sec 3.)*
+
+--------------------------------------------------------------------------------
+4. OFFICIAL MQTT.JS OPTIONS & RETRY DESIGN
+--------------------------------------------------------------------------------
+Verified from official MQTT.js documentation [https://github.com/mqttjs/MQTT.js]:
+- `clean: true` [FACT]: Default `true`; broker discards session/queued QoS 1
+  messages on disconnect (prevents stale poll/FC06 replay after reconnect).
+- `reconnectPeriod: 3000` [FACT]: Reconnect interval in ms (`0` disables).
+- `resubscribe: true` [FACT]: Automatically resubscribes to active topics on
+  reconnect (worker maintains owned-device topic set cleanly).
+- `queueQoSZero: false` [FACT]: Drops offline QoS 0 `FC03` polls instead of
+  queuing them during disconnects (prevents reconnect poll burst).
+- **`disableAutoRetry`: `UNVERIFIED`** (not found in verified MQTT.js docs).
+  Design without it: check `client.connected` AND `process.hrtime.bigint() <
+  localValidUntilNs` before `client.publish()`, use `clean: true`, and track
+  FC06 state (`queued -> sent -> acked | unknown | failed | expired`) in worker.
+
+--------------------------------------------------------------------------------
+5. UPDATED OFFLINE WRITE CLASSES & POLICY (CORRECTED)
+--------------------------------------------------------------------------------
+Policy:
+- **CONTROL / SYSTEM (Reject with `409 Conflict` when offline — NEVER queue)**:
+  * `RELAY_ON_OFF_CMD_1..8` (`157,167,...,227`) [UNVERIFIED index 157]
+  * `SET_RELAY_CONTROL_MODE_1..8` (`255,265,...,325`) [MOVED HERE: switching to
+    Manual/Auto can immediately actuate relays/pumps; UNVERIFIED enum codes]
+  * `DO_MOTOR_OFF` (`375`), `DO_MOTOR_ON` (`376`), `DO_MOTOR_ON_DELAY` (`377`)
+  * `SlaveAddress_1..3` (`336..338`), `BAUDRATE1..3` (`339,341,343`),
+    `PARITY1..3` (`340,342,344`), `default_setting` (`345`),
+    `Communication_Auto_Rebbot` (`346`), `AutoRebootTimerIn10Min` (`347`),
+    `modbus_watchdog_act` (`348`), `PROGRAM_MODE` (`352`), `MB1/2_MASTER_SLAVE`
+    (`401,402`).
+- **DISABLED OFFLINE QUEUE UNTIL FIRMWARE CONFIRMED (`UNVERIFIED` — Reject `409` if offline)**:
+  * `SENSOR_ENABLE_MASK` (`150`) [UNVERIFIED bitmask]
+  * `SET_SENSOR_TYPE_1..8` (`256,266,...,326`) [UNVERIFIED enum codes]
+- **NON-CRITICAL GEOMETRY / THRESHOLDS (Expiry-based latest-wins `pending_writes`
+  queue allowed when offline, 24h TTL)**:
+  * `SET_TANK_HEIGHT_1..8` (`251,261,...,321`),
+    `SET_LOWER_LEVEL_TANK_1..8` (`252,262,...,322`),
+    `SET_UPPER_LEVEL_TANK_1..8` (`253,263,...,323`),
+    `SENSOR_TO_TANK_HEIGHT_CM_1..8` (`254,264,...,324`),
+    `SENSOR_MAX_LIMIT_1..8` (`257,267,...,327`).
+================================================================================

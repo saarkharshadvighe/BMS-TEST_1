@@ -8,8 +8,17 @@ class _RegDef {
   final String name;
   final String group;
   final String? unit;
+  final String access;
+  final bool isCustom;
 
-  const _RegDef(this.address, this.name, this.group, [this.unit]);
+  const _RegDef(
+    this.address,
+    this.name,
+    this.group, [
+    this.unit,
+    this.access = 'rw',
+    this.isCustom = false,
+  ]);
 }
 
 Map<int, _RegDef> _buildDataHMap() {
@@ -112,9 +121,12 @@ class RegisterDebugScreen extends StatefulWidget {
 }
 
 class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
-  static final Map<int, _RegDef> _regMap = _buildDataHMap();
+  static final Map<int, _RegDef> _baseRegMap = _buildDataHMap();
+  Map<int, _RegDef> _regMap = Map<int, _RegDef>.from(_baseRegMap);
+  List<Map<String, dynamic>> _customBank = [];
   static const List<String> _groups = [
     'All Named (DATA.h)',
+    'Custom',
     'Hardware I/O',
     'mA Sensors',
     'Sensor 1–8 Live',
@@ -129,6 +141,12 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
   List<int> _prevRegisters = List<int>.filled(1000, 0);
   bool _loading = true;
   bool _autoRefresh = true;
+  bool _rangePollActive = false;
+  int _rangeStart = 0;
+  int _rangeCount = 200;
+  int _rangeIntervalMs = 2000;
+  int _rangeTotalChunks = 2;
+  String? _rangeLastError;
   bool _simulationMode = false;
   String _selectedGroup = 'All Named (DATA.h)';
   int _bankPage = 0; // 0..4 for 200-register slices in All 1000 view
@@ -165,13 +183,50 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
         1000,
         (i) => i < rawList.length ? (rawList[i] as num).toInt() : 0,
       );
+      final rawBank = (res['customRegisterBank'] as List?) ?? [];
+      final customList = rawBank
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      final merged = Map<int, _RegDef>.from(_baseRegMap);
+      for (final c in customList) {
+        final addr = (c['address'] as num?)?.toInt();
+        final name = (c['name'] ?? '').toString().trim();
+        if (addr == null || addr < 0 || addr >= 1000 || name.isEmpty) continue;
+        merged[addr] = _RegDef(
+          addr,
+          name,
+          (c['group'] ?? 'Custom').toString(),
+          c['unit']?.toString(),
+          (c['access'] ?? 'rw').toString(),
+          true,
+        );
+      }
       setState(() {
         _prevRegisters = _registers;
         _registers = next;
+        _customBank = customList;
+        _regMap = merged;
         _simulationMode = res['simulationMode'] == true;
         _updatedAt = res['updatedAt']?.toString();
         _loading = false;
       });
+      try {
+        final rp = await api.get('/devices/${widget.deviceId}/registers/range-poll/status');
+        if (mounted && rp is Map) {
+          setState(() {
+            _rangePollActive = rp['active'] == true;
+            if (_rangePollActive) {
+              _rangeStart = (rp['startAddress'] as num?)?.toInt() ?? _rangeStart;
+              _rangeCount = (rp['count'] as num?)?.toInt() ?? _rangeCount;
+              _rangeIntervalMs = (rp['intervalMs'] as num?)?.toInt() ?? _rangeIntervalMs;
+              _rangeTotalChunks = (rp['totalChunks'] as num?)?.toInt() ??
+                  ((_rangeCount + 99) ~/ 100);
+            }
+            _rangeLastError = rp['lastError']?.toString();
+          });
+        }
+      } catch (_) {}
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -196,7 +251,358 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
     }
   }
 
-  Future<void> _editRegister(int address, String name) async {
+  Future<void> _onAutoRangeSwitch(bool enable) async {
+    if (!enable) {
+      try {
+        await context
+            .read<AuthProvider>()
+            .api
+            .post('/devices/${widget.deviceId}/registers/range-poll/stop', {});
+        if (!mounted) return;
+        setState(() {
+          _rangePollActive = false;
+          _rangeLastError = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Auto Range Poll OFF — default system polling resumed'),
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+      return;
+    }
+
+    await _openRangePollDialog();
+  }
+
+  Future<void> _openRangePollDialog() async {
+    final startCtrl = TextEditingController(text: '$_rangeStart');
+    final countCtrl = TextEditingController(text: '$_rangeCount');
+    final intervalCtrl = TextEditingController(text: '$_rangeIntervalMs');
+    final formKey = GlobalKey<FormState>();
+
+    await showDialog(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setDlg) {
+          final s = int.tryParse(startCtrl.text.trim()) ?? 0;
+          final c = int.tryParse(countCtrl.text.trim()) ?? 0;
+          final clampedS = s.clamp(0, 999);
+          final clampedC = c.clamp(0, 1000 - clampedS);
+          final pkts = clampedC > 0 ? ((clampedC + 99) ~/ 100) : 0;
+          final endReg = clampedC > 0 ? (clampedS + clampedC - 1) : clampedS;
+
+          return AlertDialog(
+            title: const Text('Auto Range Poll (100/pkt Loop)'),
+            content: SizedBox(
+              width: 400,
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Default polling pauses while custom range loop runs. Turn Auto OFF to restore default system polling.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: startCtrl,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setDlg(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'Start Register (0–999)',
+                              hintText: '0',
+                            ),
+                            validator: (v) {
+                              final n = int.tryParse((v ?? '').trim());
+                              if (n == null || n < 0 || n > 999) {
+                                return '0..999';
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextFormField(
+                            controller: countCtrl,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setDlg(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'Register Count',
+                              hintText: '200',
+                            ),
+                            validator: (v) {
+                              final n = int.tryParse((v ?? '').trim());
+                              final st = int.tryParse(startCtrl.text.trim()) ?? 0;
+                              if (n == null || n < 1 || st + n > 1000) {
+                                return '1..${1000 - st.clamp(0, 999)}';
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: intervalCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Loop Interval (ms)',
+                        hintText: '2000',
+                      ),
+                      validator: (v) {
+                        final n = int.tryParse((v ?? '').trim());
+                        if (n == null || n < 500 || n > 60000) {
+                          return '500..60000 ms';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: Colors.teal.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Text(
+                        clampedC > 100
+                            ? 'Range: Reg[$clampedS..$endReg] ($clampedC regs) → split into $pkts packets (100/pkt) in loop'
+                            : 'Range: Reg[$clampedS..$endReg] ($clampedC regs) → 1 packet in loop',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.teal,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton.icon(
+                onPressed: () async {
+                  if (!formKey.currentState!.validate()) return;
+                  final start = int.parse(startCtrl.text.trim());
+                  final count = int.parse(countCtrl.text.trim());
+                  final intervalMs = int.parse(intervalCtrl.text.trim());
+                  Navigator.pop(dCtx);
+                  try {
+                    final res = await context.read<AuthProvider>().api.post(
+                      '/devices/${widget.deviceId}/registers/range-poll/start',
+                      {
+                        'startAddress': start,
+                        'count': count,
+                        'intervalMs': intervalMs,
+                      },
+                    );
+                    if (!mounted) return;
+                    setState(() {
+                      _rangePollActive = true;
+                      _autoRefresh = true;
+                      _rangeStart = start;
+                      _rangeCount = count;
+                      _rangeIntervalMs = intervalMs;
+                      _rangeTotalChunks = (res['totalChunks'] as num?)?.toInt() ??
+                          ((count + 99) ~/ 100);
+                      _rangeLastError = null;
+                    });
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Auto Range Poll ON: Reg[$start..${start + count - 1}] ($_rangeTotalChunks pkt × ≤100)',
+                        ),
+                      ),
+                    );
+                  } catch (e) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context)
+                        .showSnackBar(SnackBar(content: Text(e.toString())));
+                  }
+                },
+                icon: const Icon(Icons.play_arrow, size: 18),
+                label: const Text('Start Loop'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _saveCustomBank(List<Map<String, dynamic>> nextBank) async {
+    try {
+      await context.read<AuthProvider>().api.patch(
+        '/devices/${widget.deviceId}/register-bank',
+        {'customRegisterBank': nextBank},
+      );
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Device register bank updated')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
+  Future<void> _openCustomizeRegisterDialog({_RegDef? existing}) async {
+    final addrCtrl = TextEditingController(
+        text: existing != null ? '${existing.address}' : '');
+    final nameCtrl = TextEditingController(text: existing?.name ?? '');
+    final unitCtrl = TextEditingController(text: existing?.unit ?? '');
+    String group = existing?.group ?? 'Custom';
+    if (!_groups.contains(group)) group = 'Custom';
+    String access = existing?.access ?? 'rw';
+    final formKey = GlobalKey<FormState>();
+
+    await showDialog(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(existing != null
+              ? 'Customize Reg[${existing.address}]'
+              : 'Add Register to Device Bank'),
+          content: SizedBox(
+            width: 380,
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: addrCtrl,
+                    enabled: existing == null,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Register Address (0–999) *',
+                    ),
+                    validator: (v) {
+                      final n = int.tryParse((v ?? '').trim());
+                      if (n == null || n < 0 || n >= 1000) {
+                        return 'Enter 0..999';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextFormField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Register Name * (e.g. PUMP_2_CURRENT)',
+                    ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: group,
+                    decoration: const InputDecoration(labelText: 'Group'),
+                    items: _groups
+                        .where((g) =>
+                            g != 'All Named (DATA.h)' &&
+                            g != 'All 1000 (0–999)')
+                        .map((g) => DropdownMenuItem(value: g, child: Text(g)))
+                        .toList(),
+                    onChanged: (v) => setDlg(() => group = v ?? 'Custom'),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: unitCtrl,
+                          decoration: const InputDecoration(
+                              labelText: 'Unit (cm, %, mA)'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          initialValue: access,
+                          decoration: const InputDecoration(labelText: 'Access'),
+                          items: const [
+                            DropdownMenuItem(
+                                value: 'rw', child: Text('Read / Write')),
+                            DropdownMenuItem(
+                                value: 'ro', child: Text('Read Only')),
+                          ],
+                          onChanged: (v) => setDlg(() => access = v ?? 'rw'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            if (existing != null && existing.isCustom)
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(dCtx);
+                  final next = _customBank
+                      .where((c) => (c['address'] as num?)?.toInt() != existing.address)
+                      .toList();
+                  _saveCustomBank(next);
+                },
+                child: const Text('Reset Default',
+                    style: TextStyle(color: Colors.red)),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (!formKey.currentState!.validate()) return;
+                final addr = int.parse(addrCtrl.text.trim());
+                final next = _customBank
+                    .where((c) => (c['address'] as num?)?.toInt() != addr)
+                    .toList();
+                next.add({
+                  'address': addr,
+                  'name': nameCtrl.text.trim(),
+                  'group': group,
+                  'unit': unitCtrl.text.trim(),
+                  'access': access,
+                });
+                Navigator.pop(dCtx);
+                _saveCustomBank(next);
+              },
+              child: const Text('Save Register'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editRegister(_RegDef def) async {
+    final address = def.address;
+    final name = def.name;
     final ctrl = TextEditingController(text: '${_registers[address]}');
     final formKey = GlobalKey<FormState>();
 
@@ -238,6 +644,14 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
           ),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _openCustomizeRegisterDialog(existing: def);
+            },
+            icon: const Icon(Icons.edit_note, size: 18),
+            label: const Text('Rename / Edit Def'),
+          ),
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
@@ -392,13 +806,48 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text('Auto (2s)', style: TextStyle(fontSize: 12)),
+                      Text(
+                        _rangePollActive
+                            ? 'Auto Range'
+                            : 'Auto (${(_rangeIntervalMs / 1000).round()}s)',
+                        style: const TextStyle(fontSize: 12),
+                      ),
                       Switch(
-                        value: _autoRefresh,
-                        onChanged: (v) => setState(() => _autoRefresh = v),
+                        value: _rangePollActive,
+                        onChanged: _onAutoRangeSwitch,
                       ),
                     ],
                   ),
+                  if (_rangePollActive)
+                    InkWell(
+                      onTap: _openRangePollDialog,
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: _rangeLastError != null
+                              ? Colors.orange.withValues(alpha: 0.14)
+                              : Colors.teal.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: _rangeLastError != null
+                                ? Colors.orange
+                                : Colors.teal,
+                          ),
+                        ),
+                        child: Text(
+                          'Reg $_rangeStart..${_rangeStart + _rangeCount - 1} (100/pkt × $_rangeTotalChunks)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: _rangeLastError != null
+                                ? Colors.orange.shade800
+                                : Colors.teal.shade800,
+                          ),
+                        ),
+                      ),
+                    ),
                   OutlinedButton.icon(
                     onPressed: () => _load(),
                     icon: const Icon(Icons.refresh, size: 16),
@@ -443,6 +892,12 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
                   Chip(
                     avatar: const Icon(Icons.memory, size: 16),
                     label: Text('${visible.length}/1000'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: () => _openCustomizeRegisterDialog(),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('Add Register'),
                   ),
                 ],
               ),
@@ -522,7 +977,7 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
                           value: val,
                           changed: changed,
                           isReserved: isReserved,
-                          onTap: () => _editRegister(def.address, def.name),
+                          onTap: () => _editRegister(def),
                         );
                       },
                     );

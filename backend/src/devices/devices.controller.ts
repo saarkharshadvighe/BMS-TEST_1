@@ -50,6 +50,36 @@ export class DevicesController {
     return this.service.getRegistersDebug(user, id);
   }
 
+  @Post(':id/registers/read')
+  readRegistersLive(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: { startAddress?: number; count?: number },
+  ) {
+    return this.service.readRegistersLive(
+      user,
+      id,
+      Number(dto?.startAddress ?? 150),
+      Number(dto?.count ?? 79),
+    );
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
+  )
+  @Patch(':id/register-bank')
+  updateRegisterBank(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: { customRegisterBank: any[] },
+  ) {
+    return this.service.updateCustomRegisterBank(user, id, dto?.customRegisterBank);
+  }
+
   @Roles(
     RoleName.SUPER_ADMIN,
     RoleName.DISTRIBUTOR_ADMIN,
@@ -65,6 +95,51 @@ export class DevicesController {
     @Body() dto: { value: number },
   ) {
     return this.service.updateRegisterValue(user, id, Number(address), dto?.value);
+  }
+
+  @Get(':id/registers/range-poll/status')
+  getRangePollingStatus(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ) {
+    return this.service.getRangePollingStatus(user, id);
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
+  )
+  @Post(':id/registers/range-poll/start')
+  startRangePolling(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: { startAddress?: number; count?: number; intervalMs?: number },
+  ) {
+    return this.service.startRangePolling(
+      user,
+      id,
+      dto?.startAddress ?? 0,
+      dto?.count ?? 100,
+      dto?.intervalMs ?? 2000,
+    );
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
+  )
+  @Post(':id/registers/range-poll/stop')
+  stopRangePolling(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ) {
+    return this.service.stopRangePolling(user, id);
   }
 
   @Roles(

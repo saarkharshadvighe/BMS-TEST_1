@@ -1,0 +1,125 @@
+services:
+  emqx:
+    image: emqx/emqx:5.8.1
+    container_name: saark-emqx
+    ports:
+      - "1883:1883"
+      - "18083:18083"
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    container_name: saark-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: saark-postgres
+    environment:
+      POSTGRES_USER: saark
+      POSTGRES_PASSWORD: saark_local
+      POSTGRES_DB: saark_bms
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U saark -d saark_bms"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: ./iot-stack
+    command: ["npm", "run", "start:api"]
+    environment:
+      PORT: 3000
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://saark:saark_local@postgres:5432/saark_bms
+    ports:
+      - "3001:3000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  iot-worker:
+    build:
+      context: ./iot-stack
+    command: ["npm", "run", "start:worker"]
+    environment:
+      MQTT_HOST: emqx
+      MQTT_PORT: 1883
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://saark:saark_local@postgres:5432/saark_bms
+      METRICS_PORT: 9101
+      LEASE_TTL_MS: 15000
+      RENEW_INTERVAL_MS: 4000
+      SAFETY_MARGIN_MS: 6000
+      QUIET_PERIOD_MS: 2000
+      POLL_TIMEOUT_MS: ${POLL_TIMEOUT_MS:-2500}
+      WRITE_TIMEOUT_MS: ${WRITE_TIMEOUT_MS:-5000}
+      GLOBAL_REQ_PER_SEC: ${GLOBAL_REQ_PER_SEC:-200}
+      FAST_POLL_GLOBAL_CAP: ${FAST_POLL_GLOBAL_CAP:-10}
+      SIM_DEVICES: ${SIM_DEVICES:-50}
+    expose:
+      - "9101"
+    depends_on:
+      emqx:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+
+  simulator:
+    build:
+      context: ./iot-stack
+    command: ["npm", "run", "start:sim"]
+    environment:
+      SIM_DEVICES: ${SIM_DEVICES:-10}
+      SIM_POLL_INTERVAL_MS: ${SIM_POLL_INTERVAL_MS:-2000}
+      SIM_LATENCY_MS: ${SIM_LATENCY_MS:-15}
+      SIM_PACKET_LOSS_PCT: ${SIM_PACKET_LOSS_PCT:-0}
+      SIM_OFFLINE_PCT: ${SIM_OFFLINE_PCT:-0}
+      SIM_FLAPPING_PCT: ${SIM_FLAPPING_PCT:-0}
+      SIM_SLOW_PCT: ${SIM_SLOW_PCT:-0}
+      SIM_SLOW_LATENCY_MS: ${SIM_SLOW_LATENCY_MS:-3500}
+      MQTT_HOST: emqx
+      MQTT_PORT: 1883
+      DATABASE_URL: postgresql://saark:saark_local@postgres:5432/saark_bms
+    depends_on:
+      emqx:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: saark-prometheus
+    volumes:
+      - ./iot-stack/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9091:9090"
+    depends_on:
+      - api
+      - iot-worker
+
+volumes:
+  pg_data:

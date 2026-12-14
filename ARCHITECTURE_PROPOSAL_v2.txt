@@ -1,0 +1,402 @@
+================================================================================
+SAARK BMS - PHASE A (v2): PRODUCTION IOT ARCHITECTURE PROPOSAL
+Generated: 2026-12-08
+Target Repo: d:\bms____1\BMS-TEST_1 (System 2)
+Reference Repo: D:\clint side (System 1 - read-only)
+Supersedes: ARCHITECTURE_PROPOSAL.txt (v1)
+================================================================================
+
+LEGEND (STRICT LABELING)
+- FACT: Directly verified in D:\clint side\SYSTEM_AUDIT.txt,
+  d:\bms____1\BMS-TEST_1\SYSTEM_AUDIT.txt, or official docs cited by URL.
+- INFERENCE: Technical conclusion derived from verified FACTs.
+- ASSUMPTION: Operational premise explicitly stated; never presented as FACT.
+- UNVERIFIED: External hardware/broker/scale fact not verifiable from code.
+
+================================================================================
+FIXED CONSTRAINTS & SAFETY RULES
+================================================================================
+1. [FACT] External Broker: `network.saark.in:1884` (`broker-settings.entity.ts:8-12`)
+   is fixed, external, and NOT under our control. Live devices are already on
+   it. Software/version/limits/ACLs/TLS are UNVERIFIED. We cannot cluster it,
+   enforce device ACLs/passwords/TLS on devices, or alter device firmware/topics.
+   Our server is strictly an MQTT client of this broker.
+2. [FACT] Protocol: Server publishes raw binary Modbus RTU to
+   `{DEVICE_ID}/MODBUS/REQ/{slave}/{baud}/{bits}/{parity}/{stop}` and devices
+   respond on `.../RES/...` (`D:\clint side\SYSTEM_AUDIT.txt:103-140`).
+   `DEVICE_ID` = MAC-derived ID.
+3. [FACT] Goal: Lowest possible latency from device `RES` -> server -> UI
+   (including per-device 1000-register bank), supporting arbitrary device counts,
+   simultaneous reads/writes, and server-side horizontal scaling. Server-side
+   only, host-agnostic, DB behind repository interfaces, local Docker first.
+4. [FACT] Safety: NEVER run load tests against `network.saark.in:1884`. Local
+   broker (EMQX in Docker) only. Any real-broker test requires explicit user
+   approval, read-only, 1-2 devices, low rate. Never write to real devices
+   without explicit approval.
+
+================================================================================
+1. GAP ANALYSIS TABLE (SYSTEM 1 VS SYSTEM 2)
+================================================================================
+| Capability | System 1 (Ref) | System 2 (Target) | Action | Reason |
+|---|---|---|---|---|
+| MQTT 3.1.1 Client (`mqtt` ^5.10.4) | [FACT] mqttService.ts:103,141-148 | [FACT] Stub only (CommunicationService:17-31) | PORT + REWRITE | Port into `iot-worker`; connect as client to external broker (`network.saark.in:1884` in prod, local EMQX in test) with owned-device subscriptions. |
+| Binary Modbus RTU Codec + CRC16 | [FACT] modbusRaw.ts:6-174 | [FACT] Missing | PORT | Proven CRC-16/MODBUS + FC03/FC06 codec; port with unit tests. |
+| Wire Addressing (`zero_based`/`one_based`) | [FACT] registerMap.ts:259-261 | [FACT] `wireAddressingMode` (`broker-settings.entity.ts:20`) | PORT | Apply wire offset consistently in ported codec. |
+| Per-Device Sequential Queue | [FACT] `modbusTailByDevice` (`mqttService.ts:809-866`, 8000ms) | [FACT] Missing | REWRITE | Key by `DEVICE_ID`; add priority queue (writes > polls), in-flight skip for polls, publish-error cleanup, topic+payload `slaveId`+FC+length RES check. |
+| Polling Engine & Watchdog | [FACT] `syncPollingLoop`, `rangePollingState`, `checkOfflineWatchdog` (`mqttService.ts:208-250,993-1039`) | [FACT] DB metadata only (`device.entity.ts:59-84`) | REWRITE | 3 polling tiers (hot tank telemetry, cold settings, viewer-driven fast register bank) + offline exponential backoff + RS485 wire-time floor. |
+| Loopback REQ Echo Suppression | [FACT] `recentSentReqKeys` (Set<=100; missing on `publishRaw`) | [FACT] Missing | PORT + FIX | Bounded TTL set covering ALL outbound `MODBUS/REQ` publishes (including manual/raw); also detect/metric foreign `REQ`s. |
+| State Store (`store.json` vs SQLite) | [FACT] `store.ts:70` (`fs.writeFileSync`) | [FACT] SQLite `holdingRegisters` 1000-int JSON (`devices.service.ts:659-697`) | DROP + REWRITE | Replace with Redis hot latest-state + PostgreSQL (native time partitioning; TimescaleDB optional) behind repository interface. |
+| Multi-Tenant Hierarchy & RBAC | [FACT] None | [FACT] `ScopeHelper` + JWT + RBAC (`scope.helper.ts:5-102`) | KEEP + FIX | Fix `CommunicationController` missing `RolesGuard`, remove hardcoded `JWT_SECRET` fallback, restrict CORS. |
+| Realtime UI Delivery | [FACT] Unthrottled `io.emit` full `DeviceRecord` (`index.ts:28-33`) | [FACT] Flutter 2-4s REST `Timer.periodic` | REWRITE | NestJS Socket.IO Gateway + `@socket.io/redis-adapter`; RBAC-scoped rooms; throttled delta-only pushes (including register-bank deltas). |
+| Flutter Direct MQTT Polling | [FACT] Direct MQTT polling (`mqtt_platform_service.dart:339`) | [FACT] REST `http` only (`api_client.dart:1-70`) | KEEP (Sys 2) / DROP (Sys 1) | Flutter must NEVER connect/poll MQTT directly (RS485 collision). |
+| Register Write Safety & Offline Save | [FACT] `writeSystemRegister` unrestricted; offline save never pushed | [FACT] `updateRegisterValue` allows `0..999`; offline save never pushed | REWRITE | Role-based write allowlist, per-device write rate limit, `AuditLog`, and explicit `pending_writes` queue (or explicit local-only policy). |
+| Society Ops (Staff, Problems, Chat, Reg) | [FACT] Missing | [FACT] `society-ops` module | KEEP + FIX | Keep; paginate chat & move base64 images out of 4s polling. |
+
+================================================================================
+2. TARGET ARCHITECTURE & DECISIONS
+================================================================================
+
+ASCII TARGET ARCHITECTURE:
+------------------------
+  [ESP32/RS485 Devices] <---(MQTT 3.1.1 raw binary: {DEVICE_ID}/MODBUS/REQ|RES/...)--->
+                                 [External Broker: network.saark.in:1884]
+                                 (Local Docker Test Only: EMQX single/cluster)
+                                          ^                       |
+          Owned-device PUB (REQ)          |                       | Owned-device SUB:
+          + local lease validity check    |                       | {ownedDeviceId}/MODBUS/RES/#
+                                          |                       v
+  +-----------------------------------------------------------------------------------+
+  |  IoT Worker Pool (N stateless Node.js processes)                                  |
+  |  - Ownership: Redis Lease (SET NX PX) + Takeover Quiet Period (TTL + cmdTimeout)  |
+  |  - Per-DEVICE_ID Priority Queue: FC06 Writes > Viewer Polls > Hot > Cold Polls    |
+  |  - Commands: Subscribes Redis `cmd:worker:{workerId}` / device command channel    |
+  |  - Updates: Redis Hash `dev:state:{id}` (deltas) -> Redis Stream `iot:history`    |
+  |  - Publishes: Redis Pub/Sub `iot:delta:{id}` & `cmd:ack:{correlationId}`          |
+  +-----------------------------------------------------------------------------------+
+            ^                                       |                       |
+            | (Route FC06 command                   | (XREADGROUP           | (Socket.IO
+            |  to owner worker)                     |  batched)             |  Redis Adapter)
+            |                                       v                       v
+  +-----------------------------------+   +-------------------------------------------+
+  |  Stateless API + Socket.IO Pool   |   |  Async DB History Writer                  |
+  |  (Behind Generic HTTP/WS LB)      |   |  - Batched INSERT (250ms / 500 rows)      |
+  |  - REST CRUD, Write Allowlist,    |   |  - Updates Postgres `device_latest_state` |
+  |    Idempotency, Rate Limit, Audit |   +-------------------------------------------+
+  |  - Socket.IO RBAC Rooms +         |                     |
+  |    Throttled Delta Fan-out        |                     v
+  +-----------------------------------+   [PostgreSQL 16 (Native Partitioned History /
+            ^                              optional TimescaleDB) behind Repo Interface]
+            | (HTTPS + WSS)
+  [Flutter Web / Mobile Clients]
+
+2(a) IoT Worker as Separate Service vs Inside NestJS API:
+- DECISION: Separate `iot-worker` process pool.
+- EVIDENCE: [FACT] System 1 ran MQTT, polling, Express, Socket.IO, and
+  `fs.writeFileSync` in one Node process (`D:\clint side\SYSTEM_AUDIT.txt:209,340-342`),
+  coupling HTTP/JSON serialization stalls to MQTT REQ/RES timeouts. [INFERENCE]
+  Isolating `iot-worker` keeps Modbus timing deterministic and allows scaling
+  workers (device count) independently of API/WS replicas (UI user count).
+
+2(b) Message Path (MQTT -> Worker -> Internal Bus -> DB & Gateway):
+- OPTION A: Redis Pub/Sub only -> Lowest latency (<1ms local), but fire-and-forget
+  (history lost if DB writer restarts).
+- OPTION B: Redis Streams (`XADD`/`XREADGROUP`) + Redis Pub/Sub -> Streams
+  provide durable Pending Entries List (PEL) for batched DB writes across
+  restarts [https://redis.io/docs/latest/develop/data-types/streams/], while
+  Pub/Sub + `@socket.io/redis-adapter` delivers live deltas to all API/WS nodes
+  without DB round-trips.
+- DECISION: Option B (Redis latest-state Hash + Redis Streams for durable DB
+  history + Redis Pub/Sub for Socket.IO realtime fan-out & command ACKs).
+
+2(c) Realtime to Clients (RBAC Rooms + Delta-Only + Throttling):
+- [FACT] System 1 broadcast full `DeviceRecord` (up to 1000 regs) to all
+  clients (`D:\clint side\SYSTEM_AUDIT.txt:220-224`). System 2 polls REST every
+  2-4s (`SYSTEM_AUDIT.txt:6.3`).
+- DESIGN: NestJS Socket.IO Gateway authenticates JWT on handshake and validates
+  subscriptions via `ScopeHelper` (`backend/src/common/helpers/scope.helper.ts:54-101`):
+  * Clients join `society:{societyId}`, `tower:{towerId}`, and (when viewing a
+    controller/register debug page) `device:{deviceId}`.
+  * Payloads are **delta-only**: `{ deviceId, ts, seq, changed: { "156": 64 },
+    tanksSummary? }` — never the full 1000-register array.
+  * Per-device coalescing throttle: flush at most once per `250ms` (4 updates/sec
+    cap; configurable) for telemetry; **command ACKs & write-through register
+    updates bypass throttle immediately** for lowest perceived write latency.
+
+2(d) Data Model (Latest State vs History, Fixing Lost-Update):
+- [FACT] System 2 currently rewrites the entire 1000-element `holdingRegisters`
+  JSON array in SQLite (`devices.service.ts:659-697`), causing lost-update
+  races under concurrent edits.
+- DESIGN:
+  * **Latest State**: Redis Hash `dev:reg:{deviceId}` (`HSET` individual register
+    fields `addr -> val` atomically — zero full-array overwrite) + metadata hash
+    `dev:meta:{deviceId}` (`status`, `lastSeen`, `ownerWorker`, `fenceToken`),
+    periodically/on-change checkpointed per-register into PostgreSQL
+    `device_register_state(device_id, address, value, updated_at)`.
+  * **History**: Narrow time-series table `register_history(ts TIMESTAMPTZ,
+    device_id UUID, address SMALLINT, value INTEGER)` storing ONLY changed
+    registers via batched `INSERT`s.
+
+================================================================================
+3. DATABASE COMPARISON (HOST-AGNOSTIC, BEHIND REPOSITORY INTERFACE)
+================================================================================
+All DB access sits behind TypeORM/repository interfaces (`IDeviceStateRepository`,
+`IRegisterHistoryRepository`, `IPendingWriteRepository`) so storage can swap
+without touching worker/protocol logic.
+
+1. SQLite (current System 2, `app.module.ts:34`):
+   - [FACT] Single-writer file lock; cannot be shared across N worker/API pods.
+   - Verdict: DROP for production.
+
+2. Firebase / Cloud Firestore:
+   - [FACT] Official Firestore docs [https://firebase.google.com/docs/firestore/quotas]
+     state there is no rigid hard-coded 1 write/sec/doc cap anymore, **however**
+     updating a single document too frequently causes data contention, higher
+     latency, and `Aborted` errors, and sequential/timestamp-indexed writes to
+     a collection are capped at **500 writes/sec** due to index hotspotting.
+   - [FACT] Metered per read/write/delete on Blaze plan (`https://firebase.google.com/pricing`);
+     high-frequency telemetry + local-Docker host-agnostic requirement make
+     Firestore unsuitable.
+   - Verdict: DROP.
+
+3. Supabase (Managed PostgreSQL):
+   - [FACT] Official Supabase docs state `timescaledb` extension is **deprecated
+     starting from Postgres 17** and recommend migrating to **PostgreSQL native
+     partitioning + `pg_partman`**
+     [https://supabase.com/docs/guides/database/extensions/timescaledb,
+     https://supabase.com/docs/guides/database/postgres/migrate-from-timescaledb-to-pg-partman].
+   - [FACT] Predictable flat-tier pricing (Free 500MB; Pro $25/mo base; does not
+     bill per query) [https://supabase.com/pricing].
+   - Verdict: Compatible as a managed Postgres host if plain Postgres + native
+     range partitioning is used (avoiding TimescaleDB lock-in).
+
+4. PostgreSQL 16 (with Native Time-Range Partitioning; optional TimescaleDB):
+   - [FACT] Native declarative `PARTITION BY RANGE (ts)` (`register_history`)
+     works identically on local Docker PostgreSQL, AWS RDS, Cloud SQL, VM
+     Postgres, AND Supabase Postgres 17+ (`pg_partman`), with zero extension
+     lock-in! Optional TimescaleDB hypertables
+     [https://docs.timescale.com/use-timescale/latest/hypertables/] can be
+     enabled via migration flag if self-hosting or using Timescale Cloud.
+
+RECOMMENDATION: **PostgreSQL 16 with native declarative time-range
+partitioning** (plus optional `pg_partman` / TimescaleDB adapter) + **Redis 7**
+for hot state, Streams, Pub/Sub, and leases.
+
+================================================================================
+4. EXTERNAL BROKER STRATEGY & MINIMIZING BROKER LOAD
+================================================================================
+[FACT] `network.saark.in:1884` is external, shared with live devices, and its
+broker software, version, limits, and `$share` support are **UNVERIFIED**.
+Therefore, **`$share` (shared subscriptions) is REMOVED from the production
+design** unless explicitly confirmed by the broker owner.
+
+(i) Broker Facts We Must Obtain From the Broker Owner:
+  1. Broker software & exact version (e.g., EMQX x.y, Mosquitto x.y, VerneMQ).
+  2. Max concurrent TCP connections allowed (global & per IP).
+  3. Max topic subscriptions allowed per MQTT client (`max_subscriptions`).
+  4. Message rate limits / bytes-per-sec throttling per client or globally.
+  5. Whether server-side clients can/must use username/password or TLS (`8883`).
+  6. Persistent session (`clean: false`) & offline message queue limits (`max_inflight`, `max_queued_messages`).
+  7. Duplicate `clientId` kick policy (kicking older client on reconnect).
+  8. Whether `$share/{group}/{topic}` is supported for MQTT 3.1.1 clients.
+
+(ii) How Our Server Minimizes Load on `network.saark.in:1884`:
+  - **Minimal Connections**: 1 MQTT TCP connection per `iot-worker` instance
+    (e.g., 1-4 total server connections, NOT 1 per device or 1 per UI user),
+    with deterministic unique `clientId = saark_worker_{workerId}` so workers
+    never kick each other.
+  - **Owned-Device Subscriptions Only**: Each worker subscribes ONLY to
+    `{deviceId}/MODBUS/RES/#` for devices it currently owns (NOT global `#` or
+    `+/MODBUS/#` in production), avoiding receiving echo of all REQs and
+    unwanted traffic. (Optionally 1 single diagnostic worker subscribes to
+    `+/MODBUS/REQ/#` only when foreign-REQ audit is enabled.)
+  - **Batched Subscribe / Unsubscribe**: Batch up to 100 topic filters per MQTT
+    `SUBSCRIBE` packet on ownership rebalance instead of 1 packet per device.
+  - **Poll Jitter**: Spread initial poll schedules across `0..fetchingIntervalMs`
+    using deterministic hash jitter per `deviceId` so 1,000 devices do not burst
+    at `t = 0`.
+  - **Global Outbound `REQ/s` Cap**: Token-bucket rate limiter per worker (and
+    global Redis budget if needed) capping total `MODBUS/REQ` publishes/sec.
+  - **QoS Choice**:
+    * Telemetry `FC03` polls: **QoS 0** (at-most-once). Justification: telemetry
+      is periodic and idempotent; if a packet is lost, the next poll replaces it.
+      QoS 1 `PUBACK` doubles broker packet traffic and under disconnects `clean:false`
+      would replay stale polls into an RS485 burst.
+    * Control `FC06` writes: **QoS 1** (at-least-once) for delivery reliability,
+      guarded by the server's per-device single-flight queue + optional read-back
+      verification; note that Modbus RTU FC06 (Write Single Register) is naturally
+      idempotent for setting a target value (unlike increment/pulse), though
+      re-delivery after reconnect is prevented by timeout + `clean: true` on
+      worker sessions.
+    * `MODBUS/RES` subscribe: **QoS 0** (or QoS 1 if broker requires; QoS 0 avoids
+      broker `PUBACK` overhead on high-rate telemetry responses).
+
+(iii) Detecting Broker Saturation (Metrics):
+  - Track `iot_mqtt_rtt_ack_ms` (for QoS 1), `iot_modbus_rtt_ms` spike across
+    unrelated devices simultaneously, `iot_mqtt_reconnects_total`, and
+    `iot_mqtt_publish_errors_total` / `iot_mqtt_offline_drops_total`.
+  - Local test broker (Phase B-D): **EMQX** in Docker (only for local testing;
+    NEVER load-test `network.saark.in`).
+
+================================================================================
+5. DEVICE OWNERSHIP DESIGN (EXACTLY-ONE-POLLER)
+================================================================================
+Comparing Static Consistent-Hash Sharding vs Redis Lease + Quiet Period:
+- **Static Consistent-Hash Sharding**:
+  * Pros: Simple math (`hash(deviceId) % workers`), zero Redis lock ops.
+  * Cons: Requires consensus on the exact live worker membership list; during
+    worker join/leave or network blip, two workers temporarily disagree on
+    membership and BOTH poll the same `DEVICE_ID` -> **RS485 bus collision**.
+- **Redis Lease with TTL + Local Safety Check + Takeover Quiet Period (RECOMMENDED)**:
+  * Official Redis Docs: `SET lock:poller:{deviceId} {workerId}:{fenceToken} NX PX {leaseTtlMs}`
+    [https://redis.io/docs/latest/develop/use-patterns/distributed-locks/].
+  * **Fixing the Fencing Flaw on MQTT Publish**: A fencing token alone protects
+    Redis/DB writes, NOT the ESP32 device over MQTT (because the external broker
+    does not check fencing tokens). Therefore, BEFORE EVERY `client.publish(REQ)`:
+    1) Check local `leaseExpiresAtMs - Date.now() > safetyMarginMs` (e.g., if
+       `leaseTtlMs = 15000ms`, renew every `4000ms`, and **refuse to publish**
+       if remaining local lease validity `< commandTimeoutMs + 2000ms`!).
+    2) Because a paused zombie worker will wake up with `Date.now() >= leaseExpiresAtMs`
+       (or fail its renew), it aborts locally before calling `client.publish`.
+  * **Takeover Quiet Period**: When Worker B acquires an expired lease (not a
+    graceful handoff), Worker B waits `quietPeriod = commandTimeoutMs` before
+    sending its first `REQ` so any in-flight RS485 transaction from the dead
+    Worker A has timed out on the bus -> **zero RS485 overlap**.
+  * **Graceful Release / Handoff**: On SIGTERM or rebalance, Worker A stops
+    enqueuing new polls for the device, awaits completion of any 1 in-flight
+    request, unsubscribes `{deviceId}/MODBUS/RES/#`, and executes Lua `DEL` on
+    `lock:poller:{deviceId}` -> zero quiet period needed for clean handoffs.
+
+================================================================================
+6. COMMAND ROUTING (WRITE PATH: API -> OWNER WORKER -> MODBUS FC06 -> UI)
+================================================================================
+Path: `REST PATCH /devices/:id/registers/:address` (or WS command) -> **Any API
+Instance** -> **Owner IoT Worker** -> **MQTT `MODBUS/REQ` (FC06)** -> **Device
+`MODBUS/RES`** -> **ACK + Write-Through + UI Push**:
+1. API validates JWT, `RolesGuard`, `ScopeHelper`, register write allowlist,
+   per-device write rate limit, and optional `Idempotency-Key` header (cached in
+   Redis `idem:{deviceId}:{key}` for 60s).
+2. API generates `correlationId = uuid()`, looks up `ownerWorkerId` from Redis
+   `lock:poller:{deviceId}` (if unowned/offline, either returns 409/503 or
+   enqueues in `pending_writes` if offline-queueing is enabled).
+3. API pushes command `{ correlationId, deviceId, address, value, slaveId,
+   verifyReadBack, expiresAt }` to Redis list/stream `cmd:worker:{ownerWorkerId}`
+   and subscribes/waits on `cmd:ack:{correlationId}` (timeout = `queueWait +
+   commandTimeoutMs`).
+4. Owner Worker pops command into the **device's priority queue** (`writes` queue
+   checked BEFORE `polls` queue; **never concurrent** with an active poll).
+5. When current in-flight frame finishes, Worker builds binary FC06 frame, checks
+   local lease safety margin, adds `loopKey` to `recentSentReqKeys`, and
+   publishes to `{DEVICE_ID}/MODBUS/REQ/...`.
+6. On valid `MODBUS/RES` (matching topic slave + payload slave + FC06 + addr):
+   - Optional `verifyReadBack`: immediately issues 1 FC03 read of `address`
+     before releasing the device lock.
+   - **Write-through**: Updates Redis `dev:reg:{deviceId}`, emits `iot:history`,
+     publishes delta immediately (bypasses telemetry throttle) to `iot:delta:{deviceId}`
+     so all viewers of that device see the new value immediately, logs to
+     `AuditLog`, and publishes `cmd:ack:{correlationId}` to unblock the API HTTP
+     caller.
+7. **Expected Write Latency**: At most `1 in-flight poll RTT + 1 FC06 RTT`
+   (+ `1 FC03 RTT` if `verifyReadBack=true`), plus `<5ms` internal Redis hops.
+
+================================================================================
+7. QUEUE KEY, RES MATCHING, AND POLLING TIERS
+================================================================================
+**Queue Key & RES Matching:**
+- Queue key MUST be **`DEVICE_ID`** (one half-duplex RS485 bus per ESP32
+  controller), NOT `slaveId`. Multiple slaves behind one `DEVICE_ID` share the
+  same single-flight queue.
+- `MODBUS/RES` matching MUST verify ALL FOUR:
+  1) Topic `slave` segment (`.../RES/{slave}/...`) == expected `slaveId`
+  2) Binary payload `bytes[0]` (Modbus RTU slave address) == expected `slaveId`
+  3) Function code (`bytes[1] & 0x7F`) == expected `FC` (`0x03` or `0x06`)
+  4) Length / address check (`FC03`: `byteCount == quantity * 2`; `FC06`:
+     `writeAddress == expectedWireAddress`).
+- **Unmatched RES**: Increment `iot_modbus_unmatched_res_total`, log warning
+  with topic + hex frame, and discard (never resolve a pending transaction).
+- **Foreign REQ** (any `MODBUS/REQ` seen on broker NOT in `recentSentReqKeys`):
+  Increment `iot_mqtt_foreign_req_total` and log warning (alerts operator of
+  rogue/legacy poller such as System 1 backend or System 1 Flutter!).
+
+**Polling Tiers:**
+1. **Hot Tier (Tank Telemetry)**: Default `dataAddress = 150`, `registerCount = 79`
+   at `device.fetchingInterval` (with jitter + offline backoff).
+2. **Cold Tier (Settings / Diagnostics)**: Registers `251..327` / `336..402`
+   polled infrequently (e.g. on connect, every 5-15 min, or after settings write).
+3. **Viewer-Driven Fast Polling (Register Bank View)**:
+   - When a user opens `RegisterDebugScreen` (viewing a device's register bank),
+     Socket.IO gateway registers viewer presence in Redis `viewers:{deviceId}`
+     with a **30s TTL** (refreshed every 15s while screen is open; removed on
+     disconnect/leave).
+   - While `viewers:{deviceId}` > 0, owner worker boosts polling for that device
+     (e.g., hot telemetry + requested 100-reg bank slice) up to a per-device
+     cap and **global fast-poll cap** (e.g. max N fast-polled devices across
+     cluster). Stops immediately when `viewers:{deviceId}` drops to 0 or TTL
+     expires.
+
+**Per-Device Minimum Interval (RS485 Physics):**
+- On half-duplex RS485: `wire_time_ms = ((req_bytes + res_bytes) * (1 + dataBits + parityBits + stopBits) / baudrate) * 1000`.
+- For example, FC03 of 79 regs (`8` req bytes + `163` res bytes = `171` bytes at
+  `11` bits/byte, `9600` bps) = `171 * 11 / 9600 * 1000` ~= **`196 ms`** pure
+  RS485 wire time alone, PLUS `[UNVERIFIED]` ESP32 Wi-Fi/MQTT latency + RS485
+  slave turnaround time + inter-frame gap (`3.5` char times).
+- Enforce `minPollingIntervalMs = ceil(wireTimeMs + safetyTurnaroundMarginMs)`
+  (exact turnaround margin is **UNVERIFIED**; must be measured on 1 real device
+  with explicit user approval before finalizing minimum floor).
+
+================================================================================
+8. OVERLOAD, SECURITY, OBSERVABILITY & CUTOVER PLAN
+================================================================================
+- **Overload / Backpressure**:
+  * Telemetry poll skipped if `inFlight == true` for `DEVICE_ID`.
+  * Writes priority queue capped per device (e.g. max 16); HTTP 429 if full.
+  * Offline circuit breaker: after 3 consecutive timeouts, exponential backoff
+    (`interval -> 2x -> 4x -> cap 60s`), resetting on first valid `RES`.
+  * Graceful degradation order: 1) Coalesce/throttle WS UI pushes -> 2) Shed
+    viewer-driven fast polling -> 3) Scale up hot polling intervals -> 4) Keep
+    FC06 writes + audit logs + lease heartbeats alive.
+- **Stateless API / Socket.IO Load Balancing**:
+  * Multiple NestJS API replicas sit behind any generic L7 LB (Nginx / HAProxy /
+    cloud ALB), completely separate from `iot-worker` ownership.
+  * Per official Socket.IO v4 docs [https://socket.io/docs/v4/using-multiple-nodes/]:
+    enable **sticky sessions** (cookie or IP hash) on the LB if HTTP
+    long-polling fallback is enabled (to avoid HTTP 400 `"Session ID unknown"`),
+    OR configure Flutter/Web clients with `transports: ['websocket']` only
+    (eliminating sticky session requirement), and attach `@socket.io/redis-adapter`
+    so room broadcasts (`society:*`, `tower:*`, `device:*`) reach all nodes.
+- **Security Fixes (System 2)**:
+  * Require `JWT_SECRET` from env (fail fast if unset; remove fallback in
+    `jwt.strategy.ts:5`).
+  * Restrict CORS via `CORS_ORIGINS` env (`main.ts:8`).
+  * Add `RolesGuard` + `@Roles(RoleName.SUPER_ADMIN)` to `CommunicationController`
+    (`communication.controller.ts:8-31`).
+  * Role-based register write allowlist + per-device write rate limit + `AuditLog`.
+  * Paginate `SocietyOps` chat & move images out of 4s polling.
+- **Cutover Plan (Preventing System 1 Collisions on `network.saark.in:1884`)**:
+  1) Test all Phases B-D exclusively against **local Docker EMQX + Simulator**.
+  2) Before connecting System 2 `iot-worker` to `network.saark.in:1884` for any
+     device: stop System 1 backend (`D:\clint side\stop.bat`) and ensure all
+     System 1 Flutter apps are closed/disconnected from MQTT.
+  3) Cut over **device-by-device** (`deviceIds` allowlist on System 2) while
+     monitoring `iot_mqtt_foreign_req_total` — if > 0, halt polling for that
+     device immediately and alert!
+
+================================================================================
+9. OPEN QUESTIONS (NEEDS INPUT / FIRMWARE CONFIRMATION)
+================================================================================
+1. **Broker Owner Facts**: Software + version on `network.saark.in:1884`, max
+   connections/subscriptions/rate limits, server auth/TLS availability, `$share`
+   support for MQTT 3.1.1.
+2. **Firmware (`DATA.h` & ESP32)**:
+   - Actual RS485 slave turnaround time + ESP32 MQTT-to-RS485 RTT latency
+     (measure on 1 real device with approval).
+   - Confirm `RELAY_ON_OFF_CMD_1` (`157` marked `verified: false`),
+     `SENSOR_ENABLE_MASK`, `SET_RELAY_CONTROL_MODE`, `SET_SENSOR_TYPE` codes.
+   - Confirm `wireAddressingMode` (`zero-based` vs `one-based`) on live devices.
+3. **Offline Write Policy**: Auto-push via `pending_writes` queue on reconnect,
+   or strictly reject/local-only when device is offline?
+4. **Scale Targets**: Current & target device count, default polling interval,
+   and concurrent web/Flutter users.
+
+================================================================================
+END OF PHASE A (v2) ARCHITECTURE PROPOSAL
+================================================================================
