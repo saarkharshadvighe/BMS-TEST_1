@@ -24,6 +24,10 @@ import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { CommunicationService } from '../communication/communication.service';
+import {
+  resolveCanonicalBusKey,
+  resolveCanonicalTopicId,
+} from '../communication/device-runtime-state';
 
 @Injectable()
 export class DevicesService {
@@ -312,6 +316,26 @@ export class DevicesService {
         );
       }
 
+      const candidateBusKey = resolveCanonicalBusKey(
+        dto.topicDeviceId,
+        dto.macAddress,
+        '',
+      );
+      const candidateSlave = Number(dto.slaveAddress) || 1;
+      if (typeof manager.find === 'function') {
+        const allActive = await manager.find(Device, { where: { deletedAt: IsNull() } });
+        const physicalDup = allActive.find(
+          (d) =>
+            resolveCanonicalBusKey(d.topicDeviceId, d.macAddress, d.id) === candidateBusKey &&
+            (Number(d.slaveAddress) || 1) === candidateSlave,
+        );
+        if (physicalDup) {
+          throw new ConflictException(
+            'A device with this physical gateway and slave address is already registered',
+          );
+        }
+      }
+
       // Ensure Master & Slave controller references exist
       const existingMaster = await manager.findOne(MasterController, {
         where: { address: dto.macAddress, deletedAt: IsNull() },
@@ -351,12 +375,14 @@ export class DevicesService {
       }
 
       const normalizedSlots = this.normalizeSensorSlots(dto.sensorSlots);
+      const normalizedTopicId = resolveCanonicalTopicId(
+        dto.topicDeviceId,
+        dto.macAddress,
+        '',
+      );
       const entity = manager.create(Device, {
         ...dto,
-        topicDeviceId:
-          dto.topicDeviceId && dto.topicDeviceId.trim().length > 0
-            ? dto.topicDeviceId.trim()
-            : dto.macAddress,
+        topicDeviceId: normalizedTopicId || dto.macAddress,
         fetchingInterval: Number(dto.fetchingInterval),
         fetchingIntervalUnit: dto.fetchingIntervalUnit || 'milliseconds',
         registerCount: Number(dto.registerCount),
@@ -389,6 +415,7 @@ export class DevicesService {
       return result;
     });
 
+    this.communicationService?.onDeviceUpserted?.(saved);
     return saved;
   }
 
@@ -435,7 +462,33 @@ export class DevicesService {
         ? this.normalizeSensorSlots(dto.sensorSlots)
         : existing.sensorSlots ?? this.normalizeSensorSlots([]);
 
+    const nextTopicId =
+      dto.topicDeviceId !== undefined
+        ? dto.topicDeviceId
+        : existing.topicDeviceId;
+    const nextMac = dto.macAddress !== undefined ? dto.macAddress : existing.macAddress;
+    const nextSlave = Number(dto.slaveAddress !== undefined ? dto.slaveAddress : existing.slaveAddress) || 1;
+    const nextBusKey = resolveCanonicalBusKey(nextTopicId, nextMac, existing.id);
+    if (typeof this.repo.find === 'function') {
+      const allActive = await this.repo.find({ where: { deletedAt: IsNull() } });
+      const physicalDup = allActive.find(
+        (d) =>
+          d.id !== existing.id &&
+          resolveCanonicalBusKey(d.topicDeviceId, d.macAddress, d.id) === nextBusKey &&
+          (Number(d.slaveAddress) || 1) === nextSlave,
+      );
+      if (physicalDup) {
+        throw new ConflictException(
+          'A device with this physical gateway and slave address is already registered',
+        );
+      }
+    }
+
     Object.assign(existing, dto, {
+      topicDeviceId:
+        dto.topicDeviceId !== undefined || dto.macAddress !== undefined
+          ? resolveCanonicalTopicId(nextTopicId, nextMac, existing.id)
+          : existing.topicDeviceId,
       sensorSlots: normalizedSlots,
       holdingRegisters: this.ensureRegisterBank(
         existing.holdingRegisters,
@@ -445,6 +498,7 @@ export class DevicesService {
       updatedBy: user.username,
     });
     const saved = await this.repo.save(existing);
+    this.communicationService?.onDeviceUpserted?.(saved);
 
     await this.auditLogsService.log({
       userId: user.userId,
@@ -1002,6 +1056,7 @@ export class DevicesService {
     existing.isEnabled = false;
     existing.updatedBy = user.username;
     await this.repo.save(existing);
+    this.communicationService?.onDeviceRemoved?.(existing.id);
 
     await this.auditLogsService.log({
       userId: user.userId,

@@ -21,6 +21,17 @@ import {
   toModbusWireAddress,
   WireAddressingMode,
 } from './modbus-raw';
+import {
+  buildDeviceRuntimeState,
+  DeviceRuntimeState,
+  resolveCanonicalBusKey,
+  resolveCanonicalTopicId,
+} from './device-runtime-state';
+import {
+  computeNextDueTimeMs,
+  nextBusWakeupDelayMs,
+  selectNextDueDevice,
+} from './bus-scheduler';
 
 export interface ModbusPacketLog {
   id: number;
@@ -49,6 +60,9 @@ interface PendingTx {
   requestId: string;
   deviceId: string;
   topicDeviceId: string;
+  physicalBusKey: string;
+  configGeneration: number;
+  connectionEpoch: number;
   fc: 3 | 6;
   slaveId: number;
   startAddr: number;
@@ -83,6 +97,7 @@ interface TimeoutSignature {
 }
 
 interface DeviceBusState {
+  physicalBusKey: string;
   topicDeviceId: string;
   inFlight: PendingTx | null;
   writeQueue: QueuedWriteTask[];
@@ -94,12 +109,15 @@ interface DeviceBusState {
   consecutiveTimeouts: number;
   backoffMultiplier: number;
   pollTimer: NodeJS.Timeout | null;
+  lastPolledDeviceId: string | null;
   lastSeenMs: number;
 }
 
 interface RangePollState {
   active: boolean;
+  stoppedByUser: boolean;
   deviceId: string;
+  configGeneration: number;
   startAddress: number;
   count: number;
   intervalMs: number;
@@ -123,8 +141,14 @@ export class CommunicationService
   private mqttError: string | null = null;
   private wireMode: WireAddressingMode = 'zero-based';
 
-  // Per-DEVICE_ID half-duplex RS485 bus state
+  // Per-physical-bus half-duplex RS485 bus state (keyed by canonical physicalBusKey)
   private readonly busByDevice = new Map<string, DeviceBusState>();
+  // Fast lookup from MQTT topicDeviceId -> physicalBusKey
+  private readonly busKeyByTopicId = new Map<string, string>();
+  // Per-device runtime state (keyed by database deviceId)
+  private readonly deviceStates = new Map<string, DeviceRuntimeState>();
+  // Reference-counted gateway MQTT subscriptions: topic -> subscriber device count
+  private readonly gatewaySubRefCount = new Map<string, number>();
   // Per-device custom range-poll loops (splits >100 registers into 100-reg chunks)
   private readonly rangePollByDevice = new Map<string, RangePollState>();
   // Bounded echo suppression (max 500 entries, 30s TTL)
@@ -142,8 +166,12 @@ export class CommunicationService
   private readonly writeTimeoutMs = Number(process.env.WRITE_TIMEOUT_MS || 5000);
   private readonly writeQueueCap = Number(process.env.WRITE_QUEUE_CAP || 16);
   private readonly maxWriteBurst = Number(process.env.MAX_WRITE_BURST || 4);
+  private readonly maxGlobalInFlight = Number(process.env.MAX_GLOBAL_INFLIGHT || 50);
+  private readonly initialJitterMaxMs = Number(process.env.POLL_JITTER_MAX_MS ?? 5000);
   private readonly postTimeoutGuardMs = Number(process.env.POST_TIMEOUT_GUARD_MS ?? 500);
   private readonly lateResponseWindowMs = Number(process.env.LATE_RESPONSE_WINDOW_MS ?? 5000);
+  private globalInFlight = 0;
+  private maxObservedGlobalInFlight = 0;
   private shuttingDown = false;
   private connectionEpoch = 0;
 
@@ -223,7 +251,13 @@ export class CommunicationService
       simulationMode: this.simulationMode,
       statusLabel: this.mqttConnected ? 'Connected' : 'Not Connected',
       mqttError: this.mqttError,
-      metrics: { ...this.metrics },
+      metrics: {
+        ...this.metrics,
+        globalInFlight: this.globalInFlight,
+        maxObservedGlobalInFlight: this.maxObservedGlobalInFlight,
+        activeBuses: this.busByDevice.size,
+        trackedDevices: this.deviceStates.size,
+      },
       supportedFutureProtocols: ['MQTT', 'Modbus RTU/TCP', 'LoRaWAN'],
     };
   }
@@ -234,18 +268,20 @@ export class CommunicationService
   }
 
   private resolveTopicDeviceId(dev: Device): string {
-    if (dev.topicDeviceId && dev.topicDeviceId.trim()) return dev.topicDeviceId.trim();
-    if (dev.macAddress && dev.macAddress.trim()) {
-      return `WM_${dev.macAddress.trim().toUpperCase().replace(/:/g, '')}`;
-    }
-    return dev.id;
+    return resolveCanonicalTopicId(dev.topicDeviceId, dev.macAddress, dev.id);
   }
 
-  private getOrCreateBus(topicDeviceId: string): DeviceBusState {
-    let st = this.busByDevice.get(topicDeviceId);
+  private resolvePhysicalBusKey(dev: Device): string {
+    return resolveCanonicalBusKey(dev.topicDeviceId, dev.macAddress, dev.id);
+  }
+
+  private getOrCreateBus(physicalBusKey: string, topicDeviceId?: string): DeviceBusState {
+    let st = this.busByDevice.get(physicalBusKey);
     if (!st) {
+      const tid = topicDeviceId || physicalBusKey;
       st = {
-        topicDeviceId,
+        physicalBusKey,
+        topicDeviceId: tid,
         inFlight: null,
         writeQueue: [],
         consecutiveWrites: 0,
@@ -256,17 +292,56 @@ export class CommunicationService
         consecutiveTimeouts: 0,
         backoffMultiplier: 1,
         pollTimer: null,
+        lastPolledDeviceId: null,
         lastSeenMs: 0,
       };
-      this.busByDevice.set(topicDeviceId, st);
+      this.busByDevice.set(physicalBusKey, st);
+    }
+    if (topicDeviceId) {
+      st.topicDeviceId = topicDeviceId;
+      this.busKeyByTopicId.set(topicDeviceId, physicalBusKey);
     }
     return st;
+  }
+
+  private acquireGatewaySubscription(topicDeviceId: string) {
+    const topic = `${topicDeviceId}/MODBUS/RES/#`;
+    const prev = this.gatewaySubRefCount.get(topic) ?? 0;
+    this.gatewaySubRefCount.set(topic, prev + 1);
+    if (prev === 0 && this.client?.connected) {
+      this.client.subscribe(topic, { qos: 0 });
+    }
+  }
+
+  private releaseGatewaySubscription(topicDeviceId: string) {
+    const topic = `${topicDeviceId}/MODBUS/RES/#`;
+    const prev = this.gatewaySubRefCount.get(topic) ?? 0;
+    if (prev <= 1) {
+      this.gatewaySubRefCount.delete(topic);
+      if (this.client?.connected) {
+        this.client.unsubscribe(topic);
+      }
+    } else {
+      this.gatewaySubRefCount.set(topic, prev - 1);
+    }
+  }
+
+  getDeviceRuntimeStates(): DeviceRuntimeState[] {
+    return Array.from(this.deviceStates.values());
+  }
+
+  private setBusInFlight(bus: DeviceBusState, tx: PendingTx) {
+    bus.inFlight = tx;
+    this.globalInFlight += 1;
+    if (this.globalInFlight > this.maxObservedGlobalInFlight) {
+      this.maxObservedGlobalInFlight = this.globalInFlight;
+    }
   }
 
   /**
    * Single completion funnel for every active transaction (RES, exception, timeout,
    * publish failure, disconnect, or shutdown). Ensures each transaction settles once
-   * and schedules the next queued write without recursive stack growth.
+   * and schedules the next queued write or due poll without recursive stack growth.
    */
   private releaseInFlight(
     bus: DeviceBusState,
@@ -287,6 +362,7 @@ export class CommunicationService
       tx.timer = null;
     }
     bus.inFlight = null;
+    this.globalInFlight = Math.max(0, this.globalInFlight - 1);
 
     if (finalState === 'timed_out') {
       bus.guardUntilMs = Math.max(bus.guardUntilMs, Date.now() + this.postTimeoutGuardMs);
@@ -305,6 +381,7 @@ export class CommunicationService
     }
 
     this.scheduleDispatch(bus);
+    this.scheduleBusWakeup(bus);
     return true;
   }
 
@@ -323,9 +400,18 @@ export class CommunicationService
       if (this.shuttingDown || !this.mqttConnected) return;
       if (bus.inFlight || bus.writeQueue.length === 0) return;
 
-      // Yield briefly after maxWriteBurst consecutive writes so normal reads are not starved
+      // Scheduler-controlled fairness: after maxWriteBurst writes, yield once if a due slave needs polling
       if (bus.consecutiveWrites >= this.maxWriteBurst) {
+        const busDevices = this.getBusDevices(bus.physicalBusKey);
+        const dueSlave = selectNextDueDevice(busDevices, Date.now(), bus.lastPolledDeviceId);
         bus.consecutiveWrites = 0;
+        if (dueSlave) {
+          this.scheduleBusWakeup(bus, 0);
+          return;
+        }
+      }
+
+      if (this.globalInFlight >= this.maxGlobalInFlight) {
         bus.dispatchScheduled = true;
         bus.dispatchTimer = setTimeout(() => {
           bus.dispatchTimer = null;
@@ -605,12 +691,15 @@ export class CommunicationService
 
   disconnect() {
     this.connectionEpoch += 1;
-    for (const rp of this.rangePollByDevice.values()) {
-      rp.active = false;
+    // Pause active range-poll timers on disconnect, preserving user-active intents for reconnect recovery
+    for (const [devId, rp] of this.rangePollByDevice.entries()) {
       if (rp.timer) clearTimeout(rp.timer);
       rp.timer = null;
+      if (rp.stoppedByUser) {
+        this.rangePollByDevice.delete(devId);
+      }
     }
-    this.rangePollByDevice.clear();
+    this.gatewaySubRefCount.clear();
     for (const st of this.busByDevice.values()) {
       if (st.pollTimer) clearTimeout(st.pollTimer);
       st.pollTimer = null;
@@ -672,7 +761,8 @@ export class CommunicationService
     this.metrics.resIn += 1;
 
     const decoded = decodeModbusRtuResponse(buf);
-    const bus = this.busByDevice.get(topicDeviceId);
+    const busKey = this.busKeyByTopicId.get(topicDeviceId) ?? resolveCanonicalBusKey(topicDeviceId);
+    const bus = this.busByDevice.get(busKey);
     const nowMs = Date.now();
     const rttMs = bus?.inFlight ? nowMs - bus.inFlight.sentAtMs : undefined;
 
@@ -800,57 +890,211 @@ export class CommunicationService
     });
   }
 
+  private getBusDevices(physicalBusKey: string): DeviceRuntimeState[] {
+    const out: DeviceRuntimeState[] = [];
+    for (const rt of this.deviceStates.values()) {
+      if (rt.physicalBusKey === physicalBusKey) {
+        out.push(rt);
+      }
+    }
+    return out;
+  }
+
   async syncOwnedDevicesAndPoll() {
     if (!this.client?.connected) return;
     const devices = await this.deviceRepo.find({ where: { deletedAt: IsNull() } });
-    const topics = new Set<string>();
+    const nowMs = Date.now();
+    const seenIds = new Set<string>();
+    const activeBuses = new Set<DeviceBusState>();
+
     for (const dev of devices) {
-      const tid = this.resolveTopicDeviceId(dev);
-      topics.add(`${tid}/MODBUS/RES/#`);
-      const bus = this.getOrCreateBus(tid);
-      if (dev.autoPolling && !bus.pollTimer) {
-        this.schedulePoll(dev, tid, bus);
+      seenIds.add(dev.id);
+      const prev = this.deviceStates.get(dev.id);
+      const rt = buildDeviceRuntimeState(prev, dev, nowMs, this.initialJitterMaxMs);
+      const rp = this.rangePollByDevice.get(dev.id);
+      if (rp) {
+        rt.rangePollIntent = {
+          active: rp.active && !rp.stoppedByUser && rt.isEnabled,
+          startAddress: rp.startAddress,
+          count: rp.count,
+          intervalMs: rp.intervalMs,
+          configGeneration: rp.configGeneration,
+          stoppedByUser: rp.stoppedByUser,
+        };
+      }
+      this.deviceStates.set(dev.id, rt);
+      const bus = this.getOrCreateBus(rt.physicalBusKey, rt.topicDeviceId);
+      if (rt.isEnabled) {
+        this.acquireGatewaySubscription(rt.topicDeviceId);
+        activeBuses.add(bus);
       }
     }
-    if (topics.size > 0) {
-      this.client.subscribe(Array.from(topics), { qos: 0 });
+
+    // Clean up deleted devices
+    for (const existingId of Array.from(this.deviceStates.keys())) {
+      if (!seenIds.has(existingId)) {
+        this.onDeviceRemoved(existingId);
+      }
+    }
+
+    // One coordinated wakeup timer per physical bus
+    for (const bus of activeBuses) {
+      this.scheduleBusWakeup(bus);
+    }
+
+    // Safely restore active range-poll intents if device & configGeneration remain valid
+    for (const [devId, rp] of Array.from(this.rangePollByDevice.entries())) {
+      if (!rp.active || rp.stoppedByUser) continue;
+      const rt = this.deviceStates.get(devId);
+      if (!rt || !rt.isEnabled || rt.configGeneration !== rp.configGeneration) {
+        rp.active = false;
+        this.rangePollByDevice.delete(devId);
+        continue;
+      }
+      if (!rp.timer) {
+        const dev = devices.find((d) => d.id === devId);
+        if (dev) {
+          this.launchRangePollCycle(dev, rp);
+        }
+      }
     }
   }
 
-  private schedulePoll(dev: Device, topicDeviceId: string, bus: DeviceBusState) {
-    const run = async () => {
-      if (!this.mqttConnected) return;
-      const latest = await this.deviceRepo.findOne({
-        where: { id: dev.id, deletedAt: IsNull() },
+  onDeviceUpserted(dev: Device) {
+    const nowMs = Date.now();
+    const prev = this.deviceStates.get(dev.id);
+    if (prev && prev.isEnabled && (prev.topicDeviceId !== this.resolveTopicDeviceId(dev) || dev.isEnabled === false || dev.deletedAt)) {
+      this.releaseGatewaySubscription(prev.topicDeviceId);
+    }
+    const rt = buildDeviceRuntimeState(prev, dev, nowMs, this.initialJitterMaxMs);
+    // If configGeneration incremented, invalidate any obsolete range poll
+    const rp = this.rangePollByDevice.get(dev.id);
+    if (rp && (!rt.isEnabled || rp.configGeneration !== rt.configGeneration)) {
+      rp.active = false;
+      if (rp.timer) clearTimeout(rp.timer);
+      rp.timer = null;
+      this.rangePollByDevice.delete(dev.id);
+      rt.rangePollIntent = null;
+    }
+    this.deviceStates.set(dev.id, rt);
+
+    const bus = this.getOrCreateBus(rt.physicalBusKey, rt.topicDeviceId);
+    if (rt.isEnabled && (!prev || !prev.isEnabled || prev.topicDeviceId !== rt.topicDeviceId)) {
+      this.acquireGatewaySubscription(rt.topicDeviceId);
+    }
+    if (rt.isEnabled && rt.autoPolling) {
+      this.scheduleBusWakeup(bus);
+    }
+  }
+
+  onDeviceRemoved(deviceId: string) {
+    const rp = this.rangePollByDevice.get(deviceId);
+    if (rp) {
+      rp.active = false;
+      if (rp.timer) clearTimeout(rp.timer);
+      rp.timer = null;
+      this.rangePollByDevice.delete(deviceId);
+    }
+    const prev = this.deviceStates.get(deviceId);
+    if (prev) {
+      if (prev.isEnabled) {
+        this.releaseGatewaySubscription(prev.topicDeviceId);
+      }
+      this.deviceStates.delete(deviceId);
+      const bus = this.busByDevice.get(prev.physicalBusKey);
+      if (bus) {
+        if (this.getBusDevices(prev.physicalBusKey).length === 0 && !bus.inFlight && bus.writeQueue.length === 0) {
+          if (bus.pollTimer) clearTimeout(bus.pollTimer);
+          bus.pollTimer = null;
+          this.busByDevice.delete(prev.physicalBusKey);
+        } else {
+          this.scheduleBusWakeup(bus);
+        }
+      }
+    }
+  }
+
+  private scheduleBusWakeup(bus: DeviceBusState, explicitDelayMs?: number) {
+    if (this.shuttingDown || !this.mqttConnected) return;
+    if (bus.pollTimer) {
+      clearTimeout(bus.pollTimer);
+      bus.pollTimer = null;
+    }
+    const busDevices = this.getBusDevices(bus.physicalBusKey);
+    const nowMs = Date.now();
+    const delay =
+      explicitDelayMs !== undefined
+        ? Math.max(0, explicitDelayMs)
+        : nextBusWakeupDelayMs(busDevices, nowMs);
+    if (delay === null) return;
+
+    bus.pollTimer = setTimeout(() => {
+      bus.pollTimer = null;
+      void this.runBusPollTick(bus);
+    }, delay);
+  }
+
+  private async runBusPollTick(bus: DeviceBusState) {
+    if (this.shuttingDown || !this.mqttConnected) return;
+    if (bus.inFlight || bus.guardUntilMs > Date.now()) {
+      const wait = bus.guardUntilMs > Date.now() ? bus.guardUntilMs - Date.now() : 25;
+      this.scheduleBusWakeup(bus, wait);
+      return;
+    }
+    if (bus.writeQueue.length > 0 && bus.consecutiveWrites < this.maxWriteBurst) {
+      this.scheduleDispatch(bus);
+      return;
+    }
+    if (this.globalInFlight >= this.maxGlobalInFlight) {
+      this.scheduleBusWakeup(bus, 25);
+      return;
+    }
+
+    const nowMs = Date.now();
+    const busDevices = this.getBusDevices(bus.physicalBusKey);
+    const due = selectNextDueDevice(busDevices, nowMs, bus.lastPolledDeviceId);
+    if (!due) {
+      this.scheduleBusWakeup(bus);
+      return;
+    }
+
+    const latest = await this.deviceRepo.findOne({
+      where: { id: due.deviceId, deletedAt: IsNull() },
+    });
+    if (!latest || latest.isEnabled === false || !latest.autoPolling) {
+      if (!latest) {
+        this.onDeviceRemoved(due.deviceId);
+      } else {
+        this.onDeviceUpserted(latest);
+      }
+      this.scheduleBusWakeup(bus);
+      return;
+    }
+
+    due.pollPending = true;
+    due.lastAttemptAtMs = Date.now();
+    bus.lastPolledDeviceId = due.deviceId;
+    try {
+      await this.readRegisters(latest, due.dataAddress, due.registerCount, {
+        expectedConfigGeneration: due.configGeneration,
       });
-      if (!latest || !latest.autoPolling) {
-        bus.pollTimer = null;
-        return;
-      }
-
-      const rangeActive = this.rangePollByDevice.get(dev.id)?.active === true;
-      if (!rangeActive && bus.writeQueue.length === 0) {
-        const startAddr = Number(latest.dataAddress) || 150;
-        const qty = Math.min(125, Math.max(1, Number(latest.registerCount) || 79));
-        await this.readRegisters(latest, startAddr, qty).catch(() => {});
-      }
-
+    } catch {
+      // Timeout/error state already recorded per-device in readRegisters
+    } finally {
+      due.pollPending = false;
       const wireFloor = Math.ceil(
         computeRs485WireTimeMs(
           8,
-          3 + (Number(latest.registerCount) || 79) * 2 + 2,
-          latest.baudrate || 9600,
-          latest.dataBits || 8,
-          latest.parity || 0,
-          latest.stopBits || 1,
+          3 + due.registerCount * 2 + 2,
+          due.baudrate,
+          due.dataBits,
+          due.parity,
+          due.stopBits,
         ) + 50,
       );
-      const baseMs = Math.max(wireFloor, latest.fetchingInterval || 10000);
-      const delay = Math.min(60000, baseMs * bus.backoffMultiplier);
-      bus.pollTimer = setTimeout(run, delay);
-    };
-    const jitter = Math.floor(Math.random() * 500);
-    bus.pollTimer = setTimeout(run, jitter);
+      due.nextPollAtMs = computeNextDueTimeMs(due, Date.now(), wireFloor);
+      this.scheduleBusWakeup(bus);
+    }
   }
 
   private buildReqTopic(dev: Device, topicDeviceId: string): string {
@@ -862,13 +1106,21 @@ export class CommunicationService
     dev: Device,
     startAddr: number,
     qty: number,
-    opts?: { isVerification?: boolean },
+    opts?: { isVerification?: boolean; expectedConfigGeneration?: number },
   ): Promise<number[]> {
     if (this.shuttingDown || !this.client?.connected) {
       throw new BadRequestException('MQTT broker is not connected');
     }
     const topicDeviceId = this.resolveTopicDeviceId(dev);
-    const bus = this.getOrCreateBus(topicDeviceId);
+    const physicalBusKey = this.resolvePhysicalBusKey(dev);
+    const bus = this.getOrCreateBus(physicalBusKey, topicDeviceId);
+    let rt = this.deviceStates.get(dev.id);
+    if (!rt) {
+      rt = buildDeviceRuntimeState(undefined, dev, Date.now(), 0);
+      this.deviceStates.set(dev.id, rt);
+    }
+    const configGenAtStart = opts?.expectedConfigGeneration ?? rt.configGeneration;
+
     if (bus.guardUntilMs > Date.now()) {
       if (opts?.isVerification) {
         const waitMs = Math.max(0, bus.guardUntilMs - Date.now());
@@ -885,6 +1137,9 @@ export class CommunicationService
       this.scheduleDispatch(bus);
       throw new BadRequestException('RS485 bus yielded to pending write');
     }
+    if (this.globalInFlight >= this.maxGlobalInFlight) {
+      throw new BadRequestException('Global max in-flight concurrency reached');
+    }
     if (!this.takeToken()) {
       throw new BadRequestException('Global REQ/s rate limit reached');
     }
@@ -897,11 +1152,15 @@ export class CommunicationService
     this.recordEcho(topic, frame);
 
     const createdAtMs = Date.now();
+    const epochAtStart = this.connectionEpoch;
     const regs = await new Promise<number[]>((resolve, reject) => {
       const tx: PendingTx = {
         requestId: randomUUID(),
         deviceId: dev.id,
         topicDeviceId,
+        physicalBusKey,
+        configGeneration: configGenAtStart,
+        connectionEpoch: epochAtStart,
         fc: 3,
         slaveId,
         startAddr,
@@ -920,12 +1179,19 @@ export class CommunicationService
 
       tx.timer = setTimeout(async () => {
         if (bus.inFlight !== tx || tx.settled) return;
-        bus.consecutiveTimeouts += 1;
-        this.metrics.pollsTimeout += 1;
-        if (bus.consecutiveTimeouts >= 3) {
-          bus.backoffMultiplier = Math.min(8, bus.backoffMultiplier * 2);
-          await this.deviceRepo.update(dev.id, { connectionStatus: 'Not Connected' }).catch(() => {});
+        const curRt = this.deviceStates.get(dev.id);
+        if (curRt && curRt.configGeneration === tx.configGeneration) {
+          curRt.consecutiveTimeouts += 1;
+          curRt.consecutiveFailures += 1;
+          if (curRt.consecutiveTimeouts >= 3) {
+            curRt.backoffMultiplier = Math.min(8, curRt.backoffMultiplier * 2);
+            curRt.availability = 'offline';
+            await this.deviceRepo.update(dev.id, { connectionStatus: 'Not Connected' }).catch(() => {});
+          } else {
+            curRt.availability = 'slow';
+          }
         }
+        this.metrics.pollsTimeout += 1;
         this.releaseInFlight(
           bus,
           tx,
@@ -936,7 +1202,7 @@ export class CommunicationService
         );
       }, this.pollTimeoutMs);
 
-      bus.inFlight = tx;
+      this.setBusInFlight(bus, tx);
 
       this.metrics.reqOut += 1;
       this.pushModbusLog({
@@ -956,8 +1222,18 @@ export class CommunicationService
       });
     });
 
-    bus.consecutiveTimeouts = 0;
-    bus.backoffMultiplier = 1;
+    const latestRt = this.deviceStates.get(dev.id);
+    if (!latestRt || latestRt.configGeneration !== configGenAtStart || this.connectionEpoch !== epochAtStart) {
+      // Configuration changed or connection recycled while in-flight: discard obsolete data update
+      return regs;
+    }
+
+    latestRt.consecutiveTimeouts = 0;
+    latestRt.consecutiveFailures = 0;
+    latestRt.backoffMultiplier = 1;
+    latestRt.availability = 'online';
+    latestRt.lastSuccessAtMs = Date.now();
+    latestRt.lastLatencyMs = Math.max(0, Date.now() - createdAtMs);
     this.metrics.pollsOk += 1;
 
     // Persist updated register slice to device holdingRegisters
@@ -1028,12 +1304,20 @@ export class CommunicationService
     }
 
     const topicDeviceId = this.resolveTopicDeviceId(dev);
-    this.client.subscribe(`${topicDeviceId}/MODBUS/RES/#`, { qos: 0 });
-    const bus = this.getOrCreateBus(topicDeviceId);
+    const physicalBusKey = this.resolvePhysicalBusKey(dev);
+    this.acquireGatewaySubscription(topicDeviceId);
+    const bus = this.getOrCreateBus(physicalBusKey, topicDeviceId);
+    let rt = this.deviceStates.get(dev.id);
+    if (!rt) {
+      rt = buildDeviceRuntimeState(undefined, dev, Date.now(), 0);
+      this.deviceStates.set(dev.id, rt);
+    }
 
     const state: RangePollState = {
       active: true,
+      stoppedByUser: false,
       deviceId: dev.id,
+      configGeneration: rt.configGeneration,
       startAddress: start,
       count: totalCount,
       intervalMs: loopMs,
@@ -1045,25 +1329,52 @@ export class CommunicationService
       lastError: null,
     };
     this.rangePollByDevice.set(dev.id, state);
+    rt.rangePollIntent = {
+      active: true,
+      startAddress: start,
+      count: totalCount,
+      intervalMs: loopMs,
+      configGeneration: rt.configGeneration,
+      stoppedByUser: false,
+    };
+
+    this.launchRangePollCycle(dev, state);
+    return this.getRangePollingStatus(dev.id);
+  }
+
+  private launchRangePollCycle(dev: Device, state: RangePollState) {
+    const physicalBusKey = this.resolvePhysicalBusKey(dev);
+    const bus = this.getOrCreateBus(physicalBusKey, this.resolveTopicDeviceId(dev));
+    const chunkSize = state.chunkSize;
 
     const runCycle = async () => {
-      if (!state.active || !this.mqttConnected) return;
+      if (!state.active || state.stoppedByUser || !this.mqttConnected || this.shuttingDown) {
+        state.timer = null;
+        return;
+      }
       const latest = await this.deviceRepo.findOne({
         where: { id: dev.id, deletedAt: IsNull() },
       });
-      if (!latest) {
+      const rt = this.deviceStates.get(dev.id);
+      if (!latest || latest.isEnabled === false || (rt && rt.configGeneration !== state.configGeneration)) {
         state.active = false;
+        state.timer = null;
         this.rangePollByDevice.delete(dev.id);
         return;
       }
 
       for (let i = 0; i < state.totalChunks; i++) {
-        if (!state.active || !this.mqttConnected) return;
+        if (!state.active || state.stoppedByUser || !this.mqttConnected || this.shuttingDown) {
+          state.timer = null;
+          return;
+        }
         state.currentChunkIndex = i;
 
-        // Wait briefly if bus is busy with a write or another in-flight request
         for (let w = 0; w < 25; w++) {
-          if (!state.active || !this.mqttConnected) return;
+          if (!state.active || state.stoppedByUser || !this.mqttConnected || this.shuttingDown) {
+            state.timer = null;
+            return;
+          }
           if (!bus.inFlight && bus.writeQueue.length === 0) break;
           await new Promise((r) => setTimeout(r, 120));
         }
@@ -1075,7 +1386,9 @@ export class CommunicationService
             where: { id: dev.id, deletedAt: IsNull() },
           })) || latest;
         try {
-          await this.readRegisters(freshDev, chunkStart, chunkQty);
+          await this.readRegisters(freshDev, chunkStart, chunkQty, {
+            expectedConfigGeneration: state.configGeneration,
+          });
           state.lastRunAt = new Date().toISOString();
           state.lastError = null;
         } catch (err) {
@@ -1083,32 +1396,40 @@ export class CommunicationService
           state.lastError = err instanceof Error ? err.message : String(err);
         }
 
-        if (i < state.totalChunks - 1 && state.active) {
+        if (i < state.totalChunks - 1 && state.active && !state.stoppedByUser) {
           await new Promise((r) => setTimeout(r, 120));
         }
       }
 
-      if (state.active && this.mqttConnected) {
+      if (state.active && !state.stoppedByUser && this.mqttConnected && !this.shuttingDown) {
         state.timer = setTimeout(runCycle, state.intervalMs);
+      } else {
+        state.timer = null;
       }
     };
 
+    if (state.timer) clearTimeout(state.timer);
     state.timer = setTimeout(runCycle, 50);
-    return this.getRangePollingStatus(dev.id);
   }
 
   async stopRangePolling(dev: Device) {
     const prev = this.rangePollByDevice.get(dev.id);
     if (prev) {
       prev.active = false;
+      prev.stoppedByUser = true;
       if (prev.timer) clearTimeout(prev.timer);
       prev.timer = null;
       this.rangePollByDevice.delete(dev.id);
     }
+    const rt = this.deviceStates.get(dev.id);
+    if (rt) {
+      rt.rangePollIntent = null;
+      rt.nextPollAtMs = Date.now();
+    }
     const tid = this.resolveTopicDeviceId(dev);
-    const bus = this.getOrCreateBus(tid);
-    if (this.mqttConnected && dev.autoPolling && !bus.pollTimer) {
-      this.schedulePoll(dev, tid, bus);
+    const bus = this.getOrCreateBus(this.resolvePhysicalBusKey(dev), tid);
+    if (this.mqttConnected && dev.autoPolling && dev.isEnabled !== false) {
+      this.scheduleBusWakeup(bus, 0);
     }
     return {
       active: false,
@@ -1127,7 +1448,14 @@ export class CommunicationService
       throw new BadRequestException('MQTT broker is not connected');
     }
     const topicDeviceId = this.resolveTopicDeviceId(dev);
-    const bus = this.getOrCreateBus(topicDeviceId);
+    const physicalBusKey = this.resolvePhysicalBusKey(dev);
+    const bus = this.getOrCreateBus(physicalBusKey, topicDeviceId);
+    let rt = this.deviceStates.get(dev.id);
+    if (!rt) {
+      rt = buildDeviceRuntimeState(undefined, dev, Date.now(), 0);
+      this.deviceStates.set(dev.id, rt);
+    }
+    const configGenAtQueue = rt.configGeneration;
     if (bus.writeQueue.length >= this.writeQueueCap) {
       throw new BadRequestException('Per-device write queue full (overload protection)');
     }
@@ -1169,6 +1497,9 @@ export class CommunicationService
               requestId,
               deviceId: dev.id,
               topicDeviceId,
+              physicalBusKey,
+              configGeneration: configGenAtQueue,
+              connectionEpoch: epochAtQueue,
               fc: 6,
               slaveId,
               startAddr: address,
@@ -1197,7 +1528,7 @@ export class CommunicationService
               );
             }, this.writeTimeoutMs);
 
-            bus.inFlight = tx;
+            this.setBusInFlight(bus, tx);
 
             this.metrics.reqOut += 1;
             this.pushModbusLog({

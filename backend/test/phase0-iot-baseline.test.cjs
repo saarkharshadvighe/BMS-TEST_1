@@ -186,7 +186,7 @@ test('Phase 0 Baseline: Dashboard GET /tanks & /registers generate 0 MQTT publis
   comm.disconnect();
 });
 
-test('Phase 0 Known Defect ISS-01: Multi-slave sharing one gateway leaves Slave 2 unpolled', async () => {
+test('Phase 2 Resolved ISS-01: Multi-slave sharing one gateway both receive fair polling', async () => {
   const broker = new MockMqttBroker();
   const s1 = broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'WM_SHARED', slaveId: 1, delayMs: 2 }));
   const s2 = broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'WM_SHARED', slaveId: 2, delayMs: 2 }));
@@ -197,12 +197,14 @@ test('Phase 0 Known Defect ISS-01: Multi-slave sharing one gateway leaves Slave 
   const comm = new CommunicationService(brokerRepo, deviceRepo);
 
   process.env.MQTT_HOST = '127.0.0.1';
+  process.env.POLL_JITTER_MAX_MS = '20';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 560));
+  await new Promise((r) => setTimeout(r, 320));
   comm.disconnect();
+  delete process.env.POLL_JITTER_MAX_MS;
 
   assert.ok(s1.reqCount > 0, 'Slave 1 should be polled');
-  assert.equal(s2.reqCount, 0, 'CONFIRMED DEFECT ISS-01: Slave 2 on same gateway receives 0 polls');
+  assert.ok(s2.reqCount > 0, 'RESOLVED ISS-01: Slave 2 on same gateway receives fair polling');
 });
 
 test('Phase 1 Resolved ISS-02: FC06 queued while FC03 is inFlight dispatches automatically', async () => {
@@ -273,7 +275,7 @@ test('Phase 0 Known Defect ISS-14: Late FC03 response of identical slave/qty mat
   assert.equal(matched, true, 'CONFIRMED LIMITATION ISS-14: Matcher cannot distinguish two qty=5 reads without guard/gen');
 });
 
-test('Phase 0 Known Defect ISS-19: Active range poll is cleared on disconnect and not restored on connect', async () => {
+test('Phase 2 Resolved ISS-19: Active range poll is preserved and safely restored after reconnect', async () => {
   const broker = new MockMqttBroker();
   broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'WM_RP', slaveId: 1, delayMs: 2 }));
   const dev = makeDevice({ id: 'd-rp', topicDeviceId: 'WM_RP', autoPolling: false });
@@ -288,11 +290,13 @@ test('Phase 0 Known Defect ISS-19: Active range poll is cleared on disconnect an
   assert.equal(comm.getRangePollingStatus('d-rp').active, true);
 
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 30));
   assert.equal(
     comm.getRangePollingStatus('d-rp').active,
-    false,
-    'CONFIRMED DEFECT ISS-19: Range poll does not auto-restore after reconnect',
+    true,
+    'RESOLVED ISS-19: Active range poll intent restores after reconnect',
   );
+  await comm.stopRangePolling(dev);
+  assert.equal(comm.getRangePollingStatus('d-rp').active, false);
   comm.disconnect();
 });
