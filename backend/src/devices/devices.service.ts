@@ -22,6 +22,7 @@ import { Organisation } from '../organisations/entities/organisation.entity';
 import { Distributor } from '../distributors/entities/distributor.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { revalidateDbAuthorization } from '../common/helpers/write-authz.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { isActuatorOrModeRegister } from '../communication/register-read-planner';
@@ -561,6 +562,13 @@ export class DevicesService {
       (await this.repo.findOne({ where: { id: existing.id, deletedAt: IsNull() } })) ??
       ({ ...existing, ...metadataPatch } as Device);
     this.communicationService?.onDeviceUpserted?.(saved);
+    if (
+      (dto.towerId !== undefined && dto.towerId !== existing.towerId) ||
+      (dto.flatId !== undefined && dto.flatId !== existing.flatId) ||
+      saved.isEnabled === false
+    ) {
+      await RealtimeInvalidationBus.invalidateDevice(saved.id);
+    }
 
     await this.auditLogsService.log({
       userId: user.userId,
@@ -1223,6 +1231,7 @@ export class DevicesService {
       await this.repo.save(existing);
     }
     this.communicationService?.onDeviceRemoved?.(existing.id);
+    await RealtimeInvalidationBus.invalidateDevice(existing.id);
 
     await this.auditLogsService.log({
       userId: user.userId,

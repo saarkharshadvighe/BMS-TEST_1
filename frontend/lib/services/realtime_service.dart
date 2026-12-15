@@ -9,26 +9,36 @@ class DeviceRealtimeState {
   final String deviceId;
   int sessionEpoch;
   int configGeneration;
+  int streamSeq;
   int stateRevision;
+  int metadataRevision;
   int persistedRevision;
   String availability;
   String connectionStatus;
   String? lastSuccessAt;
   bool isStale;
   List<int> registerValues;
+  Map<int, int> desiredRegisters;
+  String persistenceStatus;
+  String? persistenceError;
 
   DeviceRealtimeState({
     required this.deviceId,
     required this.sessionEpoch,
     required this.configGeneration,
+    this.streamSeq = 0,
     required this.stateRevision,
+    this.metadataRevision = 1,
     required this.persistedRevision,
     required this.availability,
     required this.connectionStatus,
     required this.lastSuccessAt,
     required this.isStale,
     required this.registerValues,
-  });
+    Map<int, int>? desiredRegisters,
+    this.persistenceStatus = 'clean',
+    this.persistenceError,
+  }) : desiredRegisters = desiredRegisters ?? {};
 }
 
 class RealtimeService extends ChangeNotifier {
@@ -41,6 +51,7 @@ class RealtimeService extends ChangeNotifier {
   bool _connecting = false;
   bool _manualDisconnect = false;
   int _reconnectAttempt = 0;
+  int _connectionGen = 0;
   Timer? _reconnectTimer;
   Timer? _pingTimer;
   final _random = Random();
@@ -99,32 +110,39 @@ class RealtimeService extends ChangeNotifier {
       return;
     }
     _connecting = true;
+    final gen = ++_connectionGen;
     try {
       final url = buildWebSocketUrl();
       final connector = testConnectorOverride ?? connectRealtimeSocket;
-      _channel = await connector(
+      final channel = await connector(
         url,
         onOpen: () {
+          if (gen != _connectionGen || _manualDisconnect) return;
           _connecting = false;
           _authenticated = false;
           if (_token != null) {
             _sendJson({'type': 'auth', 'token': _token});
           }
         },
-        onMessage: _handleMessage,
+        onMessage: (raw) {
+          if (gen != _connectionGen || _manualDisconnect) return;
+          _handleMessage(raw);
+        },
         onClose: (code, _) {
+          if (gen != _connectionGen) return;
           _connecting = false;
           _authenticated = false;
           _pingTimer?.cancel();
           _pingTimer = null;
           _channel = null;
           notifyListeners();
-          // 4001 = auth rejected / expired -> do not spin reconnect
+          // 4001 = auth rejected / expired / revoked -> do not spin reconnect
           if (!_manualDisconnect && code != 4001) {
             _scheduleReconnect();
           }
         },
         onError: (_) {
+          if (gen != _connectionGen) return;
           _connecting = false;
           _authenticated = false;
           _channel = null;
@@ -133,7 +151,13 @@ class RealtimeService extends ChangeNotifier {
           }
         },
       );
+      if (gen != _connectionGen || _manualDisconnect) {
+        channel.close();
+        return;
+      }
+      _channel = channel;
     } catch (_) {
+      if (gen != _connectionGen) return;
       _connecting = false;
       _channel = null;
       if (!_manualDisconnect) {
@@ -157,6 +181,19 @@ class RealtimeService extends ChangeNotifier {
     _channel?.sendText(jsonEncode(msg));
   }
 
+  Map<int, int> _parseIntMap(dynamic raw) {
+    final out = <int, int>{};
+    if (raw is Map) {
+      raw.forEach((k, v) {
+        final addr = int.tryParse(k.toString());
+        if (addr != null && addr >= 0 && v is num) {
+          out[addr] = v.toInt();
+        }
+      });
+    }
+    return out;
+  }
+
   void _handleMessage(String raw) {
     try {
       final msg = jsonDecode(raw) as Map<String, dynamic>;
@@ -178,23 +215,66 @@ class RealtimeService extends ChangeNotifier {
         return;
       }
 
+      if (type == 'subscription:error') {
+        final deviceId = msg['deviceId']?.toString();
+        final err = (msg['error']?.toString() ?? '').toLowerCase();
+        if (deviceId != null &&
+            (err.contains('revoked') ||
+                err.contains('denied') ||
+                err.contains('removed'))) {
+          _states.remove(deviceId);
+          _deviceRefCounts.remove(deviceId);
+          _deviceUpdateController.add(deviceId);
+          notifyListeners();
+        }
+        return;
+      }
+
       if (type == 'device:snapshot') {
         final deviceId = msg['deviceId']?.toString();
         if (deviceId == null) return;
+        final nextEpoch = (msg['sessionEpoch'] as num?)?.toInt() ?? 0;
+        final nextGen = (msg['configGeneration'] as num?)?.toInt() ?? 0;
+        final nextRev = (msg['stateRevision'] as num?)?.toInt() ?? 0;
+        final nextMetaRev = (msg['metadataRevision'] as num?)?.toInt() ?? 1;
+        final nextSeq = (msg['streamSeq'] as num?)?.toInt() ?? 0;
+        final current = _states[deviceId];
+
+        // Do not overwrite newer state with an older snapshot from the same epoch+generation
+        if (current != null &&
+            current.sessionEpoch == nextEpoch &&
+            current.configGeneration == nextGen) {
+          if (nextRev < current.stateRevision) return;
+          if (nextRev == current.stateRevision &&
+              nextMetaRev < current.metadataRevision) {
+            return;
+          }
+        }
+
         final regsRaw = (msg['registerValues'] as List<dynamic>?) ?? const [];
         final regs = regsRaw.map((e) => (e as num?)?.toInt() ?? 0).toList();
+        final avail = msg['availability']?.toString() ?? 'unknown';
         _states[deviceId] = DeviceRealtimeState(
           deviceId: deviceId,
-          sessionEpoch: (msg['sessionEpoch'] as num?)?.toInt() ?? 0,
-          configGeneration: (msg['configGeneration'] as num?)?.toInt() ?? 0,
-          stateRevision: (msg['stateRevision'] as num?)?.toInt() ?? 0,
+          sessionEpoch: nextEpoch,
+          configGeneration: nextGen,
+          streamSeq: nextSeq,
+          stateRevision: nextRev,
+          metadataRevision: nextMetaRev,
           persistedRevision: (msg['persistedRevision'] as num?)?.toInt() ?? 0,
-          availability: msg['availability']?.toString() ?? 'unknown',
+          availability: avail,
           connectionStatus:
               msg['connectionStatus']?.toString() ?? 'Not Connected',
           lastSuccessAt: msg['lastSuccessAt']?.toString(),
-          isStale: msg['isStale'] == true,
+          isStale: msg['isStale'] == true ||
+              avail == 'offline' ||
+              avail == 'stale',
           registerValues: regs,
+          desiredRegisters: _parseIntMap(msg['desiredRegisters']),
+          persistenceStatus: msg['persistencePending'] == true
+              ? 'pending'
+              : (msg['persistenceError'] != null ? 'error' : 'clean'),
+          persistenceError: msg['persistenceError']?.toString(),
         );
         _deviceUpdateController.add(deviceId);
         notifyListeners();
@@ -207,17 +287,36 @@ class RealtimeService extends ChangeNotifier {
         final current = _states[deviceId];
         final nextEpoch = (msg['sessionEpoch'] as num?)?.toInt() ?? 0;
         final nextGen = (msg['configGeneration'] as num?)?.toInt() ?? 0;
+        final nextSeq = (msg['streamSeq'] as num?)?.toInt() ?? 0;
         final baseRev = (msg['baseRevision'] as num?)?.toInt() ?? 0;
         final nextRev = (msg['stateRevision'] as num?)?.toInt() ?? 0;
+        final nextMetaRev =
+            (msg['metadataRevision'] as num?)?.toInt() ?? current?.metadataRevision ?? 1;
 
         if (current == null ||
             current.sessionEpoch != nextEpoch ||
             current.configGeneration != nextGen ||
-            baseRev > current.stateRevision) {
+            baseRev > current.stateRevision ||
+            (nextSeq > 0 && current.streamSeq > 0 && nextSeq > current.streamSeq + 1)) {
           _sendJson({'type': 'device:resync', 'deviceId': deviceId});
           return;
         }
-        if (nextRev <= current.stateRevision) return;
+
+        // Duplicate / out-of-order rejection
+        if (nextSeq > 0 && current.streamSeq > 0 && nextSeq <= current.streamSeq) {
+          return;
+        }
+        final isMetadataUpdate = msg['metadataOnly'] == true ||
+            nextMetaRev > current.metadataRevision ||
+            (nextSeq > current.streamSeq && nextSeq > 0) ||
+            (msg['observationAt'] != null &&
+                msg['observationAt']?.toString() != current.lastSuccessAt) ||
+            (msg['availability'] != null &&
+                msg['availability']?.toString() != current.availability) ||
+            (msg['persistenceStatus'] != null &&
+                msg['persistenceStatus']?.toString() != current.persistenceStatus);
+
+        if (nextRev <= current.stateRevision && !isMetadataUpdate) return;
 
         final changed = msg['changedRegisters'] as Map<String, dynamic>? ?? {};
         changed.forEach((k, v) {
@@ -229,17 +328,31 @@ class RealtimeService extends ChangeNotifier {
             current.registerValues[addr] = (v as num?)?.toInt() ?? 0;
           }
         });
-        current.stateRevision = nextRev;
+        if (msg.containsKey('desiredRegisters')) {
+          current.desiredRegisters = _parseIntMap(msg['desiredRegisters']);
+        }
+        current.streamSeq = nextSeq > 0 ? nextSeq : current.streamSeq;
+        current.stateRevision = max(current.stateRevision, nextRev);
+        current.metadataRevision = max(current.metadataRevision, nextMetaRev);
         current.persistedRevision =
             (msg['persistedRevision'] as num?)?.toInt() ??
                 current.persistedRevision;
         current.availability =
             msg['availability']?.toString() ?? current.availability;
         current.connectionStatus =
-            current.availability == 'online' ? 'Connected' : 'Not Connected';
+            msg['connectionStatus']?.toString() ??
+                (current.availability == 'online'
+                    ? 'Connected'
+                    : 'Not Connected');
         current.lastSuccessAt =
             msg['observationAt']?.toString() ?? current.lastSuccessAt;
-        current.isStale = false;
+        current.persistenceStatus =
+            msg['persistenceStatus']?.toString() ?? current.persistenceStatus;
+        current.persistenceError = msg['persistenceError']?.toString();
+        current.isStale = msg.containsKey('isStale')
+            ? msg['isStale'] == true
+            : (current.availability == 'offline' ||
+                current.availability == 'stale');
         _deviceUpdateController.add(deviceId);
         notifyListeners();
         return;
@@ -301,6 +414,7 @@ class RealtimeService extends ChangeNotifier {
   }
 
   void _closeSocketOnly() {
+    _connectionGen++;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _pingTimer?.cancel();

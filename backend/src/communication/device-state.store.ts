@@ -68,14 +68,19 @@ export interface DeviceStateSnapshot {
 export interface DeviceStateChangeEvent {
   deviceId: string;
   stateRevision: number;
+  metadataRevision: number;
   sessionEpoch: number;
   configGeneration: number;
   changedAddresses: number[];
   changedValues: Record<number, number>;
   availability: DeviceAvailability;
+  connectionStatus: 'Connected' | 'Not Connected';
+  isStale: boolean;
   observationAtMs: number | null;
   persistedRevision: number;
   persistenceStatus: 'clean' | 'pending' | 'persisted' | 'error';
+  persistenceError?: string | null;
+  desiredRegisters?: Record<number, number>;
 }
 
 export interface PersistenceCommitGuard {
@@ -170,17 +175,26 @@ export class DeviceStateStore {
     for (const addr of changedAddresses) {
       changedValues[addr] = state.registers[addr];
     }
+    const isStale =
+      state.availability === 'offline' ||
+      state.availability === 'stale' ||
+      state.lastSuccessAtMs === null;
     const ev: DeviceStateChangeEvent = {
       deviceId: state.deviceId,
       stateRevision: state.stateRevision,
+      metadataRevision: state.metadataRevision,
       sessionEpoch: state.sessionEpoch,
       configGeneration: state.configGeneration,
       changedAddresses: [...changedAddresses],
       changedValues,
       availability: state.availability,
+      connectionStatus: state.connectionStatus,
+      isStale,
       observationAtMs: state.lastSuccessAtMs,
       persistedRevision: state.persistedRevision,
       persistenceStatus: status,
+      persistenceError: state.persistenceError,
+      desiredRegisters: Object.keys(state.desiredRegisters).length > 0 ? { ...state.desiredRegisters } : undefined,
     };
     for (const fn of this.listeners) {
       try {
@@ -452,6 +466,9 @@ export class DeviceStateStore {
         st.dirty = true;
         this.schedulePersistence(st);
       }
+      this.emitChange(st, [], st.dirty ? 'pending' : 'clean');
+    } else {
+      this.emitChange(st, [], st.dirty ? 'pending' : 'clean');
     }
   }
 

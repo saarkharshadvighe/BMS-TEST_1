@@ -12,6 +12,7 @@ import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { ResidentMembership } from './entities/resident-membership.entity';
 import { Society } from '../societies/entities/society.entity';
+import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { Tower } from '../towers/entities/tower.entity';
 import { Flat } from '../flats/entities/flat.entity';
 import { User } from '../users/entities/user.entity';
@@ -356,6 +357,7 @@ export class ResidentialService implements OnModuleInit {
     mem.rejectionReason = reason || 'Rejected by Society Head';
     mem.approvedBy = user.username;
     const saved = await this.memRepo.save(mem);
+    await RealtimeInvalidationBus.invalidateUser(saved.userId);
     await this.auditLogsService.log({
       userId: user.userId,
       userName: user.username,

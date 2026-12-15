@@ -112,4 +112,144 @@ void main() {
       RealtimeService.testConnectorOverride = null;
     }
   });
+
+  test('Gate D RealtimeService: metadata-only updates, stale/offline preservation, desired isolation & auth revocation', () async {
+    final fake = _FakeSocketChannel();
+    RealtimeService.testConnectorOverride = (
+      String url, {
+      required void Function() onOpen,
+      required void Function(String message) onMessage,
+      required void Function(int? code, String? reason) onClose,
+      required void Function(Object error) onError,
+    }) async {
+      fake.onMessage = onMessage;
+      fake.onClose = onClose;
+      Timer.run(onOpen);
+      return fake;
+    };
+
+    final rt = RealtimeService.instance;
+    try {
+      rt.subscribeDevice('dev-m', token: 'jwt-d');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      fake.onMessage(jsonEncode({'type': 'auth:ack', 'userId': 'u1'}));
+
+      fake.onMessage(jsonEncode({
+        'type': 'device:snapshot',
+        'deviceId': 'dev-m',
+        'sessionEpoch': 1,
+        'configGeneration': 1,
+        'streamSeq': 1,
+        'stateRevision': 10,
+        'metadataRevision': 1,
+        'persistedRevision': 10,
+        'availability': 'online',
+        'connectionStatus': 'Connected',
+        'lastSuccessAt': '2026-12-15T10:00:00Z',
+        'isStale': false,
+        'registerValues': List<int>.filled(260, 0)..[150] = 75,
+        'desiredRegisters': {'251': 300},
+      }));
+
+      // Older snapshot must NOT overwrite newer state
+      fake.onMessage(jsonEncode({
+        'type': 'device:snapshot',
+        'deviceId': 'dev-m',
+        'sessionEpoch': 1,
+        'configGeneration': 1,
+        'streamSeq': 0,
+        'stateRevision': 9,
+        'metadataRevision': 1,
+        'persistedRevision': 9,
+        'availability': 'online',
+        'connectionStatus': 'Connected',
+        'isStale': false,
+        'registerValues': List<int>.filled(260, 0)..[150] = 10,
+      }));
+      expect(rt.getDeviceState('dev-m')?.registerValues[150], 75);
+      expect(rt.getDeviceState('dev-m')?.desiredRegisters[251], 300);
+
+      // Metadata-only update (stateRevision unchanged=10, streamSeq=2) refreshes timestamp
+      fake.onMessage(jsonEncode({
+        'type': 'device:delta',
+        'deviceId': 'dev-m',
+        'sessionEpoch': 1,
+        'configGeneration': 1,
+        'streamSeq': 2,
+        'baseRevision': 10,
+        'stateRevision': 10,
+        'metadataRevision': 2,
+        'persistedRevision': 10,
+        'availability': 'online',
+        'connectionStatus': 'Connected',
+        'isStale': false,
+        'metadataOnly': true,
+        'observationAt': '2026-12-15T10:01:00Z',
+        'changedRegisters': {},
+      }));
+      expect(rt.getDeviceState('dev-m')?.lastSuccessAt, '2026-12-15T10:01:00Z');
+      expect(rt.getDeviceState('dev-m')?.streamSeq, 2);
+
+      // Duplicate streamSeq=2 ignored
+      fake.onMessage(jsonEncode({
+        'type': 'device:delta',
+        'deviceId': 'dev-m',
+        'sessionEpoch': 1,
+        'configGeneration': 1,
+        'streamSeq': 2,
+        'baseRevision': 10,
+        'stateRevision': 10,
+        'metadataRevision': 2,
+        'availability': 'offline',
+        'isStale': true,
+        'changedRegisters': {'150': 0},
+      }));
+      expect(rt.getDeviceState('dev-m')?.registerValues[150], 75);
+
+      // Offline transition preserves last-known value 75 & sets isStale=true
+      fake.onMessage(jsonEncode({
+        'type': 'device:delta',
+        'deviceId': 'dev-m',
+        'sessionEpoch': 1,
+        'configGeneration': 1,
+        'streamSeq': 3,
+        'baseRevision': 10,
+        'stateRevision': 11,
+        'metadataRevision': 2,
+        'availability': 'offline',
+        'connectionStatus': 'Not Connected',
+        'isStale': true,
+        'changedRegisters': {},
+      }));
+      expect(rt.getDeviceState('dev-m')?.isStale, isTrue);
+      expect(rt.getDeviceState('dev-m')?.registerValues[150], 75);
+
+      // Unauthorized device removal clears local state
+      fake.onMessage(jsonEncode({
+        'type': 'subscription:error',
+        'deviceId': 'dev-m',
+        'error': 'Device access revoked',
+      }));
+      expect(rt.getDeviceState('dev-m'), isNull);
+
+      // Obsolete socket message after disconnect is ignored
+      rt.disconnect();
+      fake.onMessage(jsonEncode({
+        'type': 'device:snapshot',
+        'deviceId': 'dev-m',
+        'sessionEpoch': 1,
+        'configGeneration': 1,
+        'stateRevision': 1,
+        'persistedRevision': 1,
+        'availability': 'online',
+        'connectionStatus': 'Connected',
+        'isStale': false,
+        'registerValues': [99],
+      }));
+      expect(rt.getDeviceState('dev-m'), isNull);
+    } finally {
+      rt.disconnect();
+      RealtimeService.testConnectorOverride = null;
+    }
+  });
 }

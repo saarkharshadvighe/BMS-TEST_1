@@ -14,6 +14,102 @@ import { Society } from '../../societies/entities/society.entity';
  * directly against the database immediately before hardware command dispatch.
  * Always fails closed on missing data or database errors.
  */
+export async function resolveFreshDbAuthUser(params: {
+  dataSource?: DataSource;
+  user?: AuthUser;
+}): Promise<AuthUser | null> {
+  const { dataSource, user } = params;
+  if (!dataSource || typeof dataSource.getRepository !== 'function' || !user?.userId) {
+    return null;
+  }
+
+  try {
+    const userRepo = dataSource.getRepository(User);
+    const freshUser = await userRepo.findOne({
+      where: { id: user.userId, deletedAt: IsNull() },
+      relations: ['assignments'],
+    });
+    if (!freshUser || !freshUser.isEnabled) {
+      return null;
+    }
+
+    const assignmentId = user.workspace?.assignmentId || user.activeAssignment?.id;
+    const portal = user.workspace?.portal;
+    const freshAssignment = (freshUser.assignments || [])
+      .filter((a) => a.isEnabled && !a.deletedAt)
+      .find((a) => (assignmentId ? a.id === assignmentId : true));
+
+    if (!freshAssignment) {
+      return null;
+    }
+
+    if (portal) {
+      const matchesPortal =
+        (portal === 'platform_admin' && freshAssignment.role === RoleName.SUPER_ADMIN) ||
+        (portal === 'distributor' &&
+          freshAssignment.role === RoleName.DISTRIBUTOR_ADMIN &&
+          !!freshAssignment.distributorId) ||
+        (portal === 'society_head' &&
+          freshAssignment.role === RoleName.SOCIETY_ADMIN &&
+          !!freshAssignment.societyId) ||
+        (portal === 'residential' &&
+          freshAssignment.role === RoleName.VIEWER &&
+          !!freshAssignment.societyId &&
+          !!freshAssignment.flatId);
+      if (!matchesPortal) {
+        return null;
+      }
+      if (portal === 'residential') {
+        const memRepo = dataSource.getRepository(ResidentMembership);
+        const approved = await memRepo.findOne({
+          where: {
+            userId: freshUser.id,
+            societyId: freshAssignment.societyId,
+            flatId: freshAssignment.flatId,
+            status: 'Approved',
+            emailVerified: true,
+            deletedAt: IsNull(),
+          },
+        });
+        if (!approved) return null;
+      }
+    }
+
+    const activeAssignment: AuthAssignment = {
+      id: freshAssignment.id,
+      role: freshAssignment.role,
+      distributorId: freshAssignment.distributorId,
+      organisationId: freshAssignment.organisationId,
+      societyId: freshAssignment.societyId,
+      towerId: freshAssignment.towerId,
+      flatId: freshAssignment.flatId,
+    };
+    return {
+      userId: freshUser.id,
+      username: freshUser.username,
+      email: freshUser.email,
+      fullName: freshUser.fullName,
+      workspace: portal
+        ? {
+            portal,
+            assignmentId: freshAssignment.id,
+            id: freshAssignment.id,
+            role: freshAssignment.role,
+            distributorId: freshAssignment.distributorId,
+            organisationId: freshAssignment.organisationId,
+            societyId: freshAssignment.societyId,
+            towerId: freshAssignment.towerId,
+            flatId: freshAssignment.flatId,
+          }
+        : user.workspace,
+      activeAssignment,
+      assignments: [activeAssignment],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function revalidateDbAuthorization(params: {
   dataSource?: DataSource;
   user?: AuthUser;

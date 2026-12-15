@@ -12,6 +12,7 @@ import { User } from './entities/user.entity';
 import { UserRoleAssignment } from './entities/user-role-assignment.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { RoleName } from '../common/enums/role.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 
@@ -192,6 +193,9 @@ export class UsersService {
     existing.isEnabled = isEnabled;
     existing.updatedBy = user.username;
     const saved = await this.repo.save(existing);
+    if (!isEnabled) {
+      await RealtimeInvalidationBus.invalidateUser(saved.id);
+    }
 
     await this.auditLogsService.log({
       userId: user.userId,
