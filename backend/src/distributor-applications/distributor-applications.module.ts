@@ -6,9 +6,13 @@ import { DistributorApplicationsService } from './distributor-applications.servi
 import { DistributorApplicationsController } from './distributor-applications.controller';
 import { MailService } from '../mail/mail.service';
 import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([DistributorApplication, Invitation])],
+  imports: [
+    TypeOrmModule.forFeature([DistributorApplication, Invitation]),
+    AuthModule,
+  ],
   controllers: [DistributorApplicationsController],
   providers: [DistributorApplicationsService, MailService, OptionalJwtAuthGuard],
   exports: [DistributorApplicationsService],

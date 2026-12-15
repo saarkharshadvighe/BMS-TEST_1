@@ -15,6 +15,7 @@ import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { RoleName } from '../common/enums/role.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { FirebaseService } from '../auth/firebase.service';
 
 @Injectable()
 export class UsersService {
@@ -25,6 +26,7 @@ export class UsersService {
     private readonly assignmentRepo: Repository<UserRoleAssignment>,
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
+    private readonly firebaseService: FirebaseService,
   ) {}
 
   private sanitizeUser(u: User) {
@@ -121,33 +123,40 @@ export class UsersService {
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
-    const saved = await this.dataSource.transaction(async (manager) => {
-      const newUser = manager.create(User, {
-        fullName: dto.fullName,
-        email: dto.email,
-        contactNumber: dto.contactNumber,
-        username: dto.username,
-        passwordHash,
-        isEnabled: dto.isEnabled ?? true,
-        createdBy: user.username,
-        updatedBy: user.username,
-      });
-      const createdUser = await manager.save(User, newUser);
+    const saved = await this.firebaseService.withIdentity(
+      dto.email.toString().trim().toLowerCase(),
+      dto.password.toString(),
+      dto.fullName.toString().trim(),
+      async (firebaseUid) =>
+        this.dataSource.transaction(async (manager) => {
+          const newUser = manager.create(User, {
+            fullName: dto.fullName,
+            email: dto.email.toString().trim().toLowerCase(),
+            contactNumber: dto.contactNumber,
+            username: dto.username,
+            passwordHash,
+            firebaseUid,
+            isEnabled: dto.isEnabled ?? true,
+            createdBy: user.username,
+            updatedBy: user.username,
+          });
+          const createdUser = await manager.save(User, newUser);
 
-      const assignment = manager.create(UserRoleAssignment, {
-        userId: createdUser.id,
-        role: dto.role,
-        distributorId: dto.distributorId || null,
-        organisationId: dto.organisationId || null,
-        societyId: dto.societyId || null,
-        towerId: dto.towerId || null,
-        createdBy: user.username,
-        updatedBy: user.username,
-      });
-      const createdAssignment = await manager.save(UserRoleAssignment, assignment);
-      createdUser.assignments = [createdAssignment];
-      return createdUser;
-    });
+          const assignment = manager.create(UserRoleAssignment, {
+            userId: createdUser.id,
+            role: dto.role,
+            distributorId: dto.distributorId || null,
+            organisationId: dto.organisationId || null,
+            societyId: dto.societyId || null,
+            towerId: dto.towerId || null,
+            createdBy: user.username,
+            updatedBy: user.username,
+          });
+          const createdAssignment = await manager.save(UserRoleAssignment, assignment);
+          createdUser.assignments = [createdAssignment];
+          return createdUser;
+        }),
+    );
 
     await this.auditLogsService.log({
       userId: user.userId,

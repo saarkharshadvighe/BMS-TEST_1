@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
@@ -130,12 +131,30 @@ class AuthProvider extends ChangeNotifier {
     _workspace = null;
     notifyListeners();
     try {
-      final res = await api.post('/auth/login', {
-        'usernameOrEmail': usernameOrEmail,
-        'password': password,
-        'portal': portal,
-        if (assignmentId != null) 'assignmentId': assignmentId,
-      });
+      Map<String, dynamic> res;
+      final trimmed = usernameOrEmail.trim();
+      if (trimmed.contains('@')) {
+        final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: trimmed,
+          password: password,
+        );
+        final idToken = await cred.user?.getIdToken();
+        if (idToken == null) {
+          throw Exception('Unable to obtain Firebase token');
+        }
+        res = await api.post('/auth/firebase-login', {
+          'idToken': idToken,
+          'portal': portal,
+          if (assignmentId != null) 'assignmentId': assignmentId,
+        });
+      } else {
+        res = await api.post('/auth/login', {
+          'usernameOrEmail': trimmed,
+          'password': password,
+          'portal': portal,
+          if (assignmentId != null) 'assignmentId': assignmentId,
+        });
+      }
       _token = res['accessToken'];
       _user = Map<String, dynamic>.from(res['user']);
       _workspace = Map<String, dynamic>.from(res['user']['workspace'] as Map);
@@ -166,6 +185,9 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> logout() async {
     RealtimeService.instance.disconnect();
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (_) {}
     _token = null;
     _user = null;
     _workspace = null;

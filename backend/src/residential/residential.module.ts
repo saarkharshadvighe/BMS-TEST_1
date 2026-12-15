@@ -7,10 +7,12 @@ import { Flat } from '../flats/entities/flat.entity';
 import { User } from '../users/entities/user.entity';
 import { ResidentialService } from './residential.service';
 import { ResidentialController } from './residential.controller';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([ResidentMembership, Society, Tower, Flat, User]),
+    AuthModule,
   ],
   controllers: [ResidentialController],
   providers: [ResidentialService],

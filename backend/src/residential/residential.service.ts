@@ -21,6 +21,7 @@ import { RoleName } from '../common/enums/role.enum';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { FirebaseService } from '../auth/firebase.service';
 
 @Injectable()
 export class ResidentialService implements OnModuleInit {
@@ -37,6 +38,7 @@ export class ResidentialService implements OnModuleInit {
     private readonly userRepo: Repository<User>,
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
+    private readonly firebaseService: FirebaseService,
   ) {}
 
   async onModuleInit() {
@@ -125,57 +127,88 @@ export class ResidentialService implements OnModuleInit {
     });
     if (!tower) throw new NotFoundException('Selected tower not found in society');
 
-    return this.dataSource.transaction(async (manager) => {
-      let user = await manager.findOne(User, {
-        where: { email: dto.email.trim().toLowerCase(), deletedAt: IsNull() },
-      });
-      if (!user) {
-        const passwordHash = await bcrypt.hash(dto.password, 10);
-        user = await manager.save(
-          manager.create(User, {
-            fullName: dto.fullName.trim(),
-            email: dto.email.trim().toLowerCase(),
-            contactNumber: dto.mobile.trim(),
-            username: dto.email.trim().toLowerCase(),
-            passwordHash,
-            isEnabled: true,
+    const normalizedEmail = dto.email.trim().toLowerCase();
+    const existingUser = await this.userRepo.findOne({
+      where: { email: normalizedEmail, deletedAt: IsNull() },
+    });
+
+    let createdFirebaseUid: string | null = null;
+    if (!existingUser) {
+      try {
+        createdFirebaseUid = await this.firebaseService.createUser(
+          normalizedEmail,
+          dto.password,
+          dto.fullName.trim(),
+        );
+      } catch (e: any) {
+        if (e?.code === 'auth/email-already-exists') {
+          throw new ConflictException('An account with this email already exists');
+        }
+        throw new BadRequestException(
+          e?.message || 'Failed to provision Firebase identity',
+        );
+      }
+    }
+
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        let user = await manager.findOne(User, {
+          where: { email: normalizedEmail, deletedAt: IsNull() },
+        });
+        if (!user) {
+          const passwordHash = await bcrypt.hash(dto.password, 10);
+          user = await manager.save(
+            manager.create(User, {
+              fullName: dto.fullName.trim(),
+              email: normalizedEmail,
+              contactNumber: dto.mobile.trim(),
+              username: normalizedEmail,
+              passwordHash,
+              firebaseUid: createdFirebaseUid,
+              isEnabled: true,
+            }),
+          );
+        }
+
+        const existingMem = await manager.findOne(ResidentMembership, {
+          where: { userId: user.id, flatId: flat.id, deletedAt: IsNull() },
+        });
+        if (existingMem && existingMem.status !== 'Rejected') {
+          throw new ConflictException(
+            'A membership request already exists for this flat',
+          );
+        }
+
+        const code = Math.floor(100000 + Math.random() * 900000).toString();
+        const mem = await manager.save(
+          manager.create(ResidentMembership, {
+            userId: user.id,
+            societyId: tower.societyId,
+            towerId: tower.id,
+            flatId: flat.id,
+            floorNumber: flat.floorNumber,
+            flatNumber: flat.flatNumber,
+            residentType: dto.residentType || 'Owner',
+            emailVerified: false,
+            verificationCodeHash: this.hashCode(code),
+            verificationExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
+            status: 'Pending Verification',
           }),
         );
-      }
 
-      const existingMem = await manager.findOne(ResidentMembership, {
-        where: { userId: user.id, flatId: flat.id, deletedAt: IsNull() },
+        return {
+          membershipId: mem.id,
+          email: user.email,
+          status: mem.status,
+          devVerificationCode: code, // Dev-only for local testing
+        };
       });
-      if (existingMem && existingMem.status !== 'Rejected') {
-        throw new ConflictException(
-          'A membership request already exists for this flat',
-        );
+    } catch (err) {
+      if (createdFirebaseUid) {
+        await this.firebaseService.deleteUser(createdFirebaseUid).catch(() => undefined);
       }
-
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
-      const mem = await manager.save(
-        manager.create(ResidentMembership, {
-          userId: user.id,
-          societyId: tower.societyId,
-          towerId: tower.id,
-          flatId: flat.id,
-          floorNumber: flat.floorNumber,
-          flatNumber: flat.flatNumber,
-          residentType: dto.residentType || 'Owner',
-          emailVerified: false,
-          verificationCodeHash: this.hashCode(code),
-          verificationExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
-          status: 'Pending Verification',
-        }),
-      );
-
-      return {
-        membershipId: mem.id,
-        email: user.email,
-        status: mem.status,
-        devVerificationCode: code, // Dev-only for local testing
-      };
-    });
+      throw err;
+    }
   }
 
   async verifyEmail(email: string, code: string) {

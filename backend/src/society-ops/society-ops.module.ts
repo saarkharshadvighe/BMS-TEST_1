@@ -11,6 +11,7 @@ import { Device } from '../devices/entities/device.entity';
 import { User } from '../users/entities/user.entity';
 import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
 import { CommunicationModule } from '../communication/communication.module';
+import { AuthModule } from '../auth/auth.module';
 import { SocietyOpsService } from './society-ops.service';
 import {
   PublicSocietyOpsController,
@@ -32,6 +33,7 @@ import {
       UserRoleAssignment,
     ]),
     CommunicationModule,
+    AuthModule,
   ],
   controllers: [SocietyOpsController, PublicSocietyOpsController],
   providers: [SocietyOpsService],

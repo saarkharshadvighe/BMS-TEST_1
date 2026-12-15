@@ -7,6 +7,7 @@ import { ResidentMembership } from '../residential/entities/resident-membership.
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtStrategy, JWT_SECRET } from './jwt.strategy';
+import { FirebaseService } from './firebase.service';
 
 @Module({
   imports: [
@@ -18,7 +19,7 @@ import { JwtStrategy, JWT_SECRET } from './jwt.strategy';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
-  exports: [AuthService, JwtModule],
+  providers: [AuthService, JwtStrategy, FirebaseService],
+  exports: [AuthService, JwtModule, FirebaseService],
 })
 export class AuthModule {}

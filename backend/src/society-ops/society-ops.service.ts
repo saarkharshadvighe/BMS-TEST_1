@@ -22,6 +22,7 @@ import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RoleName } from '../common/enums/role.enum';
 import { CommunicationService } from '../communication/communication.service';
+import { FirebaseService } from '../auth/firebase.service';
 
 @Injectable()
 export class SocietyOpsService {
@@ -46,6 +47,7 @@ export class SocietyOpsService {
     private readonly userRepo: Repository<User>,
     private readonly dataSource: DataSource,
     private readonly communicationService: CommunicationService,
+    private readonly firebaseService: FirebaseService,
   ) {}
 
   private async resolveSociety(user: AuthUser, requestedSocietyId?: string): Promise<Society> {
@@ -223,20 +225,26 @@ export class SocietyOpsService {
 
     const passwordHash = await bcrypt.hash(password, 10);
 
-    const result = await this.dataSource.transaction(async (manager) => {
-      const createdUser = await manager.save(
-        User,
-        manager.create(User, {
-          fullName: dto.fullName.toString().trim(),
-          email,
-          contactNumber: dto.contactNumber?.toString().trim() || null,
-          username,
-          passwordHash,
-          isEnabled: true,
-          createdBy: user.username,
-          updatedBy: user.username,
-        }),
-      );
+    const result = await this.firebaseService.withIdentity(
+      email,
+      password,
+      dto.fullName.toString().trim(),
+      async (firebaseUid) =>
+        this.dataSource.transaction(async (manager) => {
+          const createdUser = await manager.save(
+            User,
+            manager.create(User, {
+              fullName: dto.fullName.toString().trim(),
+              email,
+              contactNumber: dto.contactNumber?.toString().trim() || null,
+              username,
+              passwordHash,
+              firebaseUid,
+              isEnabled: true,
+              createdBy: user.username,
+              updatedBy: user.username,
+            }),
+          );
 
       if (assignmentScope === 'towers') {
         for (const tid of towerIds) {
@@ -295,7 +303,8 @@ export class SocietyOpsService {
           role: RoleName.STAFF,
         },
       };
-    });
+        }),
+    );
 
     return result;
   }
@@ -505,20 +514,26 @@ export class SocietyOpsService {
 
     const passwordHash = await bcrypt.hash(dto.password.toString(), 10);
 
-    const registration = await this.dataSource.transaction(async (manager) => {
-      const createdUser = await manager.save(
-        User,
-        manager.create(User, {
-          fullName: dto.fullName.toString().trim(),
-          email,
-          contactNumber: dto.contactNumber?.toString().trim() || null,
-          username,
-          passwordHash,
-          isEnabled: false, // Pending verification by Society Head
-          createdBy: username,
-          updatedBy: username,
-        }),
-      );
+    const registration = await this.firebaseService.withIdentity(
+      email,
+      dto.password.toString(),
+      dto.fullName.toString().trim(),
+      async (firebaseUid) =>
+        this.dataSource.transaction(async (manager) => {
+          const createdUser = await manager.save(
+            User,
+            manager.create(User, {
+              fullName: dto.fullName.toString().trim(),
+              email,
+              contactNumber: dto.contactNumber?.toString().trim() || null,
+              username,
+              passwordHash,
+              firebaseUid,
+              isEnabled: false, // Pending verification by Society Head
+              createdBy: username,
+              updatedBy: username,
+            }),
+          );
 
       await manager.save(
         UserRoleAssignment,
@@ -534,22 +549,23 @@ export class SocietyOpsService {
         }),
       );
 
-      return manager.save(
-        ResidentRegistration,
-        manager.create(ResidentRegistration, {
-          userId: createdUser.id,
-          societyId: soc.id,
-          requestedTowerId: dto.requestedTowerId || null,
-          requestedTowerName,
-          flatNumber: dto.flatNumber?.toString().trim() || null,
-          fullName: dto.fullName.toString().trim(),
-          email,
-          contactNumber: dto.contactNumber?.toString().trim() || null,
-          username,
-          status: 'pending',
+          return manager.save(
+            ResidentRegistration,
+            manager.create(ResidentRegistration, {
+              userId: createdUser.id,
+              societyId: soc.id,
+              requestedTowerId: dto.requestedTowerId || null,
+              requestedTowerName,
+              flatNumber: dto.flatNumber?.toString().trim() || null,
+              fullName: dto.fullName.toString().trim(),
+              email,
+              contactNumber: dto.contactNumber?.toString().trim() || null,
+              username,
+              status: 'pending',
+            }),
+          );
         }),
-      );
-    });
+    );
 
     return {
       message:

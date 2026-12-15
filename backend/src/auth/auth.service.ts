@@ -8,6 +8,7 @@ import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { ResidentMembership } from '../residential/entities/resident-membership.entity';
 import { RoleName } from '../common/enums/role.enum';
 import { IsNull } from 'typeorm';
+import { FirebaseService } from './firebase.service';
 
 @Injectable()
 export class AuthService {
@@ -18,6 +19,7 @@ export class AuthService {
     private readonly auditLogsService: AuditLogsService,
     @InjectRepository(ResidentMembership)
     private readonly membershipRepo: Repository<ResidentMembership>,
+    private readonly firebaseService: FirebaseService,
   ) {}
 
   async login(
@@ -41,6 +43,37 @@ export class AuthService {
     if (!valid) {
       throw new UnauthorizedException('Invalid credentials');
     }
+
+    return this.issuePortalSession(user, portal, assignmentId);
+  }
+
+  async firebaseLogin(idToken: string, portal: string, assignmentId?: string) {
+    let decoded;
+    try {
+      decoded = await this.firebaseService.verifyToken(idToken);
+    } catch {
+      throw new UnauthorizedException('Invalid or expired Firebase token');
+    }
+
+    const user = await this.userRepo
+      .createQueryBuilder('user')
+      .leftJoinAndSelect('user.assignments', 'assignments')
+      .where('user.firebaseUid = :uid', { uid: decoded.uid })
+      .andWhere('user.deletedAt IS NULL')
+      .getOne();
+
+    if (!user || !user.isEnabled) {
+      throw new UnauthorizedException('Account not mapped or disabled');
+    }
+
+    return this.issuePortalSession(user, portal, assignmentId);
+  }
+
+  private async issuePortalSession(
+    user: User,
+    portal: string,
+    assignmentId?: string,
+  ) {
 
     const assignments = (user.assignments || [])
       .filter((a) => a.isEnabled && !a.deletedAt)

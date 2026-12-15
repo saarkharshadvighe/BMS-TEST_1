@@ -18,6 +18,7 @@ import { RoleName } from '../common/enums/role.enum';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { MailService } from '../mail/mail.service';
+import { FirebaseService } from '../auth/firebase.service';
 
 @Injectable()
 export class DistributorApplicationsService {
@@ -29,6 +30,7 @@ export class DistributorApplicationsService {
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
     private readonly mailService: MailService,
+    private readonly firebaseService: FirebaseService,
   ) {}
 
   private hashToken(token: string): string {
@@ -312,31 +314,48 @@ export class DistributorApplicationsService {
       throw new BadRequestException('Password must be at least 6 characters');
     }
     const tokenHash = this.hashToken(token.trim());
-    return this.dataSource.transaction(async (manager) => {
-      const inv = await manager.findOne(Invitation, {
-        where: { tokenHash, deletedAt: IsNull() },
+    let createdFirebaseUid: string | null = null;
+    const preInv = await this.invRepo.findOne({ where: { tokenHash, deletedAt: IsNull() } });
+    if (preInv) {
+      const existingUser = await this.dataSource.getRepository(User).findOne({
+        where: { email: preInv.email, deletedAt: IsNull() },
       });
-      if (!inv) throw new NotFoundException('Invalid invitation token');
-      if (inv.usedAt) throw new BadRequestException('Invitation already used');
-      if (inv.expiresAt < new Date()) {
-        throw new BadRequestException('Invitation has expired');
+      if (!existingUser) {
+        createdFirebaseUid = await this.firebaseService.createUser(
+          preInv.email,
+          password,
+          preInv.companyName,
+        );
       }
+    }
 
-      let user = await manager.findOne(User, {
-        where: { email: inv.email, deletedAt: IsNull() },
-      });
-      if (!user) {
-        const passwordHash = await bcrypt.hash(password, 10);
-        user = manager.create(User, {
-          fullName: inv.companyName,
-          email: inv.email,
-          contactNumber: inv.mobile,
-          username: inv.email,
-          passwordHash,
-          isEnabled: true,
+    try {
+      return await this.dataSource.transaction(async (manager) => {
+        const inv = await manager.findOne(Invitation, {
+          where: { tokenHash, deletedAt: IsNull() },
         });
-        user = await manager.save(user);
-      } else {
+        if (!inv) throw new NotFoundException('Invalid invitation token');
+        if (inv.usedAt) throw new BadRequestException('Invitation already used');
+        if (inv.expiresAt < new Date()) {
+          throw new BadRequestException('Invitation has expired');
+        }
+
+        let user = await manager.findOne(User, {
+          where: { email: inv.email, deletedAt: IsNull() },
+        });
+        if (!user) {
+          const passwordHash = await bcrypt.hash(password, 10);
+          user = manager.create(User, {
+            fullName: inv.companyName,
+            email: inv.email,
+            contactNumber: inv.mobile,
+            username: inv.email,
+            passwordHash,
+            firebaseUid: createdFirebaseUid,
+            isEnabled: true,
+          });
+          user = await manager.save(user);
+        } else {
         if (!authUser || authUser.userId !== user.id || authUser.email !== user.email) {
           throw new UnauthorizedException(
             'This invitation belongs to an existing account. Sign in as that account before activation.',
@@ -393,6 +412,12 @@ export class DistributorApplicationsService {
         email: user.email,
         companyName: inv.companyName,
       };
-    });
+      });
+    } catch (err) {
+      if (createdFirebaseUid) {
+        await this.firebaseService.deleteUser(createdFirebaseUid).catch(() => undefined);
+      }
+      throw err;
+    }
   }
 }

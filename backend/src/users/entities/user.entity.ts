@@ -19,6 +19,15 @@ export class User extends BaseAuditEntity {
   @Column({ name: 'password_hash' })
   passwordHash: string;
 
+  @Column({
+    name: 'firebase_uid',
+    type: 'varchar',
+    length: 128,
+    unique: true,
+    nullable: true,
+  })
+  firebaseUid: string | null;
+
   @OneToMany(() => UserRoleAssignment, (assignment) => assignment.user)
   assignments: UserRoleAssignment[];
 }

@@ -28,6 +28,24 @@ class LoginDto {
   assignmentId?: string;
 }
 
+class FirebaseLoginDto {
+  @ApiProperty({ description: 'Firebase ID token from client sign-in' })
+  @IsString()
+  @IsNotEmpty()
+  idToken: string;
+
+  @ApiProperty({ enum: ['platform_admin', 'distributor', 'society_head', 'residential'] })
+  @IsString()
+  @IsNotEmpty()
+  portal: string;
+
+  @ApiProperty({ required: false })
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  assignmentId?: string;
+}
+
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
@@ -38,6 +56,15 @@ export class AuthController {
     return this.authService.login(
       dto.usernameOrEmail,
       dto.password,
+      dto.portal,
+      dto.assignmentId,
+    );
+  }
+
+  @Post('firebase-login')
+  firebaseLogin(@Body() dto: FirebaseLoginDto) {
+    return this.authService.firebaseLogin(
+      dto.idToken,
       dto.portal,
       dto.assignmentId,
     );
