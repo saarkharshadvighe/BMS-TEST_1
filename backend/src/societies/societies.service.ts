@@ -13,6 +13,7 @@ import { Tower } from '../towers/entities/tower.entity';
 import { Device } from '../devices/entities/device.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { Invitation } from '../distributor-applications/entities/invitation.entity';
 import { MailService } from '../mail/mail.service';
@@ -176,6 +177,13 @@ export class SocietiesService {
     const prev = { ...existing };
     Object.assign(existing, dto, { updatedBy: user.username });
     const saved = await this.repo.save(existing);
+    if (
+      dto.organisationId !== undefined ||
+      dto.distributorId !== undefined ||
+      dto.isEnabled !== undefined
+    ) {
+      await RealtimeInvalidationBus.invalidateAll();
+    }
 
     await this.auditLogsService.log({
       userId: user.userId,

@@ -208,7 +208,14 @@ test('Gate D GC-PENDING-01: 60s Sustained 100-WebSocket-Client & 50-Device (10 G
     }, 30000);
 
     const t0 = Date.now();
+    const initialHeapMB = Number((process.memoryUsage().heapUsed / 1048576).toFixed(1));
+    let peakHeapMB = initialHeapMB;
+    const heapSampler = setInterval(() => {
+      const h = Number((process.memoryUsage().heapUsed / 1048576).toFixed(1));
+      if (h > peakHeapMB) peakHeapMB = h;
+    }, 1000);
     await new Promise((r) => setTimeout(r, DURATION_MS));
+    clearInterval(heapSampler);
     clearInterval(mutTimer);
     clearInterval(writeTimer);
     clearTimeout(midTimer);
@@ -217,10 +224,11 @@ test('Gate D GC-PENDING-01: 60s Sustained 100-WebSocket-Client & 50-Device (10 G
     const commSummary = comm.getStatusSummary();
     const wsMetrics = realtime.getMetrics();
     const mem = process.memoryUsage();
+    const finalHeapMB = Number((mem.heapUsed / 1048576).toFixed(1));
     const totalClientMsgs = wsClients.reduce((acc, c) => acc + c.msgCount, 0);
 
     console.log(
-      `[Gate D 60s 100-WS] elapsed=${elapsedSec}s wsClients=100 totalMsgs=${totalClientMsgs} snapshots=${wsMetrics.snapshotsSent} deltas=${wsMetrics.deltasSent} metaDeltas=${wsMetrics.metadataDeltasSent} authInvalidations=${wsMetrics.authInvalidations} pollsOk=${commSummary.metrics.pollsOk} writesVerified=${writesVerified} maxBusOverlap=${maxBusOverlap} heapMB=${(mem.heapUsed / 1048576).toFixed(1)} rssMB=${(mem.rss / 1048576).toFixed(1)}`,
+      `[Gate D 60s 100-WS] elapsed=${elapsedSec}s wsClients=100 totalMsgs=${totalClientMsgs} snapshots=${wsMetrics.snapshotsSent} deltas=${wsMetrics.deltasSent} metaDeltas=${wsMetrics.metadataDeltasSent} authInvalidations=${wsMetrics.authInvalidations} authQueries=${wsMetrics.authQueryCount} backpressureDrops=${wsMetrics.backpressureDrops} slowDisconnects=${wsMetrics.slowClientDisconnects} resyncs=${wsMetrics.resyncsRequested} pollsOk=${commSummary.metrics.pollsOk} persistOk=${commSummary.metrics.persistenceSuccesses} persistFail=${commSummary.metrics.persistenceFailures} dirty=${commSummary.metrics.dirtyDevices} writesVerified=${writesVerified} maxBusOverlap=${maxBusOverlap} initialHeapMB=${initialHeapMB} peakHeapMB=${peakHeapMB} finalHeapMB=${finalHeapMB} rssMB=${(mem.rss / 1048576).toFixed(1)}`,
     );
 
     assert.equal(wsClients[99].closedCode, 4001);
@@ -235,5 +243,9 @@ test('Gate D GC-PENDING-01: 60s Sustained 100-WebSocket-Client & 50-Device (10 G
     await comm.onModuleDestroy();
     await new Promise((r) => server.close(r));
     await ds.destroy();
+    const afterCleanup = realtime.getMetrics();
+    assert.equal(afterCleanup.connectedClients, 0);
+    assert.equal(afterCleanup.activeDeviceRooms, 0);
+    assert.equal(afterCleanup.pendingDeltaBatches, 0);
   }
 });

@@ -13,6 +13,7 @@ import { Device } from '../devices/entities/device.entity';
 import { Flat } from '../flats/entities/flat.entity';
 import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
 import { AuditLog } from '../audit-logs/entities/audit-log.entity';
+import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
@@ -294,6 +295,7 @@ export class TowersService {
     existing.isEnabled = false;
     existing.updatedBy = user.username;
     await this.repo.save(existing);
+    await RealtimeInvalidationBus.invalidateAll();
 
     await this.auditLogsService.log({
       userId: user.userId,

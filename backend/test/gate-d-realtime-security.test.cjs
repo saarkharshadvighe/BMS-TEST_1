@@ -397,7 +397,125 @@ test('Gate D GC-PENDING-02: Real SQLite DB authorization mutations during rate-l
     comm.rateLimiter.msUntilNextToken = () => 0;
     const ok = await devicesService.updateRegisterValue(userAdmin1, dev1.id, 251, 333);
     assert.equal(ok.hwWriteStatus, 'verified');
+
+    // Additional Section 6 cases during rate-limiter barrier:
+    // 6a. Society access changed/removed in SQLite
+    let w1 = 0;
+    comm.rateLimiter.msUntilNextToken = () => (w1++ === 0 ? 50 : 0);
+    const fcBeforeSoc = broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length;
+    const pSoc = devicesService.updateRegisterValue(userAdmin1, dev1.id, 251, 310);
+    await assignRepo.update(aAdmin1.id, { societyId: env.soc2.id });
+    await assert.rejects(() => pSoc, /revoked|unauthorized|forbidden/i);
+    assert.equal(broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length, fcBeforeSoc);
+    await assignRepo.update(aAdmin1.id, { societyId: env.soc1.id });
+
+    // 6b. Configuration generation changed while queued
+    let w2 = 0;
+    comm.rateLimiter.msUntilNextToken = () => (w2++ === 0 ? 50 : 0);
+    const fcBeforeGen = broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length;
+    const pGen = devicesService.updateRegisterValue(userAdmin1, dev1.id, 251, 311);
+    await devicesService.update(env.authSuper, dev1.id, { baudrate: 19200 });
+    await assert.rejects(() => pGen, /revoked|generation|config/i);
+    assert.equal(broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length, fcBeforeGen);
+
+    // 6c. MQTT connection epoch changed while queued
+    let w3 = 0;
+    comm.rateLimiter.msUntilNextToken = () => (w3++ === 0 ? 80 : 0);
+    const fcBeforeEpoch = broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length;
+    const pEpoch = devicesService.updateRegisterValue(userAdmin1, dev1.id, 251, 312);
+    await new Promise((r) => setTimeout(r, 20));
+    comm.disconnect();
+    await assert.rejects(() => pEpoch, /disconnected|epoch|cancelled/i);
+    assert.equal(broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length, fcBeforeEpoch);
+    await comm.connect(() => broker.createClient());
+    while (!comm.isGatewaySubscriptionReady('WM_GD1')) await new Promise((r) => setTimeout(r, 5));
+
+    // 6d. Authorization database lookup failure -> fail closed, 0 FC06
+    let w4 = 0;
+    comm.rateLimiter.msUntilNextToken = () => (w4++ === 0 ? 50 : 0);
+    const fcBeforeDbErr = broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length;
+    const origFindOne = ds.getRepository(User).findOne;
+    const origGetRepo = ds.getRepository.bind(ds);
+    ds.getRepository = (ent) => {
+      const r = origGetRepo(ent);
+      if (ent === User) {
+        return { ...r, findOne: async () => { throw new Error('SQLITE_IOERR'); } };
+      }
+      return r;
+    };
+    const pDbErr = devicesService.updateRegisterValue(userAdmin1, dev1.id, 251, 313);
+    await assert.rejects(() => pDbErr, /revoked|unauthorized/i);
+    ds.getRepository = origGetRepo;
+    void origFindOne;
+    assert.equal(broker.publishedMessages.filter((m) => m.topic.includes('/REQ/') && m.buf[1] === 6).length, fcBeforeDbErr);
   } finally {
+    realtime.onModuleDestroy();
+    await comm.onModuleDestroy();
+    await new Promise((r) => server.close(r));
+    await ds.destroy();
+  }
+});
+
+test('Gate D Buffered Revocation, Slow-Client Backpressure & Per-Register Freshness', async () => {
+  const env = await setupGateDEnv();
+  const { port, makeToken, uAdmin1, aAdmin1, uSuper, aSuper, dev1, comm, realtime, server, ds, s1 } = env;
+
+  const cRev = await connectWsClient(port, makeToken(uAdmin1, aAdmin1, 'society_head'));
+  const cHealthy = await connectWsClient(port, makeToken(uSuper, aSuper, 'platform_admin'));
+  const cSlow = await connectWsClient(port, makeToken(uSuper, aSuper, 'platform_admin'));
+
+  try {
+    await cRev.waitMsg((m) => m.type === 'auth:ack');
+    await cHealthy.waitMsg((m) => m.type === 'auth:ack');
+    await cSlow.waitMsg((m) => m.type === 'auth:ack');
+
+    cRev.send({ type: 'device:subscribe', deviceId: dev1.id });
+    cHealthy.send({ type: 'device:subscribe', deviceId: dev1.id });
+    cSlow.send({ type: 'device:subscribe', deviceId: dev1.id });
+    await cRev.waitMsg((m) => m.type === 'device:snapshot');
+    await cHealthy.waitMsg((m) => m.type === 'device:snapshot');
+    await cSlow.waitMsg((m) => m.type === 'device:snapshot');
+
+    // Partial FC03 read [150..151]: only 150 & 151 get observed timestamps; 152 remains 0
+    s1.registers[150] = 21;
+    s1.registers[151] = 22;
+    await comm.readRegisters(dev1, 150, 2);
+    const snapPartial = comm.getAuthoritativeSnapshot(dev1);
+    assert.ok(snapPartial.registerObservedAtMs[150] > 0);
+    assert.ok(snapPartial.registerObservedAtMs[151] > 0);
+    assert.equal(snapPartial.registerObservedAtMs[152], 0, 'Unrelated register 152 must NOT be marked fresh');
+
+    // Revoke cRev WHILE a delta batch is buffered (before 20ms WS_BATCH_MS flushes)
+    const revMsgsBefore = cRev.messages.filter((m) => m.type === 'device:delta').length;
+    s1.registers[150] = 23;
+    await comm.readRegisters(dev1, 150, 1);
+    await realtime.invalidateUser(uAdmin1.id);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(cRev.messages.filter((m) => m.type === 'device:delta').length, revMsgsBefore, '0 deltas after revocation');
+    assert.equal(cRev.closedCode, 4001);
+    await cHealthy.waitMsg((m) => m.type === 'device:delta' && m.changedRegisters?.['150'] === 23);
+
+    // Deterministic slow-client backpressure: simulate writableLength > maxSocketBufferBytes
+    const wsSlowClient = Array.from(realtime['clients']).find((c) => !c.closed && c !== Array.from(realtime['clients'])[0]);
+    if (wsSlowClient) {
+      Object.defineProperty(wsSlowClient.socket, 'writableLength', { get: () => 512 * 1024, configurable: true });
+      for (let i = 0; i < 55; i++) {
+        realtime['handleStateChange']({
+          deviceId: dev1.id, stateRevision: 100 + i, metadataRevision: 1, sessionEpoch: 1, configGeneration: 1,
+          changedAddresses: [150], changedValues: { 150: i }, availability: 'online', connectionStatus: 'Connected',
+          isStale: false, observationAtMs: Date.now(), persistedRevision: 1, persistenceStatus: 'clean',
+        });
+        realtime['flushBatch'](dev1.id);
+      }
+      const m = realtime.getMetrics();
+      assert.ok(m.backpressureDrops >= 50);
+      assert.ok(m.resyncsRequested >= 1);
+      assert.ok(m.slowClientDisconnects >= 1);
+    }
+  } finally {
+    cRev.close();
+    cHealthy.close();
+    cSlow.close();
     realtime.onModuleDestroy();
     await comm.onModuleDestroy();
     await new Promise((r) => server.close(r));

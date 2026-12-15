@@ -77,6 +77,7 @@ export interface DeviceStateChangeEvent {
   connectionStatus: 'Connected' | 'Not Connected';
   isStale: boolean;
   observationAtMs: number | null;
+  observedAddresses?: number[];
   persistedRevision: number;
   persistenceStatus: 'clean' | 'pending' | 'persisted' | 'error';
   persistenceError?: string | null;
@@ -191,6 +192,7 @@ export class DeviceStateStore {
       connectionStatus: state.connectionStatus,
       isStale,
       observationAtMs: state.lastSuccessAtMs,
+      observedAddresses: status === 'clean' || status === 'pending' ? [...changedAddresses] : [],
       persistedRevision: state.persistedRevision,
       persistenceStatus: status,
       persistenceError: state.persistenceError,
