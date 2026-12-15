@@ -5,6 +5,7 @@ import { AppModule } from './app.module';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
   const allowedOrigins = (
     process.env.CORS_ORIGINS || 'http://localhost:8085,http://localhost:3000,http://localhost:3001'
   )

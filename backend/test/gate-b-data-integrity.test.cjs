@@ -201,6 +201,13 @@ test('Gate B-02: Env-aware SQLite config, legacy adoption, idempotent migration 
 
   const dsLegacy = new DataSource({ type: 'sqlite', database: legacyDb, synchronize: false });
   await dsLegacy.initialize();
+  await dsLegacy.query(`CREATE TABLE "users" ("id" varchar PRIMARY KEY, "username" varchar NOT NULL, "password_hash" varchar NOT NULL, "is_enabled" integer NOT NULL DEFAULT 1)`);
+  await dsLegacy.query(`CREATE TABLE "user_role_assignments" ("id" varchar PRIMARY KEY, "user_id" varchar NOT NULL, "role" varchar NOT NULL, "is_enabled" integer NOT NULL DEFAULT 1)`);
+  await dsLegacy.query(`CREATE TABLE "distributors" ("id" varchar PRIMARY KEY, "name" varchar NOT NULL, "owner_name" varchar NOT NULL)`);
+  await dsLegacy.query(`CREATE TABLE "organisations" ("id" varchar PRIMARY KEY, "name" varchar NOT NULL, "distributor_id" varchar)`);
+  await dsLegacy.query(`CREATE TABLE "societies" ("id" varchar PRIMARY KEY, "name" varchar NOT NULL, "distributor_id" varchar, "organisation_id" varchar)`);
+  await dsLegacy.query(`CREATE TABLE "towers" ("id" varchar PRIMARY KEY, "name" varchar NOT NULL, "society_id" varchar NOT NULL)`);
+  await dsLegacy.query(`CREATE TABLE "broker_settings" ("id" varchar PRIMARY KEY, "mqtt_host" varchar NOT NULL, "mqtt_port" integer NOT NULL)`);
   await dsLegacy.query(`CREATE TABLE "devices" ("id" varchar PRIMARY KEY, "tower_id" varchar NOT NULL, "holding_registers" text, "connection_status" varchar NOT NULL DEFAULT 'Not Connected')`);
   await dsLegacy.query(`INSERT INTO "devices" ("id", "tower_id", "holding_registers", "connection_status") VALUES ('d1', 't1', '[1,2,3]', 'Connected')`);
   await dsLegacy.destroy();

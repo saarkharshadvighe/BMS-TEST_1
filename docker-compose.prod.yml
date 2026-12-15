@@ -1,0 +1,46 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    container_name: saark-bms-backend
+    restart: unless-stopped
+    stop_grace_period: 15s
+    env_file:
+      - ./deploy/.env.production
+    environment:
+      NODE_ENV: production
+      SQLITE_DB_PATH: /data/saark_bms.sqlite
+      SINGLE_ENGINE_LOCK_PATH: /data/saark-bms-polling-engine.lock
+    volumes:
+      - sqlite_data:/data
+    expose:
+      - "3000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: saark-bms-proxy
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "443:443"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./frontend/build/web:/usr/share/nginx/html:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+
+  # Standalone iot-stack worker is disabled by default to enforce single-engine ownership (GE-OPEN-01)
+  iot-worker:
+    build:
+      context: ./iot-stack
+    profiles:
+      - disabled-legacy
+    command: ["npm", "run", "start:worker"]
+
+volumes:
+  sqlite_data:

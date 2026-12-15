@@ -54,6 +54,7 @@ import {
 } from './mqtt-rate-limiter';
 import { CommunicationLatencyMetrics } from './communication-latency-metrics';
 import { canCoalescePendingRead } from './register-read-planner';
+import { acquireSingleEngineLock, SingleEngineLockHandle } from './single-engine-lock';
 
 export const TRUSTED_INTERNAL_WRITE_REASONS = new Set([
   'stress_test',
@@ -281,6 +282,7 @@ export class CommunicationService
   private explicitDisconnect = false;
   private connectionEpoch = 0;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private singleEngineLock: SingleEngineLockHandle | null = null;
   private customClientFactory: ((url: string, opts: mqtt.IClientOptions) => MqttClient) | undefined;
   private diagSession: { active: boolean; topicFilter: string; expiresAtMs: number; timer: NodeJS.Timeout | null } | null = null;
   private lastForeignWarnMs = 0;
@@ -387,6 +389,9 @@ export class CommunicationService
   }
 
   async onModuleInit() {
+    if (!this.isTestIsolationMode() || process.env.SINGLE_ENGINE_LOCK_PATH) {
+      this.singleEngineLock = acquireSingleEngineLock();
+    }
     if (this.isTestIsolationMode()) {
       return;
     }
@@ -402,6 +407,8 @@ export class CommunicationService
     this.stopDiagnosticSession();
     this.disconnect();
     this.stateStore.clearTimers();
+    this.singleEngineLock?.release();
+    this.singleEngineLock = null;
     if (CommunicationService.activeEngine === this) {
       CommunicationService.activeEngine = null;
     }

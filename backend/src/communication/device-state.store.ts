@@ -170,7 +170,12 @@ export class DeviceStateStore {
     };
   }
 
-  private emitChange(state: AuthoritativeDeviceState, changedAddresses: number[], status: DeviceStateChangeEvent['persistenceStatus']) {
+  private emitChange(
+    state: AuthoritativeDeviceState,
+    changedAddresses: number[],
+    status: DeviceStateChangeEvent['persistenceStatus'],
+    observedAddresses?: number[],
+  ) {
     if (this.listeners.size === 0) return;
     const changedValues: Record<number, number> = {};
     for (const addr of changedAddresses) {
@@ -192,7 +197,7 @@ export class DeviceStateStore {
       connectionStatus: state.connectionStatus,
       isStale,
       observationAtMs: state.lastSuccessAtMs,
-      observedAddresses: status === 'clean' || status === 'pending' ? [...changedAddresses] : [],
+      observedAddresses: observedAddresses ?? (status === 'clean' || status === 'pending' ? [...changedAddresses] : []),
       persistedRevision: state.persistedRevision,
       persistenceStatus: status,
       persistenceError: state.persistenceError,
@@ -334,12 +339,14 @@ export class DeviceStateStore {
     st.lastAttemptAtMs = nowMs;
 
     const changedAddresses: number[] = [];
+    const observedAddrs: number[] = [];
     const maxLen = Math.min(params.values.length, 1000 - params.startAddr);
     for (let i = 0; i < maxLen; i++) {
       const raw = Number(params.values[i]);
       if (!Number.isFinite(raw)) continue;
       const clamped = Math.min(65535, Math.max(0, Math.trunc(raw)));
       const addr = params.startAddr + i;
+      observedAddrs.push(addr);
       if (st.registers[addr] !== clamped) {
         st.registers[addr] = clamped;
         changedAddresses.push(addr);
@@ -357,7 +364,7 @@ export class DeviceStateStore {
       st.dirty = true;
       this.schedulePersistence(st);
     }
-    this.emitChange(st, changedAddresses, st.dirty ? 'pending' : 'clean');
+    this.emitChange(st, changedAddresses, st.dirty ? 'pending' : 'clean', observedAddrs);
     return { changedAddresses, stateRevision: st.stateRevision };
   }
 
@@ -410,7 +417,7 @@ export class DeviceStateStore {
       st.dirty = true;
       this.schedulePersistence(st);
     }
-    this.emitChange(st, changedAddresses, st.dirty ? 'pending' : 'clean');
+    this.emitChange(st, changedAddresses, st.dirty ? 'pending' : 'clean', params.verified ? [params.address] : []);
     return { changedAddresses, stateRevision: st.stateRevision };
   }
 

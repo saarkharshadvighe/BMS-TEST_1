@@ -18,6 +18,7 @@ class DeviceRealtimeState {
   String? lastSuccessAt;
   bool isStale;
   List<int> registerValues;
+  List<int> registerObservedAtMs;
   Map<int, int> desiredRegisters;
   String persistenceStatus;
   String? persistenceError;
@@ -35,10 +36,12 @@ class DeviceRealtimeState {
     required this.lastSuccessAt,
     required this.isStale,
     required this.registerValues,
+    List<int>? registerObservedAtMs,
     Map<int, int>? desiredRegisters,
     this.persistenceStatus = 'clean',
     this.persistenceError,
-  }) : desiredRegisters = desiredRegisters ?? {};
+  })  : registerObservedAtMs = registerObservedAtMs ?? [],
+        desiredRegisters = desiredRegisters ?? {};
 }
 
 class RealtimeService extends ChangeNotifier {
@@ -253,6 +256,8 @@ class RealtimeService extends ChangeNotifier {
 
         final regsRaw = (msg['registerValues'] as List<dynamic>?) ?? const [];
         final regs = regsRaw.map((e) => (e as num?)?.toInt() ?? 0).toList();
+        final obsRaw = (msg['registerObservedAtMs'] as List<dynamic>?) ?? const [];
+        final obsMs = obsRaw.map((e) => (e as num?)?.toInt() ?? 0).toList();
         final avail = msg['availability']?.toString() ?? 'unknown';
         _states[deviceId] = DeviceRealtimeState(
           deviceId: deviceId,
@@ -270,6 +275,7 @@ class RealtimeService extends ChangeNotifier {
               avail == 'offline' ||
               avail == 'stale',
           registerValues: regs,
+          registerObservedAtMs: obsMs,
           desiredRegisters: _parseIntMap(msg['desiredRegisters']),
           persistenceStatus: msg['persistencePending'] == true
               ? 'pending'
@@ -346,6 +352,20 @@ class RealtimeService extends ChangeNotifier {
                     : 'Not Connected');
         current.lastSuccessAt =
             msg['observationAt']?.toString() ?? current.lastSuccessAt;
+        final obsIso = msg['observationAt']?.toString();
+        final obsEpochMs = obsIso != null ? DateTime.tryParse(obsIso)?.millisecondsSinceEpoch : null;
+        final obsAddrs = (msg['observedAddresses'] as List<dynamic>?) ?? const [];
+        if (obsEpochMs != null && obsAddrs.isNotEmpty) {
+          for (final aRaw in obsAddrs) {
+            final a = (aRaw as num?)?.toInt();
+            if (a != null && a >= 0) {
+              while (current.registerObservedAtMs.length <= a) {
+                current.registerObservedAtMs.add(0);
+              }
+              current.registerObservedAtMs[a] = obsEpochMs;
+            }
+          }
+        }
         current.persistenceStatus =
             msg['persistenceStatus']?.toString() ?? current.persistenceStatus;
         current.persistenceError = msg['persistenceError']?.toString();

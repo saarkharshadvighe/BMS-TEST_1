@@ -143,8 +143,11 @@ test('Phase 2 Offline Recovery: Offline Slave 2 backoff does NOT penalize health
   // Recover Slave 2
   s2.offline = false;
   rt2.nextPollAtMs = Date.now();
-  await new Promise((r) => setTimeout(r, 150));
-  comm.disconnect();
+  const recoverDeadline = Date.now() + 2000;
+  while ((rt2.availability !== 'online' || rt2.backoffMultiplier !== 1) && Date.now() < recoverDeadline) {
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  await comm.disconnect();
   assert.equal(rt2.availability, 'online');
   assert.equal(rt2.backoffMultiplier, 1);
 });
