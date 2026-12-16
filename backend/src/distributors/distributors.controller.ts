@@ -28,6 +28,17 @@ export class DistributorsController {
     return this.service.findAll(user, search);
   }
 
+  @Get('workspace/branding')
+  branding(@CurrentUser() user: AuthUser) {
+    return this.service.workspaceBranding(user);
+  }
+
+  @Roles(RoleName.DISTRIBUTOR_ADMIN)
+  @Patch(':id/branding')
+  updateBranding(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    return this.service.updateBranding(user, id, dto);
+  }
+
   @Get(':id')
   findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.findOne(user, id);

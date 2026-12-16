@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
-import '../widgets/contextual_users_sheet.dart';
-import '../widgets/status_badge.dart';
+import '../widgets/directory_page_kit.dart';
+import '../widgets/society_workspace_shell.dart';
 
 class ResidentsScreen extends StatefulWidget {
-  const ResidentsScreen({super.key});
+  final String? societyId;
+  const ResidentsScreen({super.key, this.societyId});
 
   @override
   State<ResidentsScreen> createState() => _ResidentsScreenState();
@@ -15,9 +16,16 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
   bool _loading = true;
   List<dynamic> _residents = [];
   List<dynamic> _towers = [];
+  List<dynamic> _pendingApprovals = [];
   String _search = '';
   String? _selectedTowerId;
   String _statusFilter = 'All';
+  // Distributor-wide directory: optional Society filter (fixed when embedded in a Society).
+  List<dynamic> _societies = [];
+  String? _selectedSocietyId;
+  String? get _societyId => widget.societyId ?? _selectedSocietyId;
+  int? _residentCount; // distinct approved, email-verified residents (membership based)
+  bool _failed = false;
 
   @override
   void initState() {
@@ -26,13 +34,32 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() => _loading = true);
     final api = context.read<AuthProvider>().api;
     try {
+      final societyId = _societyId;
       final results = await Future.wait([
-        api.get('/users${_selectedTowerId != null ? '?towerId=$_selectedTowerId' : ''}'),
-        api.get('/towers'),
+        api.get('/users?${[
+          if (societyId != null) 'societyId=${Uri.encodeQueryComponent(societyId)}',
+          if (_selectedTowerId != null) 'towerId=${Uri.encodeQueryComponent(_selectedTowerId!)}',
+        ].join('&')}'),
+        api.get(societyId == null
+            ? '/towers'
+            : '/towers?societyId=${Uri.encodeQueryComponent(societyId)}'),
+        societyId != null ? api.get('/residential/pending-approvals') : Future.value(<dynamic>[]),
+        widget.societyId == null ? api.get('/societies') : Future.value(<dynamic>[]),
       ]);
+      int? residentCount;
+      try {
+        final metrics = await api.get('/users/resident-count?${[
+          if (societyId != null) 'societyId=${Uri.encodeQueryComponent(societyId)}',
+          if (_selectedTowerId != null) 'towerId=${Uri.encodeQueryComponent(_selectedTowerId!)}',
+        ].join('&')}');
+        residentCount = (metrics is Map && metrics['count'] is num) ? (metrics['count'] as num).toInt() : null;
+      } catch (_) {
+        residentCount = null; // shown as unavailable, never as a false zero
+      }
       if (!mounted) return;
       setState(() {
         _residents = (results[0] as List<dynamic>)
@@ -45,15 +72,59 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
             })
             .toList();
         _towers = results[1] as List<dynamic>;
+        // The endpoint returns every request in the caller's scope; keep only the selected Society's.
+        _pendingApprovals = societyId != null
+            ? List<dynamic>.from(results[2] as List<dynamic>).where((m) => m['societyId']?.toString() == societyId).toList()
+            : [];
+        if (widget.societyId == null) _societies = List<dynamic>.from(results[3] as List<dynamic>);
+        _residentCount = residentCount;
+        _failed = false;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() { _loading = false; _failed = true; });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to load residents: $e')),
       );
     }
+  }
+
+  Future<void> _reviewPendingApprovals() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Pending resident approvals (${_pendingApprovals.length})'),
+        content: SizedBox(
+          width: 520,
+          child: _pendingApprovals.isEmpty
+              ? const Text('No pending approvals.')
+              : ListView(
+                  shrinkWrap: true,
+                  children: _pendingApprovals.map((raw) {
+                    final item = Map<String, dynamic>.from(raw);
+                    return ListTile(
+                      title: Text(item['fullName']?.toString() ?? '-'),
+                      subtitle: Text('${item['email'] ?? '-'} • ${item['towerName'] ?? '-'} • Flat ${item['flatNumber'] ?? '-'}'),
+                      trailing: Wrap(children: [
+                        IconButton(tooltip: 'Approve', icon: const Icon(Icons.check, color: Colors.green), onPressed: () async {
+                          await context.read<AuthProvider>().api.post('/residential/approvals/${item['id']}/approve', {});
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          await _load();
+                        }),
+                        IconButton(tooltip: 'Reject', icon: const Icon(Icons.close, color: Colors.red), onPressed: () async {
+                          await context.read<AuthProvider>().api.post('/residential/approvals/${item['id']}/reject', {'reason': 'Rejected by Society Head'});
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          await _load();
+                        }),
+                      ]),
+                    );
+                  }).toList(),
+                ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+      ),
+    );
   }
 
   List<Map<String, dynamic>> get _filtered {
@@ -73,68 +144,83 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
     }).toList();
   }
 
-  void _openProfile(Map<String, dynamic> r) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            CircleAvatar(
-              backgroundColor: const Color(0xFF0D9488),
-              child: Text(
-                (r['fullName'] ?? 'R')[0].toUpperCase(),
-                style: const TextStyle(color: Colors.white),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(r['fullName'] ?? 'Resident',
-                      style: const TextStyle(fontSize: 16)),
-                  Text(r['email'] ?? '',
-                      style:
-                          TextStyle(fontSize: 12, color: Colors.grey.shade500)),
-                ],
-              ),
-            ),
-          ],
-        ),
-        content: SizedBox(
-          width: 400,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _infoRow('Username', r['username'] ?? '-'),
-              _infoRow('Mobile', r['contactNumber'] ?? '-'),
-              _infoRow('Status', r['isEnabled'] == true ? 'Active' : 'Inactive'),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
+  String _towerName(Object? id) {
+    for (final t in _towers) {
+      if (t['id']?.toString() == id?.toString()) return t['name']?.toString() ?? 'Tower';
+    }
+    return 'Tower';
   }
 
-  Widget _infoRow(String k, String v) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          SizedBox(
-              width: 100,
-              child: Text(k,
-                  style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: Colors.grey.shade600))),
-          Expanded(child: Text(v)),
+  void _openProfile(Map<String, dynamic> r) {
+    final residentAssignments = ((r['assignments'] as List?) ?? const [])
+        .whereType<Map>()
+        .where((a) => a['role'] == 'viewer' && (a['towerId'] != null || a['flatId'] != null))
+        .toList();
+    dpShowDetails(context, title: r['fullName']?.toString() ?? 'Resident', subtitle: r['email']?.toString(), rows: [
+      ('Account status', r['isEnabled'] == true ? 'Enabled' : 'Disabled'),
+      // Resident access is granted only after email verification and Society Head approval.
+      ('Membership', residentAssignments.isEmpty ? 'No approved membership' : 'Approved (${residentAssignments.length} flat${residentAssignments.length == 1 ? '' : 's'})'),
+      ('Email verification', residentAssignments.isEmpty ? 'Not confirmed' : 'Verified before approval'),
+      ('Towers', residentAssignments.map((a) => _towerName(a['towerId'])).toSet().join(', ')),
+      ('Mobile', r['contactNumber']?.toString()),
+      ('Username', r['username']?.toString()),
+    ]);
+  }
+
+  /// Residents are never created directly. The supported onboarding is the
+  /// public join flow: Society code -> email verification -> Head approval.
+  Future<void> _addResident() async {
+    final societyId = _societyId;
+    String? code;
+    String? name;
+    if (societyId != null) {
+      for (final soc in _societies) {
+        if (soc['id']?.toString() == societyId) { code = soc['societyCode']?.toString(); name = soc['name']?.toString(); }
+      }
+      if (code == null) {
+        try {
+          final soc = await context.read<AuthProvider>().api.get('/societies/$societyId');
+          if (soc is Map) { code = soc['societyCode']?.toString(); name = soc['name']?.toString(); }
+        } catch (_) {}
+      }
+    }
+    if (!mounted) return;
+    final isDistributor = context.read<AuthProvider>().activePortal == 'distributor';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add a resident'),
+        content: SizedBox(
+          width: 460,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Residents join an existing flat themselves, so their identity and email are verified:'),
+            const SizedBox(height: 10),
+            const Text('1.  Open "Join a Society" on the sign-in page.\n2.  Enter the Society joining code, then choose tower and flat.\n3.  Verify the email address with the code sent by email.\n4.  The Society Head approves the request.', style: TextStyle(height: 1.5)),
+            const SizedBox(height: 14),
+            if (societyId == null)
+              const Text('Select a Society to see its joining code.', style: TextStyle(color: DpColors.muted))
+            else
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: DpColors.tealSoft, borderRadius: BorderRadius.circular(10)),
+                child: Row(children: [
+                  Expanded(child: Text(name ?? 'Selected Society', style: const TextStyle(fontWeight: FontWeight.w600))),
+                  SelectableText(code ?? 'Code unavailable', style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700)),
+                ]),
+              ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          if (societyId != null && isDistributor && widget.societyId == null)
+            FilledButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SocietyWorkspaceShell(societyId: societyId, initialTab: 'residents')));
+                if (mounted) _load();
+              },
+              child: const Text('Open approvals'),
+            ),
         ],
       ),
     );
@@ -142,213 +228,110 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final filtered = _filtered;
-    final activeCount =
-        _residents.where((r) => r['isEnabled'] == true).length;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Residents Directory',
-                        style: TextStyle(
-                            fontSize: 22, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Manage society residents, tower assignments, and account status',
-                      style:
-                          TextStyle(fontSize: 13, color: Colors.grey.shade600),
-                    ),
-                  ],
-                ),
-              ),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D9488),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                ),
-                onPressed: _towers.isEmpty
-                    ? null
-                    : () async {
-                        final t = _selectedTowerId != null
-                            ? _towers.firstWhere(
-                                (e) => e['id'] == _selectedTowerId,
-                                orElse: () => _towers.first)
-                            : _towers.first;
-                        await showAddUserWithScopeDialog(
-                          context,
-                          scopeLabel: t['name'] ?? 'Tower',
-                          towerId: t['id'],
-                          societyId: t['societyId'],
-                        );
-                        _load();
-                      },
-                icon: const Icon(Icons.person_add, size: 18),
-                label: const Text('Add Resident'),
-              ),
-            ],
+    final activeCount = _residents.where((r) => r['isEnabled'] == true).length;
+    final listed = _residents.length;
+    final towersCount = _towers.length;
+    return DpPage(
+      eyebrow: 'Properties',
+      title: 'Residents Directory',
+      subtitle: 'Manage society residents, tower assignments and account status',
+      actions: [
+        DpRefreshButton(onPressed: _loading ? null : _load),
+        if (_societyId != null)
+          OutlinedButton.icon(
+            onPressed: _reviewPendingApprovals,
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40), backgroundColor: Colors.white, side: const BorderSide(color: DpColors.border), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+            icon: const Icon(Icons.how_to_reg_outlined, size: 17),
+            label: Text('Pending approvals (${_pendingApprovals.length})'),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              _pill('Total Residents', '${_residents.length}', Icons.people,
-                  const Color(0xFF2563EB)),
-              _pill('Active', '$activeCount', Icons.check_circle, Colors.green),
-              _pill('Towers', '${_towers.length}', Icons.apartment,
-                  const Color(0xFF7C3AED)),
-            ],
+        if (widget.societyId == null && _selectedSocietyId != null)
+          OutlinedButton.icon(
+            key: const ValueKey('residents-open-workspace'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40), foregroundColor: DpColors.teal, backgroundColor: Colors.white, side: const BorderSide(color: DpColors.border), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+            onPressed: () async {
+              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SocietyWorkspaceShell(societyId: _selectedSocietyId!, initialTab: 'residents')));
+              if (mounted) _load();
+            },
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: const Text('Open Society Workspace'),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SizedBox(
-                width: 260,
-                child: TextField(
-                  decoration: const InputDecoration(
-                    hintText: 'Search name, email, or phone...',
-                    prefixIcon: Icon(Icons.search, size: 18),
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  onChanged: (v) => setState(() => _search = v),
-                ),
-              ),
-              SizedBox(
-                width: 210,
-                child: DropdownButtonFormField<String>(
-                  value: _selectedTowerId,
-                  decoration: const InputDecoration(
-                    labelText: 'Tower',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem(
-                        value: null, child: Text('All Towers')),
-                    ..._towers.map((t) => DropdownMenuItem<String>(
-                          value: t['id'],
-                          child: Text(t['name']),
-                        )),
-                  ],
-                  onChanged: (v) {
-                    _selectedTowerId = v;
-                    _load();
-                  },
-                ),
-              ),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'All', label: Text('All')),
-                  ButtonSegment(value: 'Active', label: Text('Active')),
-                  ButtonSegment(value: 'Inactive', label: Text('Inactive')),
-                ],
-                selected: {_statusFilter},
-                onSelectionChanged: (s) =>
-                    setState(() => _statusFilter = s.first),
-              ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : filtered.isEmpty
-                  ? const Center(child: Text('No residents found.'))
-                  : Container(
-                      margin: const EdgeInsets.fromLTRB(24, 4, 24, 24),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color: isDark
-                                ? Colors.white12
-                                : const Color(0xFFE2E8F0)),
-                      ),
-                      child: ListView.separated(
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (_, i) {
-                          final r = filtered[i];
-                          return ListTile(
-                            onTap: () => _openProfile(r),
-                            leading: CircleAvatar(
-                              backgroundColor: const Color(0xFF0D9488)
-                                  .withValues(alpha: 0.15),
-                              child: Text(
-                                (r['fullName'] ?? 'R')[0].toUpperCase(),
-                                style: const TextStyle(
-                                    color: Color(0xFF0D9488),
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            title: Text(r['fullName'] ?? '',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w600)),
-                            subtitle: Text(
-                                '${r['email'] ?? ''} • ${r['contactNumber'] ?? '-'}'),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                StatusBadge.enabled(r['isEnabled'] == true),
-                                const SizedBox(width: 8),
-                                IconButton(
-                                  icon: const Icon(Icons.visibility_outlined,
-                                      size: 18),
-                                  onPressed: () => _openProfile(r),
-                                  tooltip: 'View Profile',
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-        ),
+        DpPrimaryButton(key: const ValueKey('residents-add'), label: 'Add Resident', icon: Icons.person_add_alt_1_outlined, onPressed: _loading ? null : _addResident),
       ],
-    );
-  }
-
-  Widget _pill(String label, String value, IconData icon, Color color) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-            color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 18, color: color),
-          const SizedBox(width: 8),
-          Text(value,
-              style:
-                  const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-          const SizedBox(width: 6),
-          Text(label,
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade500)),
-        ],
-      ),
+      children: [
+        DpSummaryRow(cards: [
+          DpSummaryCard(label: 'Total residents', value: _failed ? null : _residentCount, color: DpColors.indigo, progress: (_residentCount ?? 0) > 0 ? 1 : 0),
+          DpSummaryCard(label: 'Active', value: _failed ? null : activeCount, color: DpColors.green, progress: listed == 0 ? 0 : activeCount / listed),
+          DpSummaryCard(label: 'Towers', value: _failed ? null : towersCount, color: DpColors.teal, progress: towersCount == 0 ? 0 : 1),
+        ]),
+        const SizedBox(height: 18),
+        DpFilterBar(
+          search: DpSearchField(hint: 'Search name, email or phone', onChanged: (v) => setState(() => _search = v)),
+          filters: [
+            if (widget.societyId == null)
+              DpDropdown<String>(
+                boxKey: const ValueKey('residents-society-filter'),
+                label: 'Society',
+                value: _selectedSocietyId,
+                maxValueWidth: 150,
+                options: [const DpOption(null, 'All Societies'), ..._societies.map((soc) => DpOption(soc['id']?.toString(), soc['name']?.toString() ?? 'Society'))],
+                onChanged: (v) {
+                  _selectedSocietyId = v;
+                  _selectedTowerId = null; // towers belong to the selected Society
+                  _load();
+                },
+              ),
+            DpDropdown<String>(
+              label: 'Tower',
+              value: _selectedTowerId,
+              maxValueWidth: 150,
+              options: [
+                const DpOption(null, 'All Towers'),
+                // Tower names repeat across Societies; qualify them in the network-wide view.
+                ..._towers.map((t) => DpOption(t['id']?.toString(), _societyId == null && t['societyName'] != null ? '${t['name']} · ${t['societyName']}' : '${t['name']}')),
+              ],
+              onChanged: (v) {
+                _selectedTowerId = v;
+                _load();
+              },
+            ),
+            DpFilterTabs(
+              tabs: [DpTab('All', 'All', listed), DpTab('Active', 'Active', activeCount), DpTab('Inactive', 'Inactive', listed - activeCount)],
+              selected: _statusFilter,
+              onChanged: (v) => setState(() => _statusFilter = v),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        if (_loading)
+          const DpLoading()
+        else if (_failed)
+          DpError(message: 'Failed to load residents.', onRetry: _load)
+        else
+          DpTableCard(
+            title: 'Residents',
+            shown: filtered.length,
+            total: listed,
+            minWidth: 680,
+            empty: DpEmpty(message: listed == 0 ? 'No approved residents in this selection.' : 'No residents match the current filters.'),
+            onRowTap: [for (final r in filtered) () => _openProfile(r)],
+            columns: const [
+              DpColumn('Resident', flex: 5),
+              DpColumn('Phone', flex: 3),
+              DpColumn('Status', flex: 2),
+              DpColumn('View', width: 60, align: TextAlign.right),
+            ],
+            rows: [
+              for (final r in filtered)
+                [
+                  DpPersonCell(name: r['fullName']?.toString() ?? 'Resident', subtitle: r['email']?.toString()),
+                  DpMono(r['contactNumber']?.toString().isNotEmpty == true ? r['contactNumber'].toString() : '—'),
+                  DpStatusPill(r['isEnabled'] == true ? 'Enabled' : 'Disabled', tone: r['isEnabled'] == true ? DpTone.success : DpTone.neutral),
+                  DpIconAction(icon: Icons.visibility_outlined, tooltip: 'View Profile', onPressed: () => _openProfile(r)),
+                ],
+            ],
+          ),
+      ],
     );
   }
 }

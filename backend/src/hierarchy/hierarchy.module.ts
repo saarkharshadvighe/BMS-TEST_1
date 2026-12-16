@@ -7,6 +7,8 @@ import { Tower } from '../towers/entities/tower.entity';
 import { Device } from '../devices/entities/device.entity';
 import { User } from '../users/entities/user.entity';
 import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
+import { Builder } from '../builders/entities/builder.entity';
+import { Project } from '../projects/entities/project.entity';
 import { HierarchyService } from './hierarchy.service';
 import { HierarchyController } from './hierarchy.controller';
 
@@ -20,6 +22,8 @@ import { HierarchyController } from './hierarchy.controller';
       Device,
       User,
       UserRoleAssignment,
+      Builder,
+      Project,
     ]),
   ],
   controllers: [HierarchyController],

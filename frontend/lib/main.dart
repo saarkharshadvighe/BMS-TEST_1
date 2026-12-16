@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'core/api_client.dart';
 import 'providers/auth_provider.dart';
 import 'providers/theme_provider.dart';
+import 'providers/branding_provider.dart';
 import 'screens/login_screen.dart';
 import 'screens/activate_invitation_screen.dart';
 import 'widgets/app_shell.dart';
@@ -15,6 +16,10 @@ void main() {
         ChangeNotifierProvider(
             create: (_) => AuthProvider(apiClient)..tryRestoreSession()),
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
+        ChangeNotifierProxyProvider<AuthProvider, BrandingProvider>(
+          create: (_) => BrandingProvider(),
+          update: (_, auth, branding) => branding!..bind(auth),
+        ),
       ],
       child: const SaarkBmsApp(),
     ),
@@ -45,16 +50,24 @@ class _SaarkBmsAppState extends State<SaarkBmsApp> {
   Widget build(BuildContext context) {
     final theme = context.watch<ThemeProvider>();
     final auth = context.watch<AuthProvider>();
+    final branding = context.watch<BrandingProvider>();
+    final primary = branding.primaryColor;
+    final light = theme.lightTheme;
+    final dark = theme.darkTheme;
 
     return MaterialApp(
-      title: 'SAARK BMS',
+      title: branding.ready ? branding.displayName : 'BMS',
       debugShowCheckedModeBanner: false,
-      theme: theme.lightTheme,
-      darkTheme: theme.darkTheme,
+      theme: primary == null ? light : light.copyWith(colorScheme: light.colorScheme.copyWith(primary: primary)),
+      darkTheme: primary == null ? dark : dark.copyWith(colorScheme: dark.colorScheme.copyWith(primary: primary)),
       themeMode: theme.isDark ? ThemeMode.dark : ThemeMode.light,
-      home: _isActivateRoute
-          ? ActivateInvitationScreen(initialToken: _activationToken)
-          : (auth.isAuthenticated ? const AppShell() : const LoginScreen()),
+      // Keep the auth-aware root beneath activation and sign-in.
+      initialRoute: _isActivateRoute ? '/activate-account' : '/',
+      routes: {
+        '/activate-account': (_) =>
+            ActivateInvitationScreen(initialToken: _activationToken),
+      },
+      home: auth.isAuthenticated ? const AppShell() : const LoginScreen(),
     );
   }
 }

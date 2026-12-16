@@ -5,6 +5,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { User } from '../users/entities/user.entity';
 import { ResidentMembership } from '../residential/entities/resident-membership.entity';
+import { StaffAssignment } from '../staff/entities/staff-assignment.entity';
 import { RoleName } from '../common/enums/role.enum';
 import {
   AuthAssignment,
@@ -19,6 +20,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     @InjectRepository(User) private readonly userRepo: Repository<User>,
     @InjectRepository(ResidentMembership)
     private readonly membershipRepo: Repository<ResidentMembership>,
+    @InjectRepository(StaffAssignment)
+    private readonly staffRepo: Repository<StaffAssignment>,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -31,7 +34,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const portal = payload?.workspace?.portal;
     const assignmentId = payload?.workspace?.assignmentId;
     if (
-      !['platform_admin', 'distributor', 'society_head', 'residential'].includes(portal) ||
+      !['platform_admin', 'distributor', 'organisation', 'builder', 'society_head', 'residential', 'staff'].includes(portal) ||
       typeof assignmentId !== 'string' ||
       !assignmentId
     ) {
@@ -62,13 +65,22 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       (portal === 'distributor' &&
         assignment.role === RoleName.DISTRIBUTOR_ADMIN &&
         !!assignment.distributorId) ||
+      (portal === 'organisation' &&
+        assignment.role === RoleName.ORGANISATION_ADMIN &&
+        !!assignment.organisationId) ||
+      (portal === 'builder' &&
+        (assignment.role === RoleName.BUILDER_ADMIN || assignment.role === RoleName.SUBBUILDER_ADMIN) &&
+        !!assignment.builderId) ||
       (portal === 'society_head' &&
         assignment.role === RoleName.SOCIETY_ADMIN &&
         !!assignment.societyId) ||
       (portal === 'residential' &&
         assignment.role === RoleName.VIEWER &&
         !!assignment.societyId &&
-        !!assignment.flatId);
+        !!assignment.flatId) ||
+      (portal === 'staff' &&
+        (assignment.role === RoleName.STAFF || assignment.role === RoleName.TECHNICIAN) &&
+        !!assignment.societyId);
     if (!assignmentMatchesPortal) {
       throw new UnauthorizedException(
         'Workspace assignment is not authorised for this portal',
@@ -92,6 +104,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         );
       }
     }
+    if (portal === 'staff') {
+      const staffAssignment = await this.staffRepo.findOne({ where: { userId: user.id, societyId: assignment.societyId!, isEnabled: true, deletedAt: IsNull() } });
+      if (!staffAssignment) throw new UnauthorizedException('Staff assignment is no longer active');
+    }
 
     // Request identity carries only the server-revalidated active assignment.
     // The signed token's copied role/scope claims and other user assignments are
@@ -101,6 +117,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       role: assignment.role,
       distributorId: assignment.distributorId,
       organisationId: assignment.organisationId,
+      builderId: assignment.builderId,
       societyId: assignment.societyId,
       towerId: assignment.towerId,
       flatId: assignment.flatId,

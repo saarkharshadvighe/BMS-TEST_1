@@ -8,6 +8,7 @@ import { Tower } from '../towers/entities/tower.entity';
 import { Society } from '../societies/entities/society.entity';
 import { Organisation } from '../organisations/entities/organisation.entity';
 import { Distributor } from '../distributors/entities/distributor.entity';
+import { Builder } from '../builders/entities/builder.entity';
 import { DevicesService } from './devices.service';
 import { DevicesController } from './devices.controller';
 
@@ -22,6 +23,7 @@ import { DevicesController } from './devices.controller';
       Society,
       Organisation,
       Distributor,
+      Builder,
     ]),
   ],
   controllers: [DevicesController],

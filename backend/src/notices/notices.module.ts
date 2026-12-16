@@ -1,0 +1,2 @@
+import { Module } from '@nestjs/common'; import { TypeOrmModule } from '@nestjs/typeorm'; import { SocietyNotice } from './entities/society-notice.entity'; import { Society } from '../societies/entities/society.entity'; import { NoticesService } from './notices.service'; import { NoticesController } from './notices.controller';
+@Module({ imports: [TypeOrmModule.forFeature([SocietyNotice, Society])], providers: [NoticesService], controllers: [NoticesController] }) export class NoticesModule {}

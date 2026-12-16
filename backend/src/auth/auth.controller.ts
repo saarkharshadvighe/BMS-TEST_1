@@ -16,7 +16,7 @@ class LoginDto {
   @IsNotEmpty()
   password: string;
 
-  @ApiProperty({ enum: ['platform_admin', 'distributor', 'society_head', 'residential'] })
+  @ApiProperty({ enum: ['platform_admin', 'distributor', 'organisation', 'builder', 'society_head', 'residential', 'staff'] })
   @IsString()
   @IsNotEmpty()
   portal: string;

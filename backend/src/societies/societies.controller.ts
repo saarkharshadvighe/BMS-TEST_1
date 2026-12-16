@@ -28,8 +28,9 @@ export class SocietiesController {
     @CurrentUser() user: AuthUser,
     @Query('organisationId') organisationId?: string,
     @Query('search') search?: string,
+    @Query('builderId') builderId?: string,
   ) {
-    return this.service.findAll(user, organisationId, search);
+    return this.service.findAll(user, organisationId, search, builderId);
   }
 
   @Get(':id')
@@ -37,7 +38,35 @@ export class SocietiesController {
     return this.service.findOne(user, id);
   }
 
-  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN)
+  @Get(':id/head-status')
+  headStatus(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.getHeadStatus(user, id);
+  }
+
+  @Get(':id/head-history')
+  headHistory(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.getHeadHistory(user, id);
+  }
+
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN)
+  @Post(':id/revoke-head')
+  revokeHead(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.revokeHead(user, id);
+  }
+
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN)
+  @Post(':id/replace-head')
+  replaceHead(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: { fullName: string; email: string; mobile?: string }) {
+    return this.service.replaceHead(user, id, dto);
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.BUILDER_ADMIN,
+    RoleName.SUBBUILDER_ADMIN,
+  )
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: any) {
     return this.service.create(user, dto);
@@ -47,6 +76,8 @@ export class SocietiesController {
     RoleName.SUPER_ADMIN,
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
+    RoleName.BUILDER_ADMIN,
+    RoleName.SUBBUILDER_ADMIN,
     RoleName.SOCIETY_ADMIN,
   )
   @Patch(':id')

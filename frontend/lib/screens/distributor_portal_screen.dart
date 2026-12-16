@@ -5,7 +5,8 @@ import 'distributor_application_wizard.dart';
 import 'activate_invitation_screen.dart';
 
 class DistributorPortalScreen extends StatefulWidget {
-  const DistributorPortalScreen({super.key});
+  final bool forBuilder;
+  const DistributorPortalScreen({super.key, this.forBuilder = false});
 
   @override
   State<DistributorPortalScreen> createState() =>
@@ -19,6 +20,9 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
   final _passCtrl = TextEditingController();
   bool _obscure = true;
   String? _error;
+  bool _busy = false;
+  String get _portal => widget.forBuilder ? 'builder' : 'distributor';
+  String get _label => widget.forBuilder ? 'Builder' : 'Distributor';
 
   final _companyCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
@@ -27,7 +31,7 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 2, vsync: this);
+    _tabCtrl = TabController(length: widget.forBuilder ? 1 : 2, vsync: this);
   }
 
   @override
@@ -42,33 +46,39 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
   }
 
   Future<void> _signIn() async {
-    setState(() => _error = null);
+    if (_busy) return;
+    if (_userCtrl.text.trim().isEmpty || _passCtrl.text.isEmpty) {
+      setState(() => _error = 'Enter your username or email and password.');
+      return;
+    }
+    setState(() { _error = null; _busy = true; });
     final auth = context.read<AuthProvider>();
     try {
       await auth.login(
         _userCtrl.text.trim(),
         _passCtrl.text,
-        portal: 'distributor',
+        portal: _portal,
       );
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     } catch (e) {
       var errorMessage = e.toString();
       if (e is WorkspaceSelectionRequired && mounted) {
-        final selectionError = e as WorkspaceSelectionRequired;
+        final selectionError = e;
         final selected = await showDialog<String>(
           context: context,
           builder: (ctx) => SimpleDialog(
-            title: const Text('Choose distributor workspace'),
+            title: Text('Choose $_portal workspace'),
             children: selectionError.assignments.map((a) => SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, a['id']?.toString()),
-              child: Text('Distributor ${a['distributorId'] ?? ''}'),
+              child: Text('$_label ${a[widget.forBuilder ? 'builderId' : 'distributorId'] ?? ''}'),
             )).toList(),
           ),
         );
-        if (selected != null && mounted) {
+        if (selected == null) return;
+        if (mounted) {
           try {
             await auth.login(_userCtrl.text.trim(), _passCtrl.text,
-                portal: 'distributor', assignmentId: selected);
+                portal: _portal, assignmentId: selected);
             if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
             return;
           } catch (retryError) {
@@ -76,7 +86,9 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
           }
         }
       }
-      setState(() => _error = errorMessage);
+      if (mounted) setState(() => _error = errorMessage);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -158,17 +170,13 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  TextButton.icon(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.arrow_back, size: 16),
-                    label: const Text('Business / Distributor'),
-                  ),
-                ],
+              TextButton.icon(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.arrow_back, size: 16),
+                label: Text('Business / $_label'),
               ),
               const SizedBox(height: 8),
-              const Text('Distributor portal',
+              Text('$_label portal',
                   style: TextStyle(
                       fontSize: 26,
                       fontWeight: FontWeight.bold,
@@ -179,9 +187,9 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
                 labelColor: teal,
                 unselectedLabelColor: const Color(0xFF64748B),
                 indicatorColor: teal,
-                tabs: const [
-                  Tab(text: 'Sign in'),
-                  Tab(text: 'Apply'),
+                tabs: [
+                  const Tab(text: 'Sign in'),
+                  if (!widget.forBuilder) const Tab(text: 'Apply'),
                 ],
               ),
               const SizedBox(height: 20),
@@ -190,20 +198,20 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
                 child: TabBarView(
                   controller: _tabCtrl,
                   children: [
-                    // Sign in tab
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    ListView(
+                      padding: EdgeInsets.zero,
                       children: [
                         TextField(
                           controller: _userCtrl,
                           decoration: const InputDecoration(
-                            labelText: 'Registered email or mobile',
+                            labelText: 'Username or email',
                             border: OutlineInputBorder(),
                           ),
                         ),
                         const SizedBox(height: 14),
                         TextField(
                           controller: _passCtrl,
+                          onSubmitted: (_) => _signIn(),
                           obscureText: _obscure,
                           decoration: InputDecoration(
                             labelText: 'Password',
@@ -229,7 +237,7 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
                             backgroundColor: teal,
                             padding: const EdgeInsets.symmetric(vertical: 14),
                           ),
-                          onPressed: _signIn,
+                          onPressed: _busy ? null : _signIn,
                           child: const Text('Sign in'),
                         ),
                         const SizedBox(height: 12),
@@ -246,9 +254,8 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
                         ),
                       ],
                     ),
-                    // Apply tab
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    if (!widget.forBuilder) ListView(
+                      padding: EdgeInsets.zero,
                       children: [
                         TextField(
                           controller: _companyCtrl,
@@ -310,7 +317,7 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
     );
 
     return Scaffold(
-      body: wide
+      body: wide && !widget.forBuilder && MediaQuery.sizeOf(context).height >= 650
           ? Row(
               children: [
                 Expanded(flex: 5, child: leftPanel),

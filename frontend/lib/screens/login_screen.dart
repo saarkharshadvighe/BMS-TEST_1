@@ -14,23 +14,17 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _userCtrl = TextEditingController(text: 'superadmin');
-  final _passCtrl = TextEditingController(text: 'Saark@123');
-  String _portal = 'Business'; // 'Business' | 'Residential' | 'Operations'
+  final _userCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
   bool _obscure = true;
-  bool _rememberMe = true;
   bool _loading = false;
   String? _error;
 
-  String get _portalDesc {
-    switch (_portal) {
-      case 'Residential':
-        return 'For flat owners, tenants and household members.';
-      case 'Operations':
-        return 'For society heads, technicians and maintenance staff.';
-      default:
-        return 'For administrators, distributors, organisations and builders.';
-    }
+  @override
+  void dispose() {
+    _userCtrl.dispose();
+    _passCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _submit() async {
@@ -54,7 +48,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final auth = context.watch<AuthProvider>();
     const navy = Color(0xFF0B202D);
     const teal = Color(0xFF0D9488);
     final wide = MediaQuery.of(context).size.width > 820;
@@ -127,14 +120,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
     final rightPanel = Container(
       color: Colors.white,
-      padding: const EdgeInsets.all(40),
+      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: Form(
             key: _formKey,
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisAlignment: MainAxisAlignment.start,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text('Welcome back',
@@ -160,10 +153,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text(_portalDesc,
+                const Text('Choose Business for distributor, organisation or builder access.',
                     style: const TextStyle(
                         fontSize: 12, color: Color(0xFF64748B))),
                 const SizedBox(height: 20),
+                const Text('Platform administrator sign-in',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 14),
                 TextFormField(
                   controller: _userCtrl,
                   decoration: const InputDecoration(
@@ -176,6 +172,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _passCtrl,
+                  onFieldSubmitted: (_) { if (!_loading) _submit(); },
                   obscureText: _obscure,
                   decoration: InputDecoration(
                     labelText: 'Password',
@@ -190,16 +187,6 @@ class _LoginScreenState extends State<LoginScreen> {
                       v == null || v.isEmpty ? 'Required' : null,
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Checkbox(
-                      value: _rememberMe,
-                      onChanged: (v) =>
-                          setState(() => _rememberMe = v ?? true),
-                    ),
-                    const Text('Remember me', style: TextStyle(fontSize: 13)),
-                  ],
-                ),
                 if (_error != null) ...[
                   const SizedBox(height: 8),
                   Text(_error!,
@@ -222,7 +209,7 @@ class _LoginScreenState extends State<LoginScreen> {
     );
 
     return Scaffold(
-      body: wide
+      body: wide && MediaQuery.sizeOf(context).height >= 650
           ? Row(
               children: [
                 Expanded(flex: 5, child: leftPanel),
@@ -234,7 +221,6 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _portalBtn(String label, IconData icon) {
-    final selected = _portal == label;
     const teal = Color(0xFF0D9488);
     return Expanded(
       child: InkWell(
@@ -258,14 +244,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 builder: (_) => const OperationsPortalScreen(),
               ),
             );
-          } else {
-            setState(() => _portal = label);
+
           }
         },
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
-            color: selected ? Colors.white : Colors.transparent,
+            color: Colors.white,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
@@ -273,16 +258,16 @@ class _LoginScreenState extends State<LoginScreen> {
             children: [
               Icon(icon,
                   size: 16,
-                  color: selected ? teal : const Color(0xFF64748B)),
+                  color: teal),
               const SizedBox(width: 6),
-              Text(
+              Flexible(child: Text(
                 label,
                 style: TextStyle(
                   fontSize: 12,
-                  fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                  color: selected ? teal : const Color(0xFF64748B),
+                  fontWeight: FontWeight.w600,
+                  color: teal,
                 ),
-              ),
+              )),
             ],
           ),
         ),

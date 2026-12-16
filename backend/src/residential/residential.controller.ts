@@ -33,8 +33,8 @@ export class ResidentialController {
   }
 
   @Post('verify-email')
-  verifyEmail(@Body() body: { email: string; code: string }) {
-    return this.service.verifyEmail(body.email, body.code);
+  verifyEmail(@Body() body: { email: string; code: string; membershipId?: string }) {
+    return this.service.verifyEmail(body.email, body.code, body.membershipId);
   }
 
   @ApiBearerAuth()
@@ -78,6 +78,14 @@ export class ResidentialController {
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
   )
+  @Post('memberships/:id/revoke')
+  revoke(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.revokeMembership(user, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.SOCIETY_ADMIN)
   @Post('approvals/:id/reject')
   reject(
     @CurrentUser() user: AuthUser,

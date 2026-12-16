@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/branding_provider.dart';
 import 'super_admin_shell.dart';
-import 'society_head_shell.dart';
+import 'society_workspace_shell.dart';
 import 'distributor_shell.dart';
+import 'builder_shell.dart';
 import '../screens/residential_dashboard_screen.dart';
+import 'organisation_shell.dart';
 
 Widget? buildAuthorizedWorkspaceShell({
   required String? portal,
@@ -22,8 +25,17 @@ Widget? buildAuthorizedWorkspaceShell({
   return switch (portal) {
     'platform_admin' when role == 'super_admin' => const SuperAdminShell(),
     'distributor' when role == 'distributor_admin' => const DistributorShell(),
+    'builder' when (role == 'builder_admin' || role == 'subbuilder_admin') &&
+        matchingAssignment.first['builderId']?.toString().isNotEmpty == true =>
+      BuilderShell(
+        builderId: matchingAssignment.first['builderId'].toString(),
+        isSubBuilder: role == 'subbuilder_admin',
+        standalone: true,
+      ),
+    'organisation' when role == 'organisation_admin' && matchingAssignment.first['organisationId'] != null => const OrganisationShell(),
     'society_head' when role == 'society_admin' &&
-        matchingAssignment.first['societyId'] != null => const SocietyHeadShell(),
+        matchingAssignment.first['societyId']?.toString().isNotEmpty == true =>
+      SocietyWorkspaceShell(societyId: matchingAssignment.first['societyId'].toString(), standalone: true),
     'residential' when role == 'viewer' &&
         matchingAssignment.first['societyId'] != null &&
         matchingAssignment.first['flatId'] != null =>
@@ -43,6 +55,15 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    final branding = context.watch<BrandingProvider>();
+    if (auth.isAuthenticated && !branding.ready) {
+      if (!branding.hasError) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('Workspace branding is unavailable.'),
+        TextButton(onPressed: branding.refresh, child: const Text('Retry')),
+        TextButton(onPressed: auth.logout, child: const Text('Sign out')),
+      ])));
+    }
     final workspace = auth.workspace;
     final portal = auth.activePortal;
     final workspaceShell = buildAuthorizedWorkspaceShell(

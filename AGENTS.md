@@ -15,8 +15,17 @@ SAARK Super Admin has exactly three branches (`*` = optional level):
 - Distributor network: Distributor → Organisation → Sub-organisation* → Builder → Sub-builder* → Society → Tower → Flat.
 - Independent Organisation: Organisation → Sub-organisation* → Builder → Sub-builder* → Society → Tower → Flat.
 - Independent Builder: Builder → Sub-builder* → Society → Tower → Flat.
-Projects are optional. Max 10 direct sub-organisations per organisation and 5 direct sub-builders per builder. SAARK itself must never be modelled as a distributor.
+Projects and sub-entities are optional. A lead organisation may have at most 5 direct sub-organisations and a lead builder at most 5 direct sub-builders. Only one sub-level is permitted; sub-organisations and sub-builders cannot create further sub-entities. SAARK itself must never be modelled as a distributor.
+
+The organisation backend enforces the five direct sub-organisation maximum and single sub-organisation level. Independent organisations may have no distributor; distributor-managed organisations retain their distributor scope.
 
 ## Branding rule
 
 Everything inside a distributor network (distributor, organisation, builder, society, resident, worker screens and emails) shows only that distributor's branding and never the SAARK name or logo. Independent organisation and builder networks show SAARK branding. Internal manufacturer provenance stays SAARK in data and Super Admin views. One shared app; branding is resolved dynamically from the root network.
+
+## Current stage and documentation workflow
+
+- Current stage: completing Distributor functionality and approved UI before starting independent downstream roles (Organisation, Builder, Society Head, Tower/Flat, Resident). Approved designs live in `design_references/<role>/`.
+- At the end of every development task, add a dated checkpoint at the top of PROJECT_HANDOVER.md, MASTER_CHECKLIST.md and DEVELOPMENT_PROGRESS.md.
+- Never put passwords, credentials, activation tokens or private resident information in shared documentation.
+- CLAUDE.md mirrors these rules for Claude Code. Keep the two files consistent.

@@ -1,3 +1,4 @@
+import { MailService } from '../mail/mail.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ResidentMembership } from './entities/resident-membership.entity';
@@ -13,7 +14,7 @@ import { ResidentialController } from './residential.controller';
     TypeOrmModule.forFeature([ResidentMembership, Society, Tower, Flat, User]),
   ],
   controllers: [ResidentialController],
-  providers: [ResidentialService],
+  providers: [ResidentialService, MailService],
   exports: [ResidentialService],
 })
 export class ResidentialModule {}

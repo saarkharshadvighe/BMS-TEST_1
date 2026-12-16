@@ -3,9 +3,14 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/status_badge.dart';
 import 'tower_details_screen.dart';
+import 'tower_form_screen.dart';
+import '../widgets/society_workspace_shell.dart';
 
 class TowersScreen extends StatefulWidget {
-  const TowersScreen({super.key});
+  final String? societyId;
+  final String? builderId;
+  final String? organisationId;
+  const TowersScreen({super.key, this.societyId, this.builderId, this.organisationId});
 
   @override
   State<TowersScreen> createState() => _TowersScreenState();
@@ -15,6 +20,10 @@ class _TowersScreenState extends State<TowersScreen> {
   List<dynamic> _items = [];
   List<dynamic> _societies = [];
   bool _loading = true;
+  int _request = 0;
+  int? _residentCount;
+  bool get _nested => _selectedSocietyId == null &&
+      (widget.builderId != null || widget.organisationId != null);
   String? _selectedSocietyId;
   String _search = '';
   String _statusFilter = 'All'; // 'All' | 'Active' | 'Inactive'
@@ -27,24 +36,50 @@ class _TowersScreenState extends State<TowersScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final request = ++_request;
     setState(() => _loading = true);
     try {
       final api = context.read<AuthProvider>().api;
-      final socs = await api.get('/societies');
+      final societyScope = widget.builderId != null
+          ? '?builderId=${Uri.encodeQueryComponent(widget.builderId!)}'
+          : widget.organisationId != null
+              ? '?organisationId=${Uri.encodeQueryComponent(widget.organisationId!)}'
+              : '';
+      final socs = await api.get('/societies$societyScope');
+      if (!mounted || request != _request) return;
       final auth = context.read<AuthProvider>();
       final isSocietyHead = auth.activePortal == 'society_head';
       final assignedSocietyId = auth.workspace?['societyId']?.toString();
-      if (isSocietyHead) _selectedSocietyId = assignedSocietyId;
-      final querySocietyId = isSocietyHead ? assignedSocietyId : _selectedSocietyId;
-      final q = querySocietyId != null ? '?societyId=$querySocietyId' : '';
+      if (isSocietyHead || widget.societyId != null) _selectedSocietyId = widget.societyId ?? assignedSocietyId;
+      final querySocietyId = _selectedSocietyId;
+      final q = querySocietyId != null
+          ? '?societyId=$querySocietyId'
+              : widget.builderId != null
+              ? '?builderId=${Uri.encodeQueryComponent(widget.builderId!)}'
+              : widget.organisationId != null
+                  ? '?organisationId=${Uri.encodeQueryComponent(widget.organisationId!)}'
+              : '';
       final towers = await api.get('/towers$q');
+      if (!mounted || request != _request) return;
+      int? count;
+      if (!_nested) {
+        try {
+          final result = await api.get('/users/resident-count$q');
+          count = (result['count'] as num).toInt();
+        } catch (_) {
+          // Preserve the tower list without reporting a false zero.
+        }
+      }
+      if (!mounted || request != _request) return;
+      _residentCount = count;
       setState(() {
         _societies = List<dynamic>.from(socs).where((s) =>
-            !isSocietyHead || s['id']?.toString() == assignedSocietyId).toList();
+            (!isSocietyHead && widget.societyId == null) || s['id']?.toString() == querySocietyId).toList();
         _items = List<dynamic>.from(towers);
       });
     } finally {
-      setState(() => _loading = false);
+      if (mounted && request == _request) setState(() => _loading = false);
     }
   }
 
@@ -155,7 +190,7 @@ class _TowersScreenState extends State<TowersScreen> {
                   'name': name.text.trim(),
                   'code': code.text.trim(),
                   if (floors.text.isNotEmpty) 'floors': int.tryParse(floors.text),
-                  if (flats.text.isNotEmpty) 'flats': int.tryParse(flats.text),
+                  if (flats.text.isNotEmpty) 'flatsPerFloor': int.tryParse(flats.text),
                   'description': desc.text.trim(),
                   'isEnabled': isEnabled,
                 };
@@ -181,6 +216,18 @@ class _TowersScreenState extends State<TowersScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openFullForm([Map<String, dynamic>? existing]) async {
+    final selected = existing?['societyId']?.toString() ?? _selectedSocietyId ?? (widget.societyId ?? (_societies.isNotEmpty ? _societies.first['id']?.toString() : null));
+    final society = _societies.whereType<Map>().cast<Map<String, dynamic>?>().firstWhere((s) => s?['id']?.toString() == selected, orElse: () => null);
+    final saved = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => TowerFormScreen(
+      existing: existing,
+      societies: _societies,
+      lockedSocietyId: widget.societyId ?? (existing != null ? selected : null),
+      lockedSocietyName: society?['name']?.toString(),
+    )));
+    if (saved == true && mounted) await _load();
   }
 
   Future<void> _confirmDeleteTower(Map<String, dynamic> t) async {
@@ -367,10 +414,16 @@ class _TowersScreenState extends State<TowersScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 10),
                   ),
                   onPressed: () {
+                    // Distributor: open the redesigned Society workspace on this Tower
+                    // (floor stack → Flat Details). Other portals keep Tower Details.
+                    final distributor = context.read<AuthProvider>().activePortal == 'distributor';
+                    final societyId = t['societyId']?.toString();
                     Navigator.of(context)
                         .push(
                           MaterialPageRoute(
-                            builder: (_) => TowerDetailsScreen(tower: t),
+                            builder: (_) => distributor && societyId != null
+                                ? SocietyWorkspaceShell(societyId: societyId, initialTab: 'towers', initialTowerId: t['id']?.toString())
+                                : TowerDetailsScreen(tower: t),
                           ),
                         )
                         .then((_) => _load());
@@ -382,7 +435,7 @@ class _TowersScreenState extends State<TowersScreen> {
               const SizedBox(width: 8),
               IconButton(
                 icon: const Icon(Icons.edit_outlined, size: 20),
-                onPressed: () => _openForm(t),
+                  onPressed: () => _openFullForm(t),
                 tooltip: 'Edit Tower',
               ),
               IconButton(
@@ -429,7 +482,7 @@ class _TowersScreenState extends State<TowersScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
-      onTap: _societies.isEmpty ? null : () => _openForm(),
+      onTap: _societies.isEmpty ? null : () => _openFullForm(),
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(14),
@@ -477,8 +530,8 @@ class _TowersScreenState extends State<TowersScreen> {
     final filtered = _filteredItems;
     final totalFlats = _items.fold<int>(
         0, (sum, t) => sum + ((t['flats'] ?? 0) as num).toInt());
-    final totalResidents = _items.fold<int>(
-        0, (sum, t) => sum + ((t['residentsCount'] ?? 0) as num).toInt());
+    final memberships = _items.fold<int>(
+        0, (sum, t) => sum + ((t['membershipsCount'] ?? 0) as num).toInt());
     final totalDevices = _items.fold<int>(
         0, (sum, t) => sum + ((t['devicesCount'] ?? 0) as num).toInt());
 
@@ -511,7 +564,7 @@ class _TowersScreenState extends State<TowersScreen> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 ),
-                onPressed: _societies.isEmpty ? null : () => _openForm(),
+                onPressed: _societies.isEmpty ? null : () => _openFullForm(),
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Add Tower'),
               ),
@@ -528,7 +581,8 @@ class _TowersScreenState extends State<TowersScreen> {
                   const Color(0xFF7C3AED)),
               _summaryPill('Total Flats', '$totalFlats', Icons.door_front_door,
                   const Color(0xFF0D9488)),
-              _summaryPill('Residents', '$totalResidents', Icons.people,
+              _summaryPill(_nested ? 'Memberships' : 'Residents',
+                  _nested ? '$memberships' : (_residentCount?.toString() ?? 'N/A'), Icons.people,
                   const Color(0xFF2563EB)),
               _summaryPill('Devices', '$totalDevices', Icons.sensors,
                   const Color(0xFF10B981)),
@@ -554,9 +608,10 @@ class _TowersScreenState extends State<TowersScreen> {
                   onChanged: (v) => setState(() => _search = v),
                 ),
               ),
-              SizedBox(
+              if (widget.societyId == null && context.watch<AuthProvider>().activePortal != 'society_head') SizedBox(
                 width: 220,
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   value: _selectedSocietyId,
                   decoration: const InputDecoration(
                     labelText: 'Society',
@@ -568,7 +623,11 @@ class _TowersScreenState extends State<TowersScreen> {
                         value: null, child: Text('All Societies')),
                     ..._societies.map((s) => DropdownMenuItem<String>(
                           value: s['id'],
-                          child: Text(s['name']),
+                          child: Text(
+                            s['name']?.toString() ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         )),
                   ],
                   onChanged: (v) {
@@ -590,6 +649,7 @@ class _TowersScreenState extends State<TowersScreen> {
               SizedBox(
                 width: 170,
                 child: DropdownButtonFormField<String>(
+                  isExpanded: true,
                   value: _sortBy,
                   decoration: const InputDecoration(
                     labelText: 'Sort by',

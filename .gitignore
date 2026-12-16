@@ -25,3 +25,6 @@ build/
 *.keystore
 # Local database backups
 *.sqlite*.bak
+backend/.demo-credentials*
+
+*.tsbuildinfo

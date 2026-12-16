@@ -8,7 +8,9 @@ import '../widgets/status_badge.dart';
 
 class HierarchyExplorerScreen extends StatefulWidget {
   final VoidCallback? onOpenSettings;
-  const HierarchyExplorerScreen({super.key, this.onOpenSettings});
+  final String? organisationId;
+  final String? builderId;
+  const HierarchyExplorerScreen({super.key, this.onOpenSettings, this.organisationId, this.builderId});
 
   @override
   State<HierarchyExplorerScreen> createState() => _HierarchyExplorerScreenState();
@@ -21,18 +23,20 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
 
   List<dynamic> _distributors = [];
   List<dynamic> _organisations = [];
+  List<dynamic> _builders = [];
   List<dynamic> _societies = [];
   List<dynamic> _towers = [];
   List<dynamic> _devices = [];
 
   Map<String, dynamic>? _selDist;
   Map<String, dynamic>? _selOrg;
+  Map<String, dynamic>? _selBuilder;
   Map<String, dynamic>? _selSoc;
   Map<String, dynamic>? _selTower;
   Map<String, dynamic>? _selDevice;
 
   // For mobile single-column drill-down
-  int _mobileLevel = 0; // 0=Dist, 1=Org, 2=Soc, 3=Tower, 4=Device
+  int _mobileLevel = 0; // 0=Dist, 1=Org, 2=Builder, 3=Soc, 4=Tower, 5=Device
 
   @override
   void initState() {
@@ -63,6 +67,27 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
     try {
       final data = await context.read<AuthProvider>().api.get('/distributors');
       setState(() => _distributors = List<dynamic>.from(data));
+      if (widget.organisationId != null || widget.builderId != null) {
+        final api = context.read<AuthProvider>().api;
+        final target = widget.organisationId != null
+            ? await api.get('/organisations/${widget.organisationId}')
+            : await api.get('/builders/${widget.builderId}');
+        final distributorId = target['distributorId']?.toString();
+        final dist = _distributors.cast<Map<String, dynamic>?>().firstWhere(
+              (d) => d?['id']?.toString() == distributorId,
+              orElse: () => null,
+            );
+        if (dist != null) await _selectDistributor(dist);
+        if (widget.organisationId != null) {
+          await _selectOrganisation(Map<String, dynamic>.from(target));
+        } else if (target['organisationId'] != null) {
+          final org = await api.get('/organisations/${target['organisationId']}');
+          await _selectOrganisation(Map<String, dynamic>.from(org));
+          await _selectBuilder(Map<String, dynamic>.from(target));
+        } else {
+          await _selectBuilder(Map<String, dynamic>.from(target));
+        }
+      }
       if (_distributors.isNotEmpty && _selDist == null) {
         await _selectDistributor(Map<String, dynamic>.from(_distributors.first));
       }
@@ -76,9 +101,11 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
       _selDist = d;
       _selOrg = null;
       _selSoc = null;
+      _selBuilder = null;
       _selTower = null;
       _selDevice = null;
       _organisations = [];
+      _builders = [];
       _societies = [];
       _towers = [];
       _devices = [];
@@ -88,14 +115,22 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         .read<AuthProvider>()
         .api
         .get('/organisations?distributorId=${d['id']}');
+    final builders = await context
+        .read<AuthProvider>()
+        .api
+        .get('/builders?distributorId=${d['id']}');
     if (!mounted) return;
-    setState(() => _organisations = List<dynamic>.from(data));
+    setState(() {
+      _organisations = List<dynamic>.from(data);
+      _builders = List<dynamic>.from(builders);
+    });
   }
 
   Future<void> _selectOrganisation(Map<String, dynamic> o) async {
     setState(() {
       _selOrg = o;
       _selSoc = null;
+      _selBuilder = null;
       _selTower = null;
       _selDevice = null;
       _societies = [];
@@ -103,10 +138,33 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
       _devices = [];
       _mobileLevel = 2;
     });
+    final builders = await context
+        .read<AuthProvider>()
+        .api
+        .get('/builders?organisationId=${o['id']}');
     final data = await context
         .read<AuthProvider>()
         .api
         .get('/societies?organisationId=${o['id']}');
+    if (!mounted) return;
+    setState(() {
+      _builders = List<dynamic>.from(builders);
+      _societies = List<dynamic>.from(data);
+    });
+  }
+
+  Future<void> _selectBuilder(Map<String, dynamic> b) async {
+    setState(() {
+      _selBuilder = b;
+      _selSoc = null;
+      _selTower = null;
+      _selDevice = null;
+      _towers = [];
+      _devices = [];
+      _mobileLevel = 3;
+    });
+    final data = await context.read<AuthProvider>().api.get(
+        '/societies?builderId=${Uri.encodeQueryComponent('${b['id']}')}');
     if (!mounted) return;
     setState(() => _societies = List<dynamic>.from(data));
   }
@@ -118,7 +176,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
       _selDevice = null;
       _towers = [];
       _devices = [];
-      _mobileLevel = 3;
+      _mobileLevel = 4;
     });
     final data = await context
         .read<AuthProvider>()
@@ -133,7 +191,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
       _selTower = t;
       _selDevice = null;
       _devices = [];
-      _mobileLevel = 4;
+      _mobileLevel = 5;
     });
     final data = await context
         .read<AuthProvider>()
@@ -891,6 +949,16 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         width: colWidth.clamp(250.0, 420.0),
       ),
       _buildColumn(
+        title: 'BUILDERS',
+        icon: Icons.engineering_outlined,
+        accent: const Color(0xFF7C3AED),
+        items: _builders,
+        selectedId: _selBuilder?['id'],
+        emptyText: _selOrg == null ? 'Select an organisation.' : 'No builders registered yet.',
+        onSelect: _selectBuilder,
+        width: colWidth.clamp(250.0, 420.0),
+      ),
+      _buildColumn(
         title: 'SOCIETIES',
         icon: Icons.location_city,
         accent: const Color(0xFFD97706),
@@ -961,7 +1029,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
                           onPressed: () =>
-                              setState(() => _mobileLevel = (_mobileLevel - 1).clamp(0, 4)),
+                              setState(() => _mobileLevel = (_mobileLevel - 1).clamp(0, 5)),
                           icon: const Icon(Icons.arrow_back),
                           label: const Text('Back'),
                         ),

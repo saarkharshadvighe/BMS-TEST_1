@@ -20,6 +20,9 @@ export class UserRoleAssignment extends BaseAuditEntity {
   @Column({ name: 'organisation_id', nullable: true })
   organisationId: string | null;
 
+  @Column({ name: 'builder_id', nullable: true })
+  builderId: string | null;
+
   @Column({ name: 'society_id', nullable: true })
   societyId: string | null;
 

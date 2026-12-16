@@ -58,11 +58,21 @@ export class AuditLogsService {
     return this.repo.save(entry);
   }
 
-  async findAll(user: AuthUser, entityType?: string, limit = 100): Promise<AuditLog[]> {
+  async findAll(user: AuthUser, entityType?: string, limit = 100, societyId?: string, organisationId?: string, entityId?: string): Promise<AuditLog[]> {
     const qb = this.repo.createQueryBuilder('log').orderBy('log.createdAt', 'DESC').take(limit);
     if (entityType) {
       qb.andWhere('log.entityType = :entityType', { entityType });
     }
+    if (societyId) {
+      qb.andWhere('log.societyId = :selectedSocietyId', { selectedSocietyId: societyId });
+    }
+    if (organisationId) {
+      qb.andWhere(
+        '(log.organisationId = :selectedOrganisationId OR log.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id = :selectedOrganisationId AND deleted_at IS NULL))',
+        { selectedOrganisationId: organisationId },
+      );
+    }
+    if (entityId) qb.andWhere('log.entityId = :selectedEntityId', { selectedEntityId: entityId });
     if (!ScopeHelper.isSuperAdmin(user)) {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
+import 'package:http/http.dart' show ClientException;
 import '../core/api_client.dart';
 
 class WorkspaceSelectionRequired implements Exception {
@@ -88,8 +89,11 @@ class AuthProvider extends ChangeNotifier {
     switch (portal) {
       case 'platform_admin': return role == 'super_admin';
       case 'distributor': return role == 'distributor_admin';
+      case 'organisation': return role == 'organisation_admin';
+      case 'builder': return role == 'builder_admin' || role == 'subbuilder_admin';
       case 'society_head': return role == 'society_admin';
       case 'residential': return role == 'viewer';
+      case 'staff': return role == 'staff' || role == 'technician';
       default: return false;
     }
   }
@@ -121,6 +125,9 @@ class AuthProvider extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('saark_token');
       await prefs.remove('saark_workspace');
+      if (e is ClientException) {
+        throw ApiException(0, 'Cannot reach the sign-in server. Check your connection and try again.');
+      }
       if (e is ApiException &&
           e.statusCode == 409 &&
           e.details is Map &&

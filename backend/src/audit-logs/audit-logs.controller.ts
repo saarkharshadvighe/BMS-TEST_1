@@ -16,8 +16,11 @@ export class AuditLogsController {
   findAll(
     @CurrentUser() user: AuthUser,
     @Query('entityType') entityType?: string,
+    @Query('societyId') societyId?: string,
+    @Query('organisationId') organisationId?: string,
+    @Query('entityId') entityId?: string,
     @Query('limit') limit?: string,
   ) {
-    return this.auditLogsService.findAll(user, entityType, limit ? Number(limit) : 100);
+    return this.auditLogsService.findAll(user, entityType, limit ? Number(limit) : 100, societyId, organisationId, entityId);
   }
 }

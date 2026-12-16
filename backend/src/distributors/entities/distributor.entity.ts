@@ -7,6 +7,9 @@ export class Distributor extends BaseAuditEntity {
   @Column({ unique: true })
   name: string;
 
+  @Column({ name: 'bms_display_name', nullable: true })
+  bmsDisplayName: string | null;
+
   @Column({ name: 'owner_name' })
   ownerName: string;
 

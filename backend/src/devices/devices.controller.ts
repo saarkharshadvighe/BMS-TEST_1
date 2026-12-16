@@ -27,9 +27,12 @@ export class DevicesController {
   findAll(
     @CurrentUser() user: AuthUser,
     @Query('towerId') towerId?: string,
+    @Query('societyId') societyId?: string,
+    @Query('organisationId') organisationId?: string,
+    @Query('builderId') builderId?: string,
     @Query('search') search?: string,
   ) {
-    return this.service.findAll(user, towerId, search);
+    return this.service.findAll(user, towerId, search, societyId, organisationId, builderId);
   }
 
   @Get(':id')
@@ -37,23 +40,13 @@ export class DevicesController {
     return this.service.findOne(user, id);
   }
 
-  @Roles(
-    RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
-    RoleName.ORGANISATION_ADMIN,
-    RoleName.SOCIETY_ADMIN,
-  )
+  @Roles(RoleName.SUPER_ADMIN)
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: any) {
     return this.service.create(user, dto);
   }
 
-  @Roles(
-    RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
-    RoleName.ORGANISATION_ADMIN,
-    RoleName.SOCIETY_ADMIN,
-  )
+  @Roles(RoleName.SUPER_ADMIN)
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
     return this.service.update(user, id, dto);

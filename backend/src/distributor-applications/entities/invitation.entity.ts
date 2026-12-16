@@ -15,6 +15,14 @@ export class Invitation extends BaseAuditEntity {
   @Column({ name: 'distributor_id' })
   distributorId: string;
 
+  @Column({ name: 'organisation_id', nullable: true })
+  organisationId: string | null;
+
+  @Column({ name: 'builder_id', nullable: true })
+  builderId: string | null;
+  @Column({ name: 'society_id', nullable: true })
+  societyId: string | null;
+
   @Column({ name: 'company_name' })
   companyName: string;
 
@@ -26,4 +34,22 @@ export class Invitation extends BaseAuditEntity {
 
   @Column({ name: 'used_at', nullable: true })
   usedAt: Date | null;
+
+  @Column({ default: 'Pending' })
+  status: string;
+
+  @Column({ name: 'accepted_at', nullable: true })
+  acceptedAt: Date | null;
+
+  @Column({ name: 'revoked_at', nullable: true })
+  revokedAt: Date | null;
+
+  @Column({ name: 'expired_at', nullable: true })
+  expiredAt: Date | null;
+
+  @Column({ name: 'state_changed_at', nullable: true })
+  stateChangedAt: Date | null;
+
+  @Column({ name: 'revoked_by_user_id', nullable: true })
+  revokedByUserId: string | null;
 }

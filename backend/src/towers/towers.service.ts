@@ -17,6 +17,7 @@ import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { RoleName } from '../common/enums/role.enum';
+import { ResidentMembership } from '../residential/entities/resident-membership.entity';
 
 @Injectable()
 export class TowersService {
@@ -33,10 +34,12 @@ export class TowersService {
     private readonly assignRepo: Repository<UserRoleAssignment>,
     @InjectRepository(AuditLog)
     private readonly auditRepo: Repository<AuditLog>,
+    @InjectRepository(ResidentMembership)
+    private readonly membershipRepo: Repository<ResidentMembership>,
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
-  async findAll(user: AuthUser, societyId?: string, search?: string) {
+  async findAll(user: AuthUser, societyId?: string, search?: string, builderId?: string, organisationId?: string) {
     const qb = this.repo
       .createQueryBuilder('t')
       .innerJoin(Society, 's', 's.id = t.societyId AND s.deletedAt IS NULL')
@@ -46,6 +49,13 @@ export class TowersService {
     if (societyId) {
       qb.andWhere('t.societyId = :societyId', { societyId });
     }
+    if (builderId) qb.andWhere('(s.builderId = :builderId OR s.builderId IN (SELECT id FROM builders WHERE parent_builder_id = :builderId AND deleted_at IS NULL))', { builderId });
+    if (organisationId) {
+      qb.andWhere(
+        '(s.organisationId = :organisationId OR s.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id = :organisationId AND deleted_at IS NULL))',
+        { organisationId },
+      );
+    }
     if (search) {
       qb.andWhere('(t.name LIKE :q OR t.code LIKE :q)', { q: `%${search}%` });
     }
@@ -54,10 +64,18 @@ export class TowersService {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
+      const builderIds = user.assignments.map((a) => a.builderId).filter(Boolean);
       if (socIds.length > 0) {
         qb.andWhere('s.id IN (:...socIds)', { socIds });
+      } else if (builderIds.length > 0) {
+        qb.andWhere(user.activeAssignment.role === RoleName.BUILDER_ADMIN
+          ? '(s.builderId IN (:...builderIds) OR s.builderId IN (SELECT id FROM builders WHERE parent_builder_id IN (:...builderIds) AND deleted_at IS NULL))'
+          : 's.builderId IN (:...builderIds)', { builderIds });
       } else if (orgIds.length > 0) {
-        qb.andWhere('s.organisationId IN (:...orgIds)', { orgIds });
+        qb.andWhere(
+          '(s.organisationId IN (:...orgIds) OR s.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id IN (:...orgIds) AND deleted_at IS NULL))',
+          { orgIds },
+        );
       } else if (distIds.length > 0) {
         qb.andWhere('s.distributorId IN (:...distIds)', { distIds });
       } else {
@@ -74,17 +92,20 @@ export class TowersService {
       const configuredCount = await this.deviceRepo.count({
         where: { towerId: t.id, configStatus: 'Configured', deletedAt: IsNull() },
       });
-      const residentsCount = await this.assignRepo.count({
-        where: { towerId: t.id, role: RoleName.VIEWER, deletedAt: IsNull() },
-      });
+      // Distinct residents (a resident with several approved flats counts once); memberships reported separately.
+      const approvedMemberships = await this.membershipRepo.find({ where: { towerId: t.id, status: 'Approved', emailVerified: true, deletedAt: IsNull() }, select: { id: true, userId: true } });
+      const residentsCount = new Set(approvedMemberships.map((m) => m.userId)).size;
+      const membershipsCount = approvedMemberships.length;
       const flatsCount = await this.flatRepo.count({
         where: { towerId: t.id, deletedAt: IsNull() },
       });
       results.push({
         ...t,
+        societyName: (await this.socRepo.findOne({ where: { id: t.societyId, deletedAt: IsNull() } }))?.name ?? null,
         devicesCount,
         configuredCount,
         residentsCount,
+        membershipsCount,
         flatsCount,
         connectionStatus: 'Not Connected',
       });
@@ -99,7 +120,7 @@ export class TowersService {
       where: { id: tower.societyId, deletedAt: IsNull() },
     });
     if (!soc) throw new NotFoundException('Parent society not found');
-    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId, soc.builderId);
 
     const devicesCount = await this.deviceRepo.count({
       where: { towerId: tower.id, deletedAt: IsNull() },
@@ -117,7 +138,7 @@ export class TowersService {
     if (!soc) throw new NotFoundException('Parent society not found');
     if (!soc.isEnabled) throw new BadRequestException('Parent society is disabled');
 
-    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId, soc.builderId);
 
     const dup = await this.repo.findOne({
       where: { societyId: soc.id, name: dto.name, deletedAt: IsNull() },
@@ -176,7 +197,7 @@ export class TowersService {
       where: { id: existing.societyId, deletedAt: IsNull() },
     });
     if (!soc) throw new NotFoundException('Parent society not found');
-    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId, soc.builderId);
     if (dto.societyId !== undefined && dto.societyId !== existing.societyId) {
       if (!ScopeHelper.isSuperAdmin(user)) {
         throw new ForbiddenException('Cannot move a tower outside the active workspace');
@@ -214,20 +235,23 @@ export class TowersService {
       where: { id: tower.societyId, deletedAt: IsNull() },
     });
     if (!soc) throw new NotFoundException('Parent society not found');
-    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId, soc.builderId);
 
     const totalFlats = await this.flatRepo.count({
       where: { towerId: id, deletedAt: IsNull() },
     });
-    const occupiedFlats = await this.flatRepo.count({
-      where: { towerId: id, occupancyStatus: 'Occupied', deletedAt: IsNull() },
-    });
-    const vacantFlats = await this.flatRepo.count({
-      where: { towerId: id, occupancyStatus: 'Vacant', deletedAt: IsNull() },
-    });
-    const registeredResidents = await this.assignRepo.count({
-      where: { towerId: id, role: RoleName.VIEWER, deletedAt: IsNull() },
-    });
+    const occupiedRow = await this.membershipRepo
+      .createQueryBuilder('m')
+      .where('m.towerId = :id', { id })
+      .andWhere('m.status = :status', { status: 'Approved' })
+      .andWhere('m.emailVerified = :verified', { verified: true })
+      .andWhere('m.deletedAt IS NULL')
+      .select('COUNT(DISTINCT m.flatId)', 'count')
+      .getRawOne<{ count: string }>();
+    const occupiedFlats = Number(occupiedRow?.count ?? 0);
+    const vacantFlats = Math.max(0, totalFlats - occupiedFlats);
+    const approvedMemberships = await this.membershipRepo.find({ where: { towerId: id, status: 'Approved', emailVerified: true, deletedAt: IsNull() }, select: { id: true, userId: true } });
+    const registeredResidents = new Set(approvedMemberships.map((m) => m.userId)).size;
     const registeredDevices = await this.deviceRepo.count({
       where: { towerId: id, deletedAt: IsNull() },
     });
@@ -246,12 +270,13 @@ export class TowersService {
     });
 
     return {
-      tower,
+      tower: { ...tower, societyName: soc.name },
       floors: tower.floors ?? 0,
       totalFlats: totalFlats > 0 ? totalFlats : (tower.flats ?? 0),
       occupiedFlats,
       vacantFlats,
       registeredResidents,
+      approvedMemberships: approvedMemberships.length,
       registeredDevices,
       assignedDevices,
       unassignedDevices,
@@ -266,7 +291,7 @@ export class TowersService {
       where: { id: existing.societyId, deletedAt: IsNull() },
     });
     if (!soc) throw new NotFoundException('Parent society not found');
-    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId, soc.builderId);
 
     const residentsCount = await this.assignRepo.count({
       where: { towerId: id, role: RoleName.VIEWER, deletedAt: IsNull() },

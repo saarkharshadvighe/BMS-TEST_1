@@ -98,12 +98,14 @@ test('device creation and update reject foreign tower scope', async () => {
   await assert.rejects(service.update(distributorUser, 'device-1', { towerId: 'tower-foreign' }), ForbiddenException);
 });
 
-test('resident count aggregation for distributor workspace scopes assignments to its descendant societies', async () => {
-  const qb = queryBuilder([], { count: '3' });
-  const service = new UsersService({}, { createQueryBuilder: () => qb }, {}, {});
-  assert.deepEqual(await service.findResidentCount(distributorUser), { count: 3 });
+test('resident count aggregation for distributor workspace scopes approved memberships to its descendant societies', async () => {
+  // 2026-12-15: resident metrics moved from viewer role assignments to approved memberships.
+  const qb = queryBuilder([], { residents: '3', memberships: '4', occupiedFlats: '3', pending: '1' });
+  qb.addSelect = (...args) => { qb.calls.push(['addSelect', ...args]); return qb; };
+  const service = new UsersService({}, {}, {}, {}, {}, { getRepository: () => ({ createQueryBuilder: () => qb }) });
+  assert.deepEqual(await service.findResidentCount(distributorUser), { count: 3, residents: 3, memberships: 4, occupiedFlats: 3, pendingApprovals: 1 });
   const clauses = qb.calls.filter(([name]) => name === 'andWhere').map(([, clause]) => clause);
-  assert.ok(clauses.some((clause) => clause.includes('societies')));
+  assert.ok(clauses.some((clause) => clause.includes('organisations') && clause.includes('builders')));
   assert.ok(qb.calls.some((call) => JSON.stringify(call).includes('dist-1')));
 });
 

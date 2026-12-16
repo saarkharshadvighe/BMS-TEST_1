@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { HierarchyService } from './hierarchy.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -18,6 +18,16 @@ export class HierarchyController {
 
   @Get('stats')
   getStats(@CurrentUser() user: AuthUser) {
+    return this.service.getStats(user);
+  }
+
+  @Get('search')
+  search(@CurrentUser() user: AuthUser, @Query('q') query: string) {
+    return this.service.search(user, query);
+  }
+
+  @Get('reports/summary')
+  summary(@CurrentUser() user: AuthUser) {
     return this.service.getStats(user);
   }
 

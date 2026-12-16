@@ -14,6 +14,7 @@ import { Tower } from '../towers/entities/tower.entity';
 import { Society } from '../societies/entities/society.entity';
 import { Organisation } from '../organisations/entities/organisation.entity';
 import { Distributor } from '../distributors/entities/distributor.entity';
+import { Builder } from '../builders/entities/builder.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
@@ -31,11 +32,13 @@ export class DevicesService {
     private readonly orgRepo: Repository<Organisation>,
     @InjectRepository(Distributor)
     private readonly distRepo: Repository<Distributor>,
+    @InjectRepository(Builder)
+    private readonly builderRepo: Repository<Builder>,
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
-  async findAll(user: AuthUser, towerId?: string, search?: string) {
+  async findAll(user: AuthUser, towerId?: string, search?: string, societyId?: string, organisationId?: string, builderId?: string) {
     const qb = this.repo
       .createQueryBuilder('dev')
       .innerJoin(Tower, 't', 't.id = dev.towerId AND t.deletedAt IS NULL')
@@ -45,6 +48,19 @@ export class DevicesService {
 
     if (towerId) {
       qb.andWhere('dev.towerId = :towerId', { towerId });
+    }
+    if (societyId) qb.andWhere('s.id = :societyId', { societyId });
+    if (organisationId) {
+      qb.andWhere(
+        '(s.organisationId = :organisationId OR s.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id = :organisationId AND deleted_at IS NULL))',
+        { organisationId },
+      );
+    }
+    if (builderId) {
+      qb.andWhere(
+        '(s.builderId = :builderId OR s.builderId IN (SELECT id FROM builders WHERE parent_builder_id = :builderId AND deleted_at IS NULL))',
+        { builderId },
+      );
     }
     if (search) {
       qb.andWhere(
@@ -61,11 +77,19 @@ export class DevicesService {
     } else if (!ScopeHelper.isSuperAdmin(user)) {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
+      const builderIds = user.assignments.map((a) => a.builderId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
       if (socIds.length > 0) {
         qb.andWhere('s.id IN (:...socIds)', { socIds });
+      } else if (builderIds.length > 0) {
+        qb.andWhere(user.activeAssignment.role === 'builder_admin'
+          ? '(s.builderId IN (:...builderIds) OR s.builderId IN (SELECT id FROM builders WHERE parent_builder_id IN (:...builderIds) AND deleted_at IS NULL))'
+          : 's.builderId IN (:...builderIds)', { builderIds });
       } else if (orgIds.length > 0) {
-        qb.andWhere('s.organisationId IN (:...orgIds)', { orgIds });
+        qb.andWhere(
+          '(s.organisationId IN (:...orgIds) OR s.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id IN (:...orgIds) AND deleted_at IS NULL))',
+          { orgIds },
+        );
       } else if (distIds.length > 0) {
         qb.andWhere('s.distributorId IN (:...distIds)', { distIds });
       } else {
@@ -73,7 +97,20 @@ export class DevicesService {
       }
     }
 
-    return qb.getMany();
+    const rows = await qb.getMany();
+    return Promise.all(rows.map(async (device) => {
+      const tower = await this.towerRepo.findOne({ where: { id: device.towerId, deletedAt: IsNull() } });
+      const society = tower
+        ? await this.socRepo.findOne({ where: { id: tower.societyId, deletedAt: IsNull() } })
+        : null;
+      return {
+        ...device,
+        societyId: society?.id ?? null,
+        organisationId: society?.organisationId ?? null,
+        builderId: society?.builderId ?? null,
+        assigned: device.flatId != null || !!device.locationLabel,
+      };
+    }));
   }
 
   async findOne(user: AuthUser, id: string) {
@@ -87,9 +124,14 @@ export class DevicesService {
     const organisation = society
       ? await this.orgRepo.findOne({ where: { id: society.organisationId } })
       : null;
+    const builder = society?.builderId
+      ? await this.builderRepo.findOne({ where: { id: society.builderId } })
+      : null;
     const distributor = organisation
       ? await this.distRepo.findOne({ where: { id: organisation.distributorId } })
-      : null;
+      : builder?.distributorId
+        ? await this.distRepo.findOne({ where: { id: builder.distributorId } })
+        : null;
 
     if (!tower || !society) throw new NotFoundException('Device parent scope not found');
     if (
@@ -103,6 +145,7 @@ export class DevicesService {
       society.id,
       society.organisationId,
       society.distributorId,
+      society.builderId,
     );
 
     return {
@@ -112,6 +155,8 @@ export class DevicesService {
       societyName: society?.name ?? null,
       organisationId: organisation?.id ?? null,
       organisationName: organisation?.name ?? null,
+      builderId: builder?.id ?? society?.builderId ?? null,
+      builderName: builder?.name ?? null,
       distributorId: distributor?.id ?? null,
       distributorName: distributor?.name ?? null,
     };
@@ -130,6 +175,7 @@ export class DevicesService {
   }
 
   async create(user: AuthUser, dto: Partial<Device>) {
+    if (!ScopeHelper.isSuperAdmin(user)) throw new ForbiddenException('Only authorized SAARK personnel may register equipment');
     if (!dto.towerId) throw new BadRequestException('towerId is required');
     const rawMac = dto.macAddress || dto.masterAddress;
     if (!dto.name || !rawMac || !dto.slaveAddress || !dto.dataAddress) {
@@ -159,22 +205,25 @@ export class DevicesService {
       });
       if (!soc) throw new NotFoundException('Parent society not found');
 
-      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+      ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId, soc.builderId);
 
       const org = await manager.findOne(Organisation, {
         where: { id: soc.organisationId, deletedAt: IsNull() },
       });
-      if (!org) throw new NotFoundException('Parent organisation not found');
+      const builder = soc.builderId
+        ? await manager.findOne(Builder, { where: { id: soc.builderId, deletedAt: IsNull() } })
+        : null;
+      if (!org && !builder) throw new NotFoundException('Parent organisation or builder not found');
 
-      const currentDeviceCount = await manager
+      const currentDeviceCount = org ? await manager
         .createQueryBuilder(Device, 'd')
         .innerJoin(Tower, 't', 't.id = d.towerId AND t.deletedAt IS NULL')
         .innerJoin(Society, 's', 's.id = t.societyId AND s.deletedAt IS NULL')
         .where('s.organisationId = :orgId', { orgId: org.id })
         .andWhere('d.deletedAt IS NULL')
-        .getCount();
+        .getCount() : 0;
 
-      if (currentDeviceCount >= org.deviceLimit) {
+      if (org && currentDeviceCount >= org.deviceLimit) {
         throw new BadRequestException(
           `Device limit reached (${currentDeviceCount}/${org.deviceLimit}) for ${org.name}`,
         );
@@ -263,6 +312,7 @@ export class DevicesService {
   }
 
   async update(user: AuthUser, id: string, dto: Partial<Device>) {
+    if (!ScopeHelper.isSuperAdmin(user)) throw new ForbiddenException('Only authorized SAARK personnel may configure equipment');
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('Device not found');
 
@@ -271,7 +321,7 @@ export class DevicesService {
       ? await this.socRepo.findOne({ where: { id: tower.societyId } })
       : null;
     if (!tower || !soc) throw new NotFoundException('Device parent scope not found');
-    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId, soc.builderId);
     if (dto.towerId !== undefined && dto.towerId !== existing.towerId) {
       const targetTower = await this.towerRepo.findOne({
         where: { id: dto.towerId, deletedAt: IsNull() },
@@ -289,6 +339,7 @@ export class DevicesService {
         targetSociety.id,
         targetSociety.organisationId,
         targetSociety.distributorId,
+        targetSociety.builderId,
       );
     }
 

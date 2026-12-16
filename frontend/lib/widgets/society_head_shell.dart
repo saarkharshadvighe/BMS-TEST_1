@@ -2,15 +2,23 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/theme_provider.dart';
+import '../providers/branding_provider.dart';
+import 'workspace_brand.dart';
 import '../screens/society_head_dashboard_screen.dart';
 import '../screens/towers_screen.dart';
 import '../screens/residents_screen.dart';
 import '../screens/devices_screen.dart';
 import '../screens/operations_dashboard_screen.dart';
 import '../screens/audit_logs_screen.dart';
+import '../screens/staff_screen.dart';
+import '../screens/maintenance_screen.dart';
+import '../screens/notices_screen.dart';
+import '../screens/equipment_history_screen.dart';
 
 class SocietyHeadShell extends StatefulWidget {
-  const SocietyHeadShell({super.key});
+  final String? societyId;
+  final bool parentAdministrator;
+  const SocietyHeadShell({super.key, this.societyId, this.parentAdministrator = false});
 
   @override
   State<SocietyHeadShell> createState() => _SocietyHeadShellState();
@@ -23,17 +31,26 @@ class _SocietyHeadShellState extends State<SocietyHeadShell> {
     switch (_tab) {
       case 'overview':
         return SocietyHeadDashboardScreen(
+            societyId: widget.societyId,
             onNavigateTab: (t) => setState(() => _tab = t));
       case 'towers':
-        return const TowersScreen();
+        return TowersScreen(societyId: widget.societyId);
       case 'residents':
-        return const ResidentsScreen();
+        return ResidentsScreen(societyId: widget.societyId);
       case 'equipment':
-        return const DevicesScreen();
+        return DevicesScreen(societyId: widget.societyId);
+      case 'equipment-history':
+        return EquipmentHistoryScreen(societyId: widget.societyId);
       case 'issues':
-        return const OperationsDashboardScreen();
+        return OperationsDashboardScreen(societyId: widget.societyId);
+      case 'staff':
+        return StaffScreen(societyId: widget.societyId);
+      case 'maintenance':
+        return MaintenanceScreen(societyId: widget.societyId);
+      case 'notices':
+        return NoticesScreen(societyId: widget.societyId);
       case 'activity':
-        return const AuditLogsScreen();
+        return AuditLogsScreen(societyId: widget.societyId);
       default:
         return SocietyHeadDashboardScreen(
             onNavigateTab: (t) => setState(() => _tab = t));
@@ -69,20 +86,18 @@ class _SocietyHeadShellState extends State<SocietyHeadShell> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final theme = context.watch<ThemeProvider>();
-    const navy = Color(0xFF0D2432);
+    final navy = context.watch<BrandingProvider>().primaryColor ?? const Color(0xFF0D2432);
 
     return Scaffold(
       backgroundColor: const Color(0xFFEFF3F7),
       appBar: AppBar(
         backgroundColor: navy,
         foregroundColor: Colors.white,
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.apartment_rounded, color: Color(0xFF5EEAD4)),
-            SizedBox(width: 10),
-            Text('SAARK BMS', style: TextStyle(fontWeight: FontWeight.bold)),
-            SizedBox(width: 10),
-            Text('• Society Head',
+            const Flexible(child: WorkspaceBrand()),
+            const SizedBox(width: 10),
+            Text(widget.parentAdministrator ? '• Society Workspace' : '• Society Head',
                 style: TextStyle(fontSize: 13, color: Color(0xFFBDE1DE))),
           ],
         ),
@@ -108,7 +123,11 @@ class _SocietyHeadShellState extends State<SocietyHeadShell> {
                   _navBtn('towers', 'Towers & Flats'),
                   _navBtn('residents', 'Residents'),
                   _navBtn('equipment', 'Equipment'),
+                  _navBtn('equipment-history', 'Equipment History'),
                   _navBtn('issues', 'Issues'),
+                  _navBtn('staff', 'Staff'),
+                  _navBtn('maintenance', 'Maintenance'),
+                  _navBtn('notices', 'Notices'),
                   _navBtn('activity', 'More (Activity)'),
                 ],
               ),

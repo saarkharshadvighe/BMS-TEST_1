@@ -6,9 +6,13 @@ import { DistributorApplicationsService } from './distributor-applications.servi
 import { DistributorApplicationsController } from './distributor-applications.controller';
 import { MailService } from '../mail/mail.service';
 import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
+import { Organisation } from '../organisations/entities/organisation.entity';
+import { Builder } from '../builders/entities/builder.entity';
+import { Society } from '../societies/entities/society.entity';
+import { SocietyHeadAppointment } from '../societies/entities/society-head-appointment.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([DistributorApplication, Invitation])],
+  imports: [TypeOrmModule.forFeature([DistributorApplication, Invitation, Organisation, Builder, Society, SocietyHeadAppointment])],
   controllers: [DistributorApplicationsController],
   providers: [DistributorApplicationsService, MailService, OptionalJwtAuthGuard],
   exports: [DistributorApplicationsService],

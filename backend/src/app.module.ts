@@ -20,6 +20,20 @@ import { Builder } from './builders/entities/builder.entity';
 import { Project } from './projects/entities/project.entity';
 import { Complaint } from './complaints/entities/complaint.entity';
 import { ResidentMembership } from './residential/entities/resident-membership.entity';
+import { StaffAssignment } from './staff/entities/staff-assignment.entity';
+import { ProjectHandoverRequest } from './projects/entities/project-handover-request.entity';
+import { ProjectHandoverHistory } from './projects/entities/project-handover-history.entity';
+import { StaffModule } from './staff/staff.module';
+import { MaintenanceModule } from './maintenance/maintenance.module';
+import { MaintenanceTask } from './maintenance/entities/maintenance-task.entity';
+import { MaintenanceTaskAssignment } from './maintenance/entities/maintenance-task-assignment.entity';
+import { MaintenanceTaskProgress } from './maintenance/entities/maintenance-task-progress.entity';
+import { MaintenanceTaskCompletion } from './maintenance/entities/maintenance-task-completion.entity';
+import { SocietyHeadAppointment } from './societies/entities/society-head-appointment.entity';
+import { SocietyNotice } from './notices/entities/society-notice.entity';
+import { NoticesModule } from './notices/notices.module';
+import { EquipmentLifecycleHistory } from './equipment-history/entities/equipment-lifecycle-history.entity';
+import { EquipmentHistoryModule } from './equipment-history/equipment-history.module';
 import { AuthModule } from './auth/auth.module';
 import { UsersModule } from './users/users.module';
 import { DistributorsModule } from './distributors/distributors.module';
@@ -64,8 +78,18 @@ import { SeedService } from './database/seed.service';
         Project,
         Complaint,
         ResidentMembership,
+        StaffAssignment,
+        ProjectHandoverRequest,
+        ProjectHandoverHistory,
+        MaintenanceTask,
+        MaintenanceTaskAssignment,
+        MaintenanceTaskProgress,
+        MaintenanceTaskCompletion,
+        SocietyHeadAppointment,
+        SocietyNotice,
+        EquipmentLifecycleHistory,
       ],
-      synchronize: true,
+      synchronize: false,
     }),
     TypeOrmModule.forFeature([
       Distributor,
@@ -93,6 +117,10 @@ import { SeedService } from './database/seed.service';
     ProjectsModule,
     ComplaintsModule,
     ResidentialModule,
+    StaffModule,
+    MaintenanceModule,
+    NoticesModule,
+    EquipmentHistoryModule,
   ],
   providers: [SeedService],
 })

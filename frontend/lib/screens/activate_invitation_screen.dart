@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import 'distributor_portal_screen.dart';
 import 'operations_portal_screen.dart';
+import 'organisation_portal_screen.dart';
 
 class ActivateInvitationScreen extends StatefulWidget {
   final String? initialToken;
@@ -22,6 +23,23 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
   bool _acceptedTerms = false;
   bool _activated = false;
   String? _error;
+
+  String get _role => _verified?['role']?.toString() ?? '';
+  String get _roleLabel => switch (_role) {
+    'society_admin' => 'Society Head',
+    'organisation_admin' => 'Organisation Administrator',
+    'builder_admin' => 'Builder Administrator',
+    'subbuilder_admin' => 'Sub-builder Administrator',
+    'distributor_admin' => 'Distributor Administrator',
+    _ => 'Business Administrator',
+  };
+  String get _agreementLabel => switch (_role) {
+    'distributor_admin' => 'I accept the Distributor Agreement & Terms',
+    'society_admin' => 'I accept the Society Head Terms',
+    'organisation_admin' => 'I accept the Organisation Terms',
+    'builder_admin' || 'subbuilder_admin' => 'I accept the Builder Network Terms',
+    _ => 'I accept the SAARK Terms',
+  };
 
   @override
   void initState() {
@@ -66,7 +84,7 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
       return;
     }
     if (!_acceptedTerms) {
-      setState(() => _error = 'Please accept the distributor agreement');
+      setState(() => _error = 'Please accept the $_roleLabel terms');
       return;
     }
     setState(() {
@@ -104,7 +122,7 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
       appBar: AppBar(
         backgroundColor: navy,
         foregroundColor: Colors.white,
-        title: const Text('Activate Distributor Account'),
+        title: Text('Activate $_roleLabel Account'),
       ),
       body: Center(
         child: ConstrainedBox(
@@ -129,7 +147,7 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
                             fontSize: 20, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     Text('Company: ${_verified?['companyName'] ?? '-'}'),
-                    Text('Distributor ID: ${_verified?['distributorId'] ?? '-'}'),
+                    if (_role == 'distributor_admin') Text('Distributor ID: ${_verified?['distributorId'] ?? '-'}'),
                     const SizedBox(height: 16),
                     FilledButton(
                       style: FilledButton.styleFrom(backgroundColor: teal),
@@ -140,7 +158,7 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
                         }
                         if (!context.mounted) return;
                         final role = _verified?['role']?.toString();
-                        if (role != 'distributor_admin' && role != 'society_admin') {
+                        if (role != 'distributor_admin' && role != 'society_admin' && role != 'organisation_admin' && role != 'builder_admin' && role != 'subbuilder_admin') {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(content: Text('This invitation role is not supported for sign-in.')),
                           );
@@ -150,9 +168,13 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
                           MaterialPageRoute(
                             builder: (_) => role == 'society_admin'
                                 ? const OperationsPortalScreen()
-                                : const DistributorPortalScreen(),
+                                : role == 'organisation_admin'
+                                    ? const OrganisationPortalScreen()
+                                    : role == 'builder_admin' || role == 'subbuilder_admin'
+                                        ? const DistributorPortalScreen(forBuilder: true)
+                                        : const DistributorPortalScreen(),
                           ),
-                          (r) => false,
+                          (r) => r.isFirst,
                         );
                       },
                       child: const Text('Continue to Sign In'),
@@ -174,7 +196,7 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
                   ] else ...[
                     Text('Company: ${_verified!['companyName']}'),
                     Text('Email: ${_verified!['email']}'),
-                    Text('Role: ${_verified!['role']}'),
+                    Text('Role: $_roleLabel'),
                     const SizedBox(height: 14),
                     TextField(
                       controller: _passCtrl,
@@ -199,9 +221,9 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
                       value: _acceptedTerms,
                       onChanged: (v) =>
                           setState(() => _acceptedTerms = v ?? false),
-                      title: const Text(
-                        'I accept the SAARK Distributor Agreement & Terms',
-                        style: TextStyle(fontSize: 13),
+                        title: Text(
+                        _agreementLabel,
+                        style: const TextStyle(fontSize: 13),
                       ),
                     ),
                     const SizedBox(height: 12),

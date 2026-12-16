@@ -5,6 +5,7 @@ const { ForbiddenException, ConflictException } = require('@nestjs/common');
 const { DevicesService } = require('../dist/devices/devices.service');
 const { ResidentialService } = require('../dist/residential/residential.service');
 const { ComplaintsService } = require('../dist/complaints/complaints.service');
+const { FlatsService } = require('../dist/flats/flats.service');
 
 const societyHead = {
   userId: 'head-1', username: 'head',
@@ -89,4 +90,22 @@ test('Residential complaint creation derives property scope from the approved me
     { societyId: created.societyId, towerId: created.towerId, flatId: created.flatId, residentId: created.residentId },
     { societyId: 'soc-1', towerId: 'tower-1', flatId: 'flat-1', residentId: 'resident-1' },
   );
+});
+
+test('Flat bulk generation preserves existing flats and avoids duplicate records', async () => {
+  const created = [];
+  const service = new FlatsService(
+    {
+      findOne: async ({ where }) => where.flatNumber === '101' ? { id: 'existing-101', towerId: 'tower-1', flatNumber: '101' } : null,
+      create: (value) => value,
+      save: async (value) => { created.push(value); return value; },
+    },
+    { findOne: async () => ({ id: 'tower-1', societyId: 'soc-1' }) },
+    { findOne: async () => ({ id: 'soc-1', organisationId: null, distributorId: null }) },
+    {}, {}, {}, {},
+  );
+
+  const result = await service.bulkGenerate(societyHead, { towerId: 'tower-1', floors: 1, flatsPerFloor: 2 });
+  assert.equal(result.createdCount, 1);
+  assert.deepEqual(created.map((flat) => flat.flatNumber), ['102']);
 });

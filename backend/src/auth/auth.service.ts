@@ -49,6 +49,7 @@ export class AuthService {
         role: a.role,
         distributorId: a.distributorId,
         organisationId: a.organisationId,
+        builderId: a.builderId,
         societyId: a.societyId,
         towerId: a.towerId,
         flatId: a.flatId,
@@ -59,6 +60,12 @@ export class AuthService {
       eligible = assignments.filter((a) => a.role === RoleName.SUPER_ADMIN);
     } else if (portal === 'distributor') {
       eligible = assignments.filter((a) => a.role === RoleName.DISTRIBUTOR_ADMIN);
+    } else if (portal === 'organisation') {
+      eligible = assignments.filter((a) => a.role === RoleName.ORGANISATION_ADMIN && !!a.organisationId);
+    } else if (portal === 'builder') {
+      eligible = assignments.filter((a) =>
+        (a.role === RoleName.BUILDER_ADMIN || a.role === RoleName.SUBBUILDER_ADMIN) && !!a.builderId,
+      );
     } else if (portal === 'society_head') {
       eligible = assignments.filter((a) => a.role === RoleName.SOCIETY_ADMIN && !!a.societyId);
     } else if (portal === 'residential') {
@@ -77,6 +84,10 @@ export class AuthService {
           !!a.societyId &&
           !!a.flatId &&
           approvedKeys.has(`${a.societyId}:${a.flatId}`),
+      );
+    } else if (portal === 'staff') {
+      eligible = assignments.filter((a) =>
+        (a.role === RoleName.STAFF || a.role === RoleName.TECHNICIAN) && !!a.societyId,
       );
     } else {
       throw new ConflictException('This portal is not implemented for authentication');
