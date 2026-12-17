@@ -582,6 +582,10 @@ export class CommunicationService
     return this.writeCommands.getLatencySummary();
   }
 
+  onCommandChange(cb: (rec: WriteCommandRecord) => void): () => void {
+    return this.writeCommands.onCommandChange(cb);
+  }
+
   private resolveTopicDeviceId(dev: Device): string {
     return resolveCanonicalTopicId(dev.topicDeviceId, dev.macAddress, dev.id);
   }
@@ -2545,6 +2549,8 @@ export class CommunicationService
       busId: physicalBusKey,
       slaveId: slaveIdNum,
       registerAddress: address,
+      fc: 6,
+      configGeneration: configGenAtQueue,
       requestedValue: value,
       previousConfirmedValue: prevConfirmed,
       expectedStateRevision: opts?.expectedStateRevision ?? null,

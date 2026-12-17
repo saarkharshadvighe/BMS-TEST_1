@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../services/realtime_service.dart';
 import '../utils/write_result_helper.dart';
 
 class TankSensorSettingsScreen extends StatefulWidget {
@@ -38,6 +40,7 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   int _sensorTypeCode = 0;
   String _commandStage = 'IDLE';
   String? _commandDetail;
+  StreamSubscription<Map<String, dynamic>>? _cmdSub;
 
   @override
   void initState() {
@@ -69,10 +72,49 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _refresh();
     });
+    _cmdSub = RealtimeService.instance.onCommandStatus.listen((event) {
+      if (!mounted) return;
+      if (event['deviceId']?.toString() != widget.deviceId) return;
+      final state = event['state']?.toString() ?? '';
+      String mapped;
+      switch (state) {
+        case 'QUEUED':
+          mapped = 'QUEUED';
+          break;
+        case 'DISPATCHED':
+        case 'WAITING_FOR_ACK':
+          mapped = 'WRITING';
+          break;
+        case 'VERIFYING':
+          mapped = 'VERIFYING';
+          break;
+        case 'VERIFIED_SUCCESS':
+          mapped = 'VERIFIED_SUCCESS';
+          break;
+        case 'STATE_UNCERTAIN':
+          mapped = 'STATE_UNCERTAIN';
+          break;
+        case 'PARTIAL_SUCCESS':
+          mapped = 'PARTIAL_SUCCESS';
+          break;
+        default:
+          mapped = 'FAILED';
+      }
+      final reg = event['registerAddress'];
+      final reqVal = event['requestedValue'];
+      final reason = event['failureReason']?.toString();
+      setState(() {
+        _commandStage = mapped;
+        _commandDetail = reason != null && reason.isNotEmpty
+            ? 'Reg $reg -> $reqVal: $reason'
+            : 'Reg $reg -> $reqVal ($mapped)';
+      });
+    });
   }
 
   @override
   void dispose() {
+    _cmdSub?.cancel();
     _tankHeightCtrl.dispose();
     _lowerLevelCtrl.dispose();
     _upperLevelCtrl.dispose();

@@ -66,6 +66,8 @@ export interface WriteCommandRecord {
   busId: string;
   slaveId: number;
   registerAddress: number;
+  fc?: number;
+  configGeneration?: number;
   requestedValue: number;
   previousConfirmedValue: number | null;
   actualObservedValue: number | null;
@@ -98,6 +100,7 @@ export class WriteCommandService {
   private readonly idempotencyMap = new Map<string, { commandId: string; expiresAtMs: number }>();
   private readonly persistQueues = new Map<string, Promise<void>>();
   private readonly lastPersistErrors = new Map<string, string>();
+  private readonly commandListeners = new Set<(rec: WriteCommandRecord) => void>();
   private readonly idempotencyTtlMs = 60000;
 
   private readonly queueWaitSamples: number[] = [];
@@ -113,6 +116,23 @@ export class WriteCommandService {
 
   setRepository(repo: Repository<WriteCommand>) {
     this.cmdRepo = repo;
+  }
+
+  onCommandChange(cb: (rec: WriteCommandRecord) => void): () => void {
+    this.commandListeners.add(cb);
+    return () => {
+      this.commandListeners.delete(cb);
+    };
+  }
+
+  private emitCommandChange(rec: WriteCommandRecord) {
+    for (const cb of Array.from(this.commandListeners)) {
+      try {
+        cb(rec);
+      } catch {
+        // Isolate listener errors
+      }
+    }
   }
 
   private schedulePersist(commandId: string) {
@@ -302,6 +322,8 @@ export class WriteCommandService {
     busId: string;
     slaveId: number;
     registerAddress: number;
+    fc?: number;
+    configGeneration?: number;
     requestedValue: number;
     previousConfirmedValue?: number | null;
     expectedStateRevision?: number | null;
@@ -311,15 +333,22 @@ export class WriteCommandService {
   }): { record: WriteCommandRecord; deduplicated: boolean } {
     const nowMonotonic = performance.now();
     const idemKey = params.idempotencyKey?.trim() || null;
+    const fc = params.fc ?? 6;
+    const configGen = params.configGeneration ?? 1;
     if (idemKey) {
       const scopedKey = `${params.deviceId}:${params.registerAddress}:${idemKey}`;
       const existingEntry = this.idempotencyMap.get(scopedKey);
       if (existingEntry && existingEntry.expiresAtMs > nowMonotonic) {
         const existingRec = this.commands.get(existingEntry.commandId);
         if (existingRec) {
-          if (existingRec.requestedValue !== params.requestedValue) {
+          if (
+            existingRec.requestedValue !== params.requestedValue ||
+            (existingRec.userId ?? null) !== (params.userId ?? null) ||
+            (existingRec.fc ?? 6) !== fc ||
+            (existingRec.configGeneration ?? 1) !== configGen
+          ) {
             throw new ConflictException(
-              `Idempotency key "${idemKey}" already used with a different requestedValue (${existingRec.requestedValue} vs ${params.requestedValue})`,
+              `Idempotency key "${idemKey}" already used with a different requestedValue or operation scope`,
             );
           }
           return { record: existingRec, deduplicated: true };
@@ -342,6 +371,8 @@ export class WriteCommandService {
       busId: params.busId,
       slaveId: params.slaveId,
       registerAddress: params.registerAddress,
+      fc,
+      configGeneration: configGen,
       requestedValue: params.requestedValue,
       previousConfirmedValue: params.previousConfirmedValue ?? null,
       actualObservedValue: null,
@@ -386,6 +417,7 @@ export class WriteCommandService {
     }
 
     this.schedulePersist(commandId);
+    this.emitCommandChange(record);
     return { record, deduplicated: false };
   }
 
@@ -458,6 +490,7 @@ export class WriteCommandService {
     });
 
     this.schedulePersist(commandId);
+    this.emitCommandChange(rec);
     return rec;
   }
 

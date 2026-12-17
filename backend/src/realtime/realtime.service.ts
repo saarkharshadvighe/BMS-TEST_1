@@ -87,6 +87,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     .map((s) => s.trim())
     .filter(Boolean);
   private unsubStateChange: (() => void) | null = null;
+  private unsubCommandChange: (() => void) | null = null;
   private unsubInvalidationBus: (() => void) | null = null;
   private expirySweepTimer: NodeJS.Timeout | null = null;
   private clientSeq = 0;
@@ -122,6 +123,9 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     this.unsubStateChange = this.communicationService.onStateChange((ev) => {
       this.handleStateChange(ev);
     });
+    this.unsubCommandChange = this.communicationService.onCommandChange?.((rec) => {
+      this.broadcastCommandStatus(rec);
+    }) ?? null;
     this.unsubInvalidationBus = RealtimeInvalidationBus.register({
       invalidateUser: (userId) => this.invalidateUser(userId),
       invalidateDevice: (deviceId) => this.invalidateDevice(deviceId),
@@ -137,6 +141,10 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     if (this.unsubStateChange) {
       this.unsubStateChange();
       this.unsubStateChange = null;
+    }
+    if (this.unsubCommandChange) {
+      this.unsubCommandChange();
+      this.unsubCommandChange = null;
     }
     if (this.unsubInvalidationBus) {
       this.unsubInvalidationBus();
@@ -760,6 +768,50 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
         client.socket.write(encoded);
         this.deltasSent += 1;
         if (metadataOnly) this.metadataDeltasSent += 1;
+      }
+    }
+  }
+
+  private broadcastCommandStatus(rec: any) {
+    if (!rec || !rec.deviceId) return;
+    const room = this.deviceRooms.get(rec.deviceId);
+    if (!room || room.size === 0) return;
+
+    const payload = {
+      type: 'command:status',
+      commandId: rec.commandId,
+      deviceId: rec.deviceId,
+      registerAddress: rec.registerAddress,
+      requestedValue: rec.requestedValue,
+      actualObservedValue: rec.actualObservedValue,
+      state: rec.state,
+      stateUncertainty: rec.stateUncertainty,
+      persistenceStatus: rec.persistenceStatus,
+      failureReason: rec.failureReason,
+      updatedAt: rec.updatedAt,
+    };
+
+    const encoded = this.encodeTextFrame(JSON.stringify(payload));
+    for (const client of Array.from(room)) {
+      if (
+        client.closed ||
+        !client.user ||
+        client.authRevalidating ||
+        !client.devices.has(rec.deviceId)
+      ) {
+        continue;
+      }
+      if (client.tokenExpMs <= Date.now()) {
+        this.authRejections += 1;
+        this.closeClient(client, 4001, 'Token expired');
+        continue;
+      }
+      if (client.socket.writableLength > this.maxSocketBufferBytes) {
+        continue;
+      }
+      if (client.socket.writable) {
+        client.socket.write(encoded);
+        this.deltasSent += 1;
       }
     }
   }

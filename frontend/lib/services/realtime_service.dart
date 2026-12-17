@@ -64,9 +64,12 @@ class RealtimeService extends ChangeNotifier {
   final Map<String, DeviceRealtimeState> _states = {};
   final StreamController<String> _deviceUpdateController =
       StreamController<String>.broadcast();
+  final StreamController<Map<String, dynamic>> _commandStatusController =
+      StreamController<Map<String, dynamic>>.broadcast();
 
   bool get isConnected => _channel != null && _authenticated;
   Stream<String> get onDeviceUpdate => _deviceUpdateController.stream;
+  Stream<Map<String, dynamic>> get onCommandStatus => _commandStatusController.stream;
 
   @visibleForTesting
   static String? testWsUrlOverride;
@@ -283,6 +286,12 @@ class RealtimeService extends ChangeNotifier {
           persistenceError: msg['persistenceError']?.toString(),
         );
         _deviceUpdateController.add(deviceId);
+        notifyListeners();
+        return;
+      }
+
+      if (type == 'command:status') {
+        _commandStatusController.add(msg);
         notifyListeners();
         return;
       }
