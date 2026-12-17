@@ -114,13 +114,10 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
           (_monitorScope == 'single' && _filterTopicDeviceId != null)
               ? '&topicDeviceId=${Uri.encodeComponent(_filterTopicDeviceId!)}'
               : '';
-      final res = await context
-          .read<AuthProvider>()
-          .api
-          .get('/communication/logs?scope=$scopeParam$devParam');
+      final auth = context.read<AuthProvider>();
+      final res = await auth.api.get('/communication/logs?scope=$scopeParam$devParam');
       Map<String, dynamic>? healthRes;
       try {
-        final auth = context.read<AuthProvider>();
         if (auth.isSuperAdmin) {
           final h = await auth.api.get('/realtime/health');
           if (h is Map) healthRes = Map<String, dynamic>.from(h);

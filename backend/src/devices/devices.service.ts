@@ -182,7 +182,7 @@ export class DevicesService {
         connected,
         sensorType: resolvedType,
         tankName: rawName || `Tank ${slot}`,
-        capacityLiters: Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 10000,
+        capacityLiters: Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 0,
         settings: this.normalizeSlotSettings(rec?.settings, resolvedType),
       });
     }
@@ -654,6 +654,7 @@ export class DevicesService {
 
       if (!comm.simulationMode) {
         const pctV = snap?.validity?.[liveBase + 5] ?? 'unknown';
+        const waterCmV = snap?.validity?.[liveBase + 4] ?? 'unknown';
         const distV = snap?.validity?.[liveBase + 3] ?? 'unknown';
         const relayV = snap?.validity?.[liveBase + 7] ?? 'unknown';
         const faultV = snap?.validity?.[liveBase + 1] ?? 'unknown';
@@ -699,6 +700,9 @@ export class DevicesService {
         const hasDist =
           distV === 'observed' || distV === 'stale' || distV === 'persisted';
         const hwDist = hasDist ? regs[liveBase + 3] : null;
+        const hasWaterCm =
+          waterCmV === 'observed' || waterCmV === 'stale' || waterCmV === 'persisted';
+        const hwWaterCm = hasWaterCm ? regs[liveBase + 4] : null;
         const hasRelay =
           relayV === 'observed' || relayV === 'stale' || relayV === 'persisted';
         const relayOn = hasRelay ? regs[liveBase + 7] !== 0 : null;
@@ -718,18 +722,34 @@ export class DevicesService {
           : 'UNKNOWN';
         const dataQuality = !isRawPctValid ? 'INVALID' : isDeviceOnline ? 'VALID' : 'STALE';
         const validCapacity = Number(slot.capacityLiters) > 0 ? Number(slot.capacityLiters) : null;
+        const validTankHeight =
+          settings?.tankHeightCm != null && Number(settings.tankHeightCm) > 0
+            ? Number(settings.tankHeightCm)
+            : null;
+        const calculatedWaterLevelCm =
+          hwPct !== null && validTankHeight !== null
+            ? Math.round((validTankHeight * hwPct) / 100)
+            : null;
+        const calculatedVolumeLiters =
+          hwPct !== null && validCapacity !== null
+            ? Math.round((validCapacity * hwPct) / 100)
+            : null;
 
         return {
           slotNumber: slot.slotNumber,
           tankName: slot.tankName,
           sensorType: slot.sensorType,
           capacityLiters: slot.capacityLiters,
+          registerProfileId: 'saark-wlm-std',
+          registerProfileVersion: '1.0.0',
           levelPercent: hwPct,
           rawLevelPercent: rawPct,
-          currentLiters:
-            hwPct !== null && validCapacity !== null
-              ? Math.round((validCapacity * hwPct) / 100)
-              : null,
+          measuredLevelPercent: hwPct,
+          measuredWaterLevelCm: hwWaterCm,
+          measuredDistanceCm: hwDist,
+          calculatedWaterLevelCm,
+          calculatedVolumeLiters,
+          currentLiters: calculatedVolumeLiters,
           metricLabel:
             slot.sensorType === 'Ultrasonic'
               ? (hwDist !== null ? `Distance: ${hwDist} cm` : 'Distance: —')

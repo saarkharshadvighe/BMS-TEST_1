@@ -770,7 +770,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
     final newName = nameCtrl.text.trim();
     if (newName.isEmpty) return;
     try {

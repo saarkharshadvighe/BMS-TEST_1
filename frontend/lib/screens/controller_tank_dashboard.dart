@@ -481,20 +481,31 @@ class TankCardWidget extends StatelessWidget {
         (tank['isStale'] == true || tank['dataQuality'] == 'STALE');
     final bool isOnline = isSimulated
         ? (levelPercent != null && status != 'Not Connected')
-        : (tank['isOnline'] == true && !isStale && !isInvalid && levelPercent != null);
-    final bool hasLevel = !isInvalid && levelPercent != null && (isOnline || isStale);
+        : (tank['isOnline'] == true &&
+            !isStale &&
+            !isInvalid &&
+            levelPercent != null);
+    final bool hasLevel =
+        !isInvalid && levelPercent != null && (isOnline || isStale);
 
     final settings = tank['settings'] as Map<String, dynamic>?;
-    final int? tankHeightCm =
-        (settings?['tankHeightCm'] as num?)?.toInt();
+    final int? tankHeightCm = (settings?['tankHeightCm'] as num?)?.toInt();
     final int lowerLevel = (settings?['lowerLevel'] as num?)?.toInt() ?? 20;
     final int upperLevel = (settings?['upperLevel'] as num?)?.toInt() ?? 90;
 
-    final int? waterLevelCm = (hasLevel && tankHeightCm != null && tankHeightCm > 0)
+    final int? measuredWaterCm =
+        (tank['measuredWaterLevelCm'] as num?)?.toInt();
+    final int? measuredDistCm =
+        (tank['measuredDistanceCm'] as num?)?.toInt();
+    final int? calcWaterCm = (hasLevel && tankHeightCm != null && tankHeightCm > 0)
         ? ((tankHeightCm * levelPercent) / 100).round()
         : null;
-    final int? distanceCm = (waterLevelCm != null && tankHeightCm != null)
-        ? (tankHeightCm - waterLevelCm).clamp(0, 9999)
+    final int? waterLevelCm = hasLevel ? (measuredWaterCm ?? calcWaterCm) : null;
+    final int? distanceCm = hasLevel
+        ? (measuredDistCm ??
+            (calcWaterCm != null && tankHeightCm != null
+                ? (tankHeightCm - calcWaterCm).clamp(0, 9999)
+                : null))
         : null;
 
     final int relayControlMode = (tank['relayControlMode'] as num?)?.toInt() ??
@@ -719,9 +730,14 @@ class TankCardWidget extends StatelessWidget {
             const Divider(height: 18),
 
             // Register-wise Auto / Manual Mode + Manual ON/OFF Control
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 6,
+                children: [
                 Tooltip(
                   message:
                       'SET_RELAY_CONTROL_MODE_$slotNumber (Holding_Reg[$modeRegAddr])',
@@ -778,12 +794,19 @@ class TankCardWidget extends StatelessWidget {
                     ),
                   ),
               ],
+              ),
             ),
             const SizedBox(height: 8),
 
             // Footer: Relay status + Manual ON/OFF buttons + Timestamp
-            Row(
-              children: [
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 6,
+                children: [
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -847,12 +870,12 @@ class TankCardWidget extends StatelessWidget {
                     ),
                   ),
                 ],
-                const Spacer(),
                 Text(
                   _formatTime(tank['updatedAt']?.toString()),
                   style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
                 ),
               ],
+              ),
             ),
           ],
         ),

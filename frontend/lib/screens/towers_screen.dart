@@ -29,9 +29,9 @@ class _TowersScreenState extends State<TowersScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final api = context.read<AuthProvider>().api;
-      final socs = await api.get('/societies');
       final auth = context.read<AuthProvider>();
+      final api = auth.api;
+      final socs = await api.get('/societies');
       final isSocietyHead = auth.activePortal == 'society_head';
       final assignedSocietyId = auth.workspace?['societyId']?.toString();
       if (isSocietyHead) _selectedSocietyId = assignedSocietyId;

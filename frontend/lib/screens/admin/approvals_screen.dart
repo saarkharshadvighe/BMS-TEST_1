@@ -211,7 +211,7 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
                     ],
                   ),
                 );
-                if (confirmed != true) return;
+                if (confirmed != true || !mounted) return;
                 try {
                   final res = await context.read<AuthProvider>().api.post(
                     '/admin/distributor-applications/${app['id']}/approve',
