@@ -275,12 +275,15 @@ class _LoginScreenState extends State<LoginScreen> {
                   size: 16,
                   color: selected ? teal : const Color(0xFF64748B)),
               const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                  color: selected ? teal : const Color(0xFF64748B),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                    color: selected ? teal : const Color(0xFF64748B),
+                  ),
                 ),
               ),
             ],

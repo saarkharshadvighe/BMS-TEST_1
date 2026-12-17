@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CommunicationService } from './communication.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -35,6 +35,9 @@ export class CommunicationController {
   @Roles(RoleName.SUPER_ADMIN)
   @Patch('simulation')
   setSimulation(@Body('enabled') enabled: boolean) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenException('Simulation mode is disabled in production');
+    }
     return this.service.setSimulationMode(Boolean(enabled));
   }
 

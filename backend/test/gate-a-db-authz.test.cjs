@@ -128,7 +128,7 @@ test('Gate A DB AuthZ: authorized queued write succeeds, while DB user disable/r
   try {
     // 1. Authorized queued write succeeds
     const pRead1 = comm.readRegisters(dev, 150, 5);
-    const pOk = devicesService.updateRegisterValue(authUser, dev.id, 157, 1);
+    const pOk = devicesService.updateRegisterValue(authUser, dev.id, 251, 211);
     await pRead1;
     const resOk = await pOk;
     assert.equal(resOk.hwWriteStatus, 'verified');
@@ -139,7 +139,7 @@ test('Gate A DB AuthZ: authorized queued write succeeds, while DB user disable/r
 
     // 2. User disabled in DB after queueing
     const pRead2 = comm.readRegisters(dev, 150, 5);
-    const pDisabled = devicesService.updateRegisterValue(authUser, dev.id, 157, 0);
+    const pDisabled = devicesService.updateRegisterValue(authUser, dev.id, 251, 222);
     await userRepo.update(userEntity.id, { isEnabled: false });
     await pRead2;
     await assert.rejects(() => pDisabled, /authorization revoked/i);
@@ -148,7 +148,7 @@ test('Gate A DB AuthZ: authorized queued write succeeds, while DB user disable/r
 
     // 3. Role assignment revoked in DB after queueing
     const pRead3 = comm.readRegisters(dev, 150, 5);
-    const pRole = devicesService.updateRegisterValue(authUser, dev.id, 157, 0);
+    const pRole = devicesService.updateRegisterValue(authUser, dev.id, 251, 223);
     await assignRepo.update(assignEntity.id, { isEnabled: false });
     await pRead3;
     await assert.rejects(() => pRole, /authorization revoked/i);
@@ -157,7 +157,7 @@ test('Gate A DB AuthZ: authorized queued write succeeds, while DB user disable/r
 
     // 4. Society access changed in DB after queueing
     const pRead4 = comm.readRegisters(dev, 150, 5);
-    const pSoc = devicesService.updateRegisterValue(authUser, dev.id, 157, 0);
+    const pSoc = devicesService.updateRegisterValue(authUser, dev.id, 251, 224);
     await assignRepo.update(assignEntity.id, { societyId: soc2.id });
     await pRead4;
     await assert.rejects(() => pSoc, /authorization revoked/i);
@@ -167,7 +167,7 @@ test('Gate A DB AuthZ: authorized queued write succeeds, while DB user disable/r
     // 5. Device reassigned to another tower in DB before dispatch
     const origTowerId = dev.towerId;
     const pRead5 = comm.readRegisters(dev, 150, 5);
-    const pReassign = devicesService.updateRegisterValue(authUser, dev.id, 157, 0);
+    const pReassign = devicesService.updateRegisterValue(authUser, dev.id, 251, 225);
     await ds.getRepository(Device).update(dev.id, { towerId: tower2.id });
     await pRead5;
     await assert.rejects(() => pReassign, /authorization revoked/i);
@@ -186,7 +186,7 @@ test('Gate A DB AuthZ: authorized queued write succeeds, while DB user disable/r
     const origGetRepo = ds.getRepository.bind(ds);
     ds.getRepository = () => { throw new Error('DB unavailable'); };
     const pRead7 = comm.readRegisters(dev, 150, 5);
-    const pDbErr = devicesService.updateRegisterValue(authUser, dev.id, 157, 0);
+    const pDbErr = devicesService.updateRegisterValue(authUser, dev.id, 251, 226);
     await pRead7;
     await assert.rejects(() => pDbErr, /authorization revoked/i);
     assert.equal(countFc06(), baselineFc06, 'DB auth failure must fail closed with 0 FC06');

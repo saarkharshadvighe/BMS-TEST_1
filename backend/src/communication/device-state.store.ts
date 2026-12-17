@@ -60,6 +60,8 @@ export interface DeviceStateSnapshot {
   isStale: boolean;
   availability: DeviceAvailability;
   connectionStatus: 'Connected' | 'Not Connected';
+  slaveState?: 'UNVERIFIED' | 'ONLINE' | 'SUSPECT' | 'OFFLINE' | 'RECOVERING';
+  dataQuality?: 'UNKNOWN' | 'VALID' | 'STALE' | 'INVALID' | 'UNAVAILABLE';
   persistedRevision: number;
   persistencePending: boolean;
   persistenceError: string | null;
@@ -292,6 +294,27 @@ export class DeviceStateStore {
       dataAgeMs === null ||
       dataAgeMs > expectedStaleAfterMs;
 
+    const hasAnyObserved = st.validity.some((v) => v === 'observed');
+    const hasAnyPersisted = st.validity.some((v) => v === 'persisted' || v === 'stale');
+    const slaveState: 'UNVERIFIED' | 'ONLINE' | 'SUSPECT' | 'OFFLINE' | 'RECOVERING' =
+      st.lastSuccessAtMs === null && st.availability === 'initializing'
+        ? 'UNVERIFIED'
+        : st.availability === 'offline'
+          ? 'OFFLINE'
+          : st.availability === 'online'
+            ? 'ONLINE'
+            : st.availability === 'stale'
+              ? 'SUSPECT'
+              : 'RECOVERING';
+    const dataQuality: 'UNKNOWN' | 'VALID' | 'STALE' | 'INVALID' | 'UNAVAILABLE' =
+      !hasAnyObserved && !hasAnyPersisted
+        ? 'UNKNOWN'
+        : hasAnyObserved && !isStale && st.availability === 'online'
+          ? 'VALID'
+          : st.availability === 'offline'
+            ? 'UNAVAILABLE'
+            : 'STALE';
+
     return {
       deviceId: st.deviceId,
       registers: [...st.registers],
@@ -307,6 +330,8 @@ export class DeviceStateStore {
       isStale,
       availability: st.availability,
       connectionStatus: st.connectionStatus,
+      slaveState,
+      dataQuality,
       persistedRevision: st.persistedRevision,
       persistencePending: st.dirty || st.persistenceInFlight,
       persistenceError: st.persistenceError,

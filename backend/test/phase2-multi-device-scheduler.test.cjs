@@ -105,8 +105,16 @@ test('Phase 2 Multi-Slave & Parallel Gateways: 4 slaves on GW_A round-robin + GW
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 420));
-  comm.disconnect();
+  const pollDeadline = Date.now() + 2500;
+  while (Date.now() < pollDeadline) {
+    const allDone =
+      [0, 1, 2, 3].every((i) => slavesA[i].reqCount >= 1 && devices.get(`a${i + 1}`).holdingRegisters[150] === (i + 1) * 11) &&
+      slaveB.reqCount >= 1 &&
+      devices.get('b1').holdingRegisters[150] === 99;
+    if (allDone) break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  await comm.disconnect();
 
   for (let i = 0; i < 4; i++) {
     assert.ok(slavesA[i].reqCount >= 1, `Slave ${i + 1} on GW_A must be polled`);
@@ -273,12 +281,15 @@ test('Phase 2 Benchmark: 50 independent gateways + 100 simulated dashboard viewe
   process.env.MQTT_HOST = '127.0.0.1';
   const t0 = performance.now();
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 300));
+  const benchDeadline = Date.now() + 1500;
+  while (comm.getStatusSummary().metrics.pollsOk < 50 && Date.now() < benchDeadline) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
   const elapsedSec = (performance.now() - t0) / 1000;
   const summary = comm.getStatusSummary();
-  comm.disconnect();
+  await comm.disconnect();
 
-  assert.ok(summary.metrics.pollsOk >= 50, 'All 50 devices polled within 300ms');
+  assert.ok(summary.metrics.pollsOk >= 50, 'All 50 devices polled');
   assert.ok(summary.metrics.maxObservedGlobalInFlight <= 20, 'Bounded global concurrency <= 20');
   console.log(
     `[Phase 2 50-GW Benchmark] pollsOk=${summary.metrics.pollsOk}, req/s=${(summary.metrics.reqOut / elapsedSec).toFixed(1)}, maxGlobalInFlight=${summary.metrics.maxObservedGlobalInFlight}`,

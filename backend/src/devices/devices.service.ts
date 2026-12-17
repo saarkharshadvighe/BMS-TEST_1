@@ -603,7 +603,16 @@ export class DevicesService {
       : Array.isArray(dev.holdingRegisters)
         ? dev.holdingRegisters
         : [];
-    const regs = this.ensureRegisterBank(rawRegs, slots);
+    const regs = comm.simulationMode
+      ? this.ensureRegisterBank(rawRegs, slots)
+      : (() => {
+          const out = new Array<number>(1000).fill(0);
+          for (let i = 0; i < Math.min(rawRegs.length, 1000); i++) {
+            const n = Number(rawRegs[i]);
+            out[i] = Number.isFinite(n) ? Math.trunc(n) : 0;
+          }
+          return out;
+        })();
 
     const tanks = connectedSlots.map((slot) => {
       const idx = slot.slotNumber - 1;
@@ -612,14 +621,13 @@ export class DevicesService {
       const baseSettings = slot.settings ?? this.defaultSlotSettings(slot.sensorType);
       const hasLiveSettings =
         !comm.simulationMode &&
-        comm.hardwareConnected &&
         (snap?.validity?.[setBase] === 'observed' ||
           snap?.validity?.[setBase] === 'persisted');
       const liveNum = (offset: number, fallback: number) => {
         const n = Number(rawRegs[setBase + offset]);
         return Number.isFinite(n) ? Math.trunc(n) : fallback;
       };
-      const settings: TankSensorSettings = hasLiveSettings
+      const settings: TankSensorSettings | null = hasLiveSettings
         ? {
             tankHeightCm: liveNum(0, baseSettings.tankHeightCm),
             lowerLevel: liveNum(1, baseSettings.lowerLevel),
@@ -629,38 +637,81 @@ export class DevicesService {
             sensorTypeCode: liveNum(5, baseSettings.sensorTypeCode),
             sensorMaxLimitCm: liveNum(6, baseSettings.sensorMaxLimitCm),
           }
-        : baseSettings;
-      const relayControlMode = settings.relayControlMode ?? 0;
-      const relayCmd = regs[liveBase + 6] !== 0 ? 1 : 0;
+        : comm.simulationMode
+          ? baseSettings
+          : null;
+      const relayControlMode = settings?.relayControlMode ?? null;
+      const relayCmd =
+        snap?.validity?.[liveBase + 6] === 'observed'
+          ? regs[liveBase + 6] !== 0
+            ? 1
+            : 0
+          : null;
 
-      if (!comm.simulationMode && !comm.hardwareConnected) {
-        const relayOn = regs[liveBase + 7] !== 0;
-        return {
-          slotNumber: slot.slotNumber,
-          tankName: slot.tankName,
-          sensorType: slot.sensorType,
-          capacityLiters: slot.capacityLiters,
-          levelPercent: null,
-          currentLiters: null,
-          metricLabel: 'Hardware Not Connected',
-          status: 'Not Connected',
-          isSimulated: false,
-          settings,
-          relayControlMode,
-          relayCmd,
-          relayOn,
-          relayModeRegAddress: setBase + 4,
-          relayCmdRegAddress: liveBase + 6,
-          relayStatusRegAddress: liveBase + 7,
-          updatedAt: new Date().toISOString(),
-        };
-      }
+      if (!comm.simulationMode) {
+        const pctV = snap?.validity?.[liveBase + 5] ?? 'unknown';
+        const distV = snap?.validity?.[liveBase + 3] ?? 'unknown';
+        const relayV = snap?.validity?.[liveBase + 7] ?? 'unknown';
+        const faultV = snap?.validity?.[liveBase + 1] ?? 'unknown';
+        const connV = snap?.validity?.[liveBase + 2] ?? 'unknown';
+        const hasObserved =
+          pctV === 'observed' || pctV === 'stale' || pctV === 'persisted';
+        const isDeviceOnline =
+          comm.hardwareConnected &&
+          snap?.availability === 'online' &&
+          !snap?.isStale &&
+          pctV === 'observed';
 
-      if (!comm.simulationMode && comm.hardwareConnected) {
-        const hwPct = Math.min(100, Math.max(0, regs[liveBase + 5] ?? 0));
-        const hwDist = regs[liveBase + 3] ?? 0;
-        const relayOn =
-          relayControlMode === 0 ? relayCmd === 1 : regs[liveBase + 7] !== 0;
+        if (!hasObserved) {
+          return {
+            slotNumber: slot.slotNumber,
+            tankName: slot.tankName,
+            sensorType: slot.sensorType,
+            capacityLiters: slot.capacityLiters,
+            levelPercent: null,
+            currentLiters: null,
+            metricLabel: null,
+            status: comm.hardwareConnected ? 'NO DATA' : 'Not Connected',
+            isOnline: false,
+            isStale: false,
+            dataQuality: 'UNKNOWN',
+            faultState: 'UNKNOWN',
+            sensorConnectState: 'UNKNOWN',
+            isSimulated: false,
+            settings,
+            relayControlMode,
+            relayCmd,
+            relayOn: null,
+            relayModeRegAddress: setBase + 4,
+            relayCmdRegAddress: liveBase + 6,
+            relayStatusRegAddress: liveBase + 7,
+            updatedAt: null,
+          };
+        }
+
+        const hwPct = Math.min(100, Math.max(0, regs[liveBase + 5]));
+        const hasDist =
+          distV === 'observed' || distV === 'stale' || distV === 'persisted';
+        const hwDist = hasDist ? regs[liveBase + 3] : null;
+        const hasRelay =
+          relayV === 'observed' || relayV === 'stale' || relayV === 'persisted';
+        const relayOn = hasRelay ? regs[liveBase + 7] !== 0 : null;
+        const hasFault =
+          faultV === 'observed' || faultV === 'stale' || faultV === 'persisted';
+        const faultState = hasFault
+          ? regs[liveBase + 1] !== 0
+            ? 'FAULT'
+            : 'NO_FAULT'
+          : 'UNKNOWN';
+        const hasConn =
+          connV === 'observed' || connV === 'stale' || connV === 'persisted';
+        const sensorConnectState = hasConn
+          ? regs[liveBase + 2] !== 0
+            ? 'CONNECTED'
+            : 'DISCONNECTED'
+          : 'UNKNOWN';
+        const dataQuality = isDeviceOnline ? 'VALID' : 'STALE';
+
         return {
           slotNumber: slot.slotNumber,
           tankName: slot.tankName,
@@ -670,9 +721,16 @@ export class DevicesService {
           currentLiters: Math.round((slot.capacityLiters * hwPct) / 100),
           metricLabel:
             slot.sensorType === 'Ultrasonic'
-              ? `Distance: ${hwDist} cm`
+              ? (hwDist !== null ? `Distance: ${hwDist} cm` : 'Distance: —')
               : `Pressure: ${(hwPct * 0.0045).toFixed(2)} bar`,
-          status: hwPct >= 85 ? 'Full' : hwPct <= 25 ? 'Low' : 'Normal',
+          status: isDeviceOnline
+            ? (hwPct >= 85 ? 'Full' : hwPct <= 25 ? 'Low' : 'Normal')
+            : 'Stale',
+          isOnline: isDeviceOnline,
+          isStale: !isDeviceOnline,
+          dataQuality,
+          faultState,
+          sensorConnectState,
           isSimulated: false,
           settings,
           relayControlMode,
@@ -681,7 +739,9 @@ export class DevicesService {
           relayModeRegAddress: setBase + 4,
           relayCmdRegAddress: liveBase + 6,
           relayStatusRegAddress: liveBase + 7,
-          updatedAt: new Date().toISOString(),
+          updatedAt: snap?.lastSuccessAtMs
+            ? new Date(snap.lastSuccessAtMs).toISOString()
+            : null,
         };
       }
 
@@ -886,19 +946,16 @@ export class DevicesService {
       : Array.isArray(dev.holdingRegisters)
         ? dev.holdingRegisters
         : [];
-    const regs = this.ensureRegisterBank(rawRegs, slots);
-    if (!comm.simulationMode && snap?.validity) {
-      for (let slotIdx = 0; slotIdx < 8; slotIdx++) {
-        const setBase = 251 + slotIdx * 10;
-        for (let off = 0; off < 7; off++) {
-          const v = snap.validity[setBase + off];
-          if (v === 'observed' || v === 'persisted') {
-            const n = Number(rawRegs[setBase + off]);
-            if (Number.isFinite(n)) regs[setBase + off] = Math.trunc(n);
+    const regs = comm.simulationMode
+      ? this.ensureRegisterBank(rawRegs, slots)
+      : (() => {
+          const out = new Array<number>(1000).fill(0);
+          for (let i = 0; i < Math.min(rawRegs.length, 1000); i++) {
+            const n = Number(rawRegs[i]);
+            out[i] = Number.isFinite(n) ? Math.trunc(n) : 0;
           }
-        }
-      }
-    }
+          return out;
+        })();
 
     if (comm.simulationMode) {
       const simStored = this.simulatedRegistersByDevice.get(id);
@@ -1114,17 +1171,17 @@ export class DevicesService {
       ? existing.customRegisterBank.find((c) => c.address === address)
       : undefined;
 
-    // Role-based register write allowlist (D13/D17), respecting per-device customRegisterBank
-    const isReadOnly =
-      customEntry?.access === 'ro' ||
-      (customEntry?.access !== 'rw' &&
-        ((address >= 28 && address <= 39) ||
-          (address >= 101 && address <= 104) ||
-          address === 378 ||
-          (address >= 380 && address <= 382) ||
-          (address >= 151 && address <= 228 && (address - 151) % 10 !== 6)));
-    if (isReadOnly) {
-      throw new ForbiddenException(`Register ${address} is read-only`);
+    // Explicit verified writable allowlist (GA-P0-04): never infer writeability from address patterns.
+    // Register 157 (RELAY_ON_OFF_CMD_1) has no assigned address in DATA.h and unverified relay/motor controls stay blocked.
+    const isVerifiedSettingReg =
+      address >= 251 && address <= 327 && (address - 251) % 10 <= 6;
+    const isWritable =
+      customEntry?.access !== 'ro' &&
+      (isVerifiedSettingReg || customEntry?.access === 'rw');
+    if (!isWritable) {
+      throw new ForbiddenException(
+        `Register ${address} is read-only or unverified pending hardware confirmation`,
+      );
     }
     const isSystemComm =
       (address >= 336 && address <= 352) ||

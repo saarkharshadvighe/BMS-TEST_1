@@ -176,6 +176,27 @@ interface QueuedWriteTask {
   cancel: (reason: string) => void;
 }
 
+interface QueuedReadTask {
+  requestId: string;
+  deviceId: string;
+  slaveId: number;
+  startAddr: number;
+  qty: number;
+  configGeneration: number;
+  connectionEpoch: number;
+  lastWriteSeq: number;
+  deadlineMs: number;
+  deadlineTimer: NodeJS.Timeout | null;
+  waiters: Array<{
+    startAddr: number;
+    qty: number;
+    resolve: (regs: number[]) => void;
+    reject: (err: Error) => void;
+  }>;
+  run: () => Promise<void>;
+  cancel: (reason: string) => void;
+}
+
 interface TimeoutSignature {
   slaveId: number;
   fc: 3 | 6;
@@ -188,6 +209,7 @@ interface DeviceBusState {
   topicDeviceId: string;
   inFlight: PendingTx | null;
   writeQueue: QueuedWriteTask[];
+  readQueue: QueuedReadTask[];
   consecutiveWrites: number;
   dispatchScheduled: boolean;
   dispatchTimer: NodeJS.Timeout | null;
@@ -270,6 +292,7 @@ export class CommunicationService
   private readonly pollTimeoutMs = Number(process.env.POLL_TIMEOUT_MS || 6000);
   private readonly writeTimeoutMs = Number(process.env.WRITE_TIMEOUT_MS || 5000);
   private readonly writeQueueCap = Number(process.env.WRITE_QUEUE_CAP || 16);
+  private readonly readQueueCap = Number(process.env.READ_QUEUE_CAP || 32);
   private readonly maxWriteBurst = Number(process.env.MAX_WRITE_BURST || 4);
   private readonly maxGlobalInFlight = Number(process.env.MAX_GLOBAL_INFLIGHT || 50);
   private readonly initialJitterMaxMs = Number(process.env.POLL_JITTER_MAX_MS ?? 5000);
@@ -389,6 +412,9 @@ export class CommunicationService
   }
 
   async onModuleInit() {
+    if (process.env.NODE_ENV === 'production') {
+      this.simulationMode = false;
+    }
     if (!this.isTestIsolationMode() || process.env.SINGLE_ENGINE_LOCK_PATH) {
       this.singleEngineLock = acquireSingleEngineLock();
     }
@@ -424,9 +450,38 @@ export class CommunicationService
   }
 
   getStatusSummary() {
+    const effectiveSim =
+      process.env.NODE_ENV === 'production' ? false : this.simulationMode;
+    const brokerState =
+      this.mqttError && !this.mqttConnected
+        ? 'ERROR'
+        : this.mqttConnected
+          ? 'CONNECTED'
+          : this.reconnectTimer
+            ? 'RECONNECTING'
+            : this.client
+              ? 'CONNECTING'
+              : 'DISCONNECTED';
+    const masterStates = Array.from(this.busByDevice.values()).map((bus) => ({
+      topicDeviceId: bus.topicDeviceId,
+      masterState:
+        bus.lastSeenMs === 0 && bus.consecutiveTimeouts === 0
+          ? 'UNVERIFIED'
+          : bus.consecutiveTimeouts >= 3
+            ? 'OFFLINE'
+            : bus.consecutiveTimeouts > 0
+              ? 'DEGRADED'
+              : 'ONLINE',
+      lastValidResponseAtMs: bus.lastSeenMs > 0 ? bus.lastSeenMs : null,
+      consecutiveTimeouts: bus.consecutiveTimeouts,
+      writeQueueDepth: bus.writeQueue.length,
+      readQueueDepth: bus.readQueue.length,
+    }));
     return {
       hardwareConnected: this.mqttConnected,
-      simulationMode: this.simulationMode,
+      brokerState,
+      masterStates,
+      simulationMode: effectiveSim,
       statusLabel: this.mqttConnected ? 'Connected' : 'Not Connected',
       mqttError: this.mqttError,
       metrics: {
@@ -452,6 +507,10 @@ export class CommunicationService
   }
 
   setSimulationMode(enabled: boolean) {
+    if (process.env.NODE_ENV === 'production') {
+      this.simulationMode = false;
+      throw new BadRequestException('Simulation mode is disabled in production');
+    }
     this.simulationMode = enabled;
     return this.getStatusSummary();
   }
@@ -473,6 +532,7 @@ export class CommunicationService
         topicDeviceId: tid,
         inFlight: null,
         writeQueue: [],
+        readQueue: [],
         consecutiveWrites: 0,
         dispatchScheduled: false,
         dispatchTimer: null,
@@ -778,7 +838,7 @@ export class CommunicationService
 
   private scheduleDispatch(bus: DeviceBusState) {
     if (this.shuttingDown || !this.mqttConnected) return;
-    if (bus.inFlight || bus.writeQueue.length === 0) return;
+    if (bus.inFlight || (bus.writeQueue.length === 0 && bus.readQueue.length === 0)) return;
     if (bus.dispatchScheduled) return;
 
     const now = Date.now();
@@ -789,14 +849,15 @@ export class CommunicationService
       bus.dispatchTimer = null;
       bus.dispatchScheduled = false;
       if (this.shuttingDown || !this.mqttConnected) return;
-      if (bus.inFlight || bus.writeQueue.length === 0) return;
+      if (bus.inFlight || (bus.writeQueue.length === 0 && bus.readQueue.length === 0)) return;
       if (!this.isGatewaySubscriptionReady(bus.topicDeviceId)) {
-        // Wait for SUBACK readiness before dispatching queued hardware writes
+        // Wait for SUBACK readiness before dispatching queued hardware writes/reads
         return;
       }
 
+      const hasWrite = bus.writeQueue.length > 0;
       // Scheduler-controlled fairness: after maxWriteBurst writes, yield once if a due slave needs polling
-      if (bus.consecutiveWrites >= this.maxWriteBurst) {
+      if (hasWrite && bus.consecutiveWrites >= this.maxWriteBurst) {
         const busDevices = this.getBusDevices(bus.physicalBusKey);
         const dueSlave = selectNextDueDevice(busDevices, Date.now(), bus.lastPolledDeviceId);
         bus.consecutiveWrites = 0;
@@ -816,26 +877,58 @@ export class CommunicationService
         return;
       }
 
-      const tokenWaitMs = this.rateLimiter.msUntilNextToken('register_write');
-      if (tokenWaitMs > 0) {
+      if (hasWrite) {
+        const tokenWaitMs = this.rateLimiter.msUntilNextToken('register_write');
+        if (tokenWaitMs > 0) {
+          bus.dispatchScheduled = true;
+          bus.dispatchTimer = setTimeout(() => {
+            bus.dispatchTimer = null;
+            bus.dispatchScheduled = false;
+            this.scheduleDispatch(bus);
+          }, Math.max(10, tokenWaitMs));
+          return;
+        }
+
+        const next = bus.writeQueue.shift();
+        if (!next) return;
+        if (next.connectionEpoch !== this.connectionEpoch) {
+          next.cancel('Connection epoch changed — stale command cancelled');
+          this.scheduleDispatch(bus);
+          return;
+        }
+        bus.consecutiveWrites += 1;
+        void next.run().catch(() => {});
+        return;
+      }
+
+      const nextRead = bus.readQueue.shift();
+      if (!nextRead) return;
+      if (nextRead.deadlineTimer) {
+        clearTimeout(nextRead.deadlineTimer);
+        nextRead.deadlineTimer = null;
+      }
+      if (nextRead.connectionEpoch !== this.connectionEpoch) {
+        nextRead.cancel('Connection epoch changed — stale read cancelled');
+        this.scheduleDispatch(bus);
+        return;
+      }
+      if (Date.now() > nextRead.deadlineMs) {
+        nextRead.cancel('Manual read queue deadline expired');
+        this.scheduleDispatch(bus);
+        return;
+      }
+      const readTokenWait = this.rateLimiter.msUntilNextToken('manual_read');
+      if (readTokenWait > 0) {
+        bus.readQueue.unshift(nextRead);
         bus.dispatchScheduled = true;
         bus.dispatchTimer = setTimeout(() => {
           bus.dispatchTimer = null;
           bus.dispatchScheduled = false;
           this.scheduleDispatch(bus);
-        }, Math.max(10, tokenWaitMs));
+        }, Math.max(10, readTokenWait));
         return;
       }
-
-      const next = bus.writeQueue.shift();
-      if (!next) return;
-      if (next.connectionEpoch !== this.connectionEpoch) {
-        next.cancel('Connection epoch changed — stale command cancelled');
-        this.scheduleDispatch(bus);
-        return;
-      }
-      bus.consecutiveWrites += 1;
-      void next.run().catch(() => {});
+      void nextRead.run().catch(() => {});
     };
 
     if (waitMs > 0) {
@@ -1021,7 +1114,10 @@ export class CommunicationService
         throw new BadRequestException('FC03 register range exceeds 1000-register bounds');
       }
       if (parsedReq.functionCode === 3) {
-        const registers = await this.readRegisters(targetDev, logicalAddr, parsedReq.qtyOrValue);
+        const registers = await this.readRegisters(targetDev, logicalAddr, parsedReq.qtyOrValue, {
+          purpose: 'manual_read',
+          queueIfBusy: true,
+        });
         return {
           published: true,
           managed: true,
@@ -1329,6 +1425,11 @@ export class CommunicationService
         const queued = st.writeQueue.shift()!;
         this.metrics.writesCancelled += 1;
         queued.cancel('MQTT disconnected before dispatch');
+      }
+      while (st.readQueue.length > 0) {
+        const qRead = st.readQueue.shift()!;
+        if (qRead.deadlineTimer) clearTimeout(qRead.deadlineTimer);
+        qRead.cancel('MQTT disconnected before dispatch');
       }
       if (st.inFlight) {
         this.releaseInFlight(
@@ -1654,7 +1755,24 @@ export class CommunicationService
         }
         bus.writeQueue = remaining;
       }
-      if (this.getBusDevices(physicalBusKey).length === 0 && !bus.inFlight && bus.writeQueue.length === 0) {
+      if (bus.readQueue.length > 0) {
+        const remainingReads: QueuedReadTask[] = [];
+        for (const r of bus.readQueue) {
+          if (r.deviceId === movedOrRemovedDeviceId) {
+            if (r.deadlineTimer) clearTimeout(r.deadlineTimer);
+            r.cancel('Device removed or reassigned');
+          } else {
+            remainingReads.push(r);
+          }
+        }
+        bus.readQueue = remainingReads;
+      }
+      if (
+        this.getBusDevices(physicalBusKey).length === 0 &&
+        !bus.inFlight &&
+        bus.writeQueue.length === 0 &&
+        bus.readQueue.length === 0
+      ) {
         if (bus.pollTimer) clearTimeout(bus.pollTimer);
         bus.pollTimer = null;
         if (bus.dispatchTimer) clearTimeout(bus.dispatchTimer);
@@ -1776,7 +1894,13 @@ export class CommunicationService
     dev: Device,
     startAddr: number,
     qty: number,
-    opts?: { isVerification?: boolean; expectedConfigGeneration?: number; purpose?: PublishPurpose },
+    opts?: {
+      isVerification?: boolean;
+      expectedConfigGeneration?: number;
+      purpose?: PublishPurpose;
+      queueIfBusy?: boolean;
+      queueTimeoutMs?: number;
+    },
   ): Promise<number[]> {
     if (this.shuttingDown || !this.client?.connected) {
       throw new BadRequestException('MQTT broker is not connected');
@@ -1803,10 +1927,101 @@ export class CommunicationService
     const configGenAtStart = opts?.expectedConfigGeneration ?? rt.configGeneration;
     const purpose: PublishPurpose = opts?.purpose ?? (opts?.isVerification ? 'write_verification' : 'auto_poll');
 
+    const canQueueManual =
+      !opts?.isVerification &&
+      purpose !== 'auto_poll' &&
+      opts?.queueIfBusy !== false;
+
+    const enqueueManualRead = (): Promise<number[]> => {
+      // Coalesce onto an already-queued compatible manual read on this bus
+      for (const existingTask of bus.readQueue) {
+        if (
+          existingTask.deviceId === dev.id &&
+          existingTask.slaveId === slaveId &&
+          existingTask.configGeneration === configGenAtStart &&
+          existingTask.connectionEpoch === epochAtStart &&
+          existingTask.lastWriteSeq === lastWriteSeq &&
+          startAddr >= existingTask.startAddr &&
+          startAddr + qty <= existingTask.startAddr + existingTask.qty &&
+          existingTask.waiters.length < this.maxCoalescedWaiters
+        ) {
+          this.latencyMetrics.coalescedReads += 1;
+          return new Promise<number[]>((resolve, reject) => {
+            existingTask.waiters.push({ startAddr, qty, resolve, reject });
+          });
+        }
+      }
+      if (bus.readQueue.length >= this.readQueueCap) {
+        throw new BadRequestException('RS485 manual read queue full');
+      }
+      const qTimeout = Math.max(10, opts?.queueTimeoutMs ?? Math.max(this.pollTimeoutMs * 2, 10000));
+      const deadlineMs = Date.now() + qTimeout;
+      return new Promise<number[]>((resolve, reject) => {
+        const task: QueuedReadTask = {
+          requestId: randomUUID(),
+          deviceId: dev.id,
+          slaveId,
+          startAddr,
+          qty,
+          configGeneration: configGenAtStart,
+          connectionEpoch: epochAtStart,
+          lastWriteSeq,
+          deadlineMs,
+          deadlineTimer: null,
+          waiters: [{ startAddr, qty, resolve, reject }],
+          cancel: (reason: string) => {
+            if (task.deadlineTimer) {
+              clearTimeout(task.deadlineTimer);
+              task.deadlineTimer = null;
+            }
+            const err = new BadRequestException(reason);
+            while (task.waiters.length > 0) {
+              task.waiters.shift()!.reject(err);
+            }
+          },
+          run: async () => {
+            if (Date.now() > task.deadlineMs) {
+              task.cancel('Manual read queue deadline expired');
+              return;
+            }
+            try {
+              const res = await this.readRegisters(dev, startAddr, qty, {
+                ...opts,
+                purpose: purpose === 'auto_poll' ? 'manual_read' : purpose,
+                queueIfBusy: false,
+              });
+              while (task.waiters.length > 0) {
+                const w = task.waiters.shift()!;
+                const offset = w.startAddr - task.startAddr;
+                w.resolve(res.slice(offset, offset + w.qty));
+              }
+            } catch (e: any) {
+              const err = e instanceof Error ? e : new Error(String(e));
+              while (task.waiters.length > 0) {
+                task.waiters.shift()!.reject(err);
+              }
+            }
+          },
+        };
+        task.deadlineTimer = setTimeout(() => {
+          const idx = bus.readQueue.indexOf(task);
+          if (idx >= 0) {
+            bus.readQueue.splice(idx, 1);
+            task.cancel('Manual read queue deadline expired');
+          }
+        }, qTimeout);
+        task.deadlineTimer.unref?.();
+        bus.readQueue.push(task);
+        this.scheduleDispatch(bus);
+      });
+    };
+
     if (bus.guardUntilMs > Date.now()) {
       if (opts?.isVerification) {
         const waitMs = Math.max(0, bus.guardUntilMs - Date.now());
         if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+      } else if (canQueueManual) {
+        return enqueueManualRead();
       } else {
         throw new BadRequestException('RS485 bus in post-timeout recovery guard');
       }
@@ -1840,14 +2055,23 @@ export class CommunicationService
           });
         }
       }
+      if (canQueueManual) {
+        return enqueueManualRead();
+      }
       this.metrics.pollsSkippedInflight += 1;
       throw new BadRequestException('RS485 bus busy (in-flight request)');
     }
     if (!opts?.isVerification && bus.writeQueue.length > 0 && bus.consecutiveWrites < this.maxWriteBurst) {
       this.scheduleDispatch(bus);
+      if (canQueueManual) {
+        return enqueueManualRead();
+      }
       throw new BadRequestException('RS485 bus yielded to pending write');
     }
     if (this.globalInFlight >= this.maxGlobalInFlight) {
+      if (canQueueManual) {
+        return enqueueManualRead();
+      }
       throw new BadRequestException('Global max in-flight concurrency reached');
     }
     bus.consecutiveWrites = 0;
