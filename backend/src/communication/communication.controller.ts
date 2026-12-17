@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, ForbiddenException, Get, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CommunicationService } from './communication.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -35,8 +35,8 @@ export class CommunicationController {
   @Roles(RoleName.SUPER_ADMIN)
   @Patch('simulation')
   setSimulation(@Body('enabled') enabled: boolean) {
-    if (process.env.NODE_ENV === 'production') {
-      throw new ForbiddenException('Simulation mode is disabled in production');
+    if (this.service.isSimulationBlocked()) {
+      throw new ForbiddenException('Simulation mode is disabled in production or unisolated environments');
     }
     return this.service.setSimulationMode(Boolean(enabled));
   }
@@ -113,5 +113,15 @@ export class CommunicationController {
   @Post('diagnostics/stop')
   stopDiagnostics() {
     return this.service.stopDiagnosticSession();
+  }
+
+  @Get('commands/:commandId')
+  getWriteCommand(@Param('commandId') commandId: string) {
+    return this.service.getWriteCommand(commandId);
+  }
+
+  @Get('commands/device/:deviceId')
+  getDeviceWriteCommands(@Param('deviceId') deviceId: string) {
+    return this.service.getDeviceWriteCommands(deviceId);
   }
 }

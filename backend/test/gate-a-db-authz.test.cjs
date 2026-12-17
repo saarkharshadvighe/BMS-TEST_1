@@ -176,7 +176,7 @@ test('Gate A DB AuthZ: authorized queued write succeeds, while DB user disable/r
 
     // 6. Managed diagnostic quick command cancelled when SUPER_ADMIN disabled in DB before dispatch
     const pRead6 = comm.readRegisters(dev, 150, 5);
-    const pDiag = comm.sendModbusQuickCommand({ deviceId: dev.id, fc: 6, address: 157, qtyOrValue: 0 }, superAuthUser);
+    const pDiag = comm.sendModbusQuickCommand({ deviceId: dev.id, fc: 6, address: 251, qtyOrValue: 300 }, superAuthUser);
     await userRepo.update(superEntity.id, { isEnabled: false });
     await pRead6;
     await assert.rejects(() => pDiag, /authorization revoked/i);

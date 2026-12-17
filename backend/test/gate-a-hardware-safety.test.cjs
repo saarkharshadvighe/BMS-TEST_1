@@ -257,7 +257,7 @@ test('Gate A Diagnostic Safety (A-02 & A-03): retains blocked, bus overlap preve
     assert.equal(dRead.managed, true);
     assert.equal(dRead.registers[0], 77);
 
-    const fc06Hex = Array.from(buildModbusRtuWriteSingleBytes(1, 157, 1)).map((b) => b.toString(16).padStart(2, '0')).join(' ');
+    const fc06Hex = Array.from(buildModbusRtuWriteSingleBytes(1, 251, 300)).map((b) => b.toString(16).padStart(2, '0')).join(' ');
     await assert.rejects(
       () => comm.publishMqttCommand({ topic: 'WM_DIAG/MODBUS/REQ/1/9600/8/0/1', payload: fc06Hex, format: 'hex', retain: false }),
       /Explicit command authorization context is required/i,

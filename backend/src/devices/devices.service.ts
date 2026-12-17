@@ -24,6 +24,10 @@ import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { revalidateDbAuthorization } from '../common/helpers/write-authz.helper';
+import {
+  assertRegisterWriteSafety,
+  isVerifiedWritableRegister,
+} from '../common/helpers/register-safety.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { isActuatorOrModeRegister } from '../communication/register-read-planner';
 import { CommunicationService } from '../communication/communication.service';
@@ -854,38 +858,108 @@ export class DevicesService {
     const comm = this.communicationService?.getStatusSummary?.();
     if (comm?.hardwareConnected && !comm?.simulationMode) {
       const setBase = 251 + (slotNumber - 1) * 10;
+      const snap = this.communicationService?.getAuthoritativeSnapshot?.(existing);
+      const curRegs = snap?.registers ?? existing.holdingRegisters ?? [];
+      const curSettings = target.settings ?? this.defaultSlotSettings(target.sensorType);
+      const proposedLower =
+        dto.lowerLevel !== undefined ? Number(dto.lowerLevel) : (curRegs[setBase + 1] ?? curSettings.lowerLevel);
+      const proposedUpper =
+        dto.upperLevel !== undefined ? Number(dto.upperLevel) : (curRegs[setBase + 2] ?? curSettings.upperLevel);
+      const proposedHeight =
+        dto.tankHeightCm !== undefined ? Number(dto.tankHeightCm) : (curRegs[setBase] ?? curSettings.tankHeightCm);
+      const proposedOffset =
+        dto.sensorToTankHeightCm !== undefined
+          ? Number(dto.sensorToTankHeightCm)
+          : (curRegs[setBase + 3] ?? curSettings.sensorToTankHeightCm);
+
+      if (
+        Number.isFinite(proposedLower) &&
+        Number.isFinite(proposedUpper) &&
+        proposedUpper > 0 &&
+        proposedLower >= proposedUpper
+      ) {
+        throw new BadRequestException(
+          `Invalid threshold configuration: lowerLevel (${proposedLower}) must be less than upperLevel (${proposedUpper})`,
+        );
+      }
+      if (
+        Number.isFinite(proposedOffset) &&
+        Number.isFinite(proposedHeight) &&
+        proposedHeight > 0 &&
+        proposedOffset >= proposedHeight
+      ) {
+        throw new BadRequestException(
+          `Invalid tank geometry: sensorToTankHeightCm (${proposedOffset}) must be less than tankHeightCm (${proposedHeight})`,
+        );
+      }
+
+      // Safe write order: geometry & limits first, then sensor type, then thresholds, then control mode
       const fieldOffsets: Array<[keyof TankSensorSettings, number]> = [
         ['tankHeightCm', 0],
+        ['sensorMaxLimitCm', 6],
+        ['sensorToTankHeightCm', 3],
+        ['sensorTypeCode', 5],
         ['lowerLevel', 1],
         ['upperLevel', 2],
-        ['sensorToTankHeightCm', 3],
         ['relayControlMode', 4],
-        ['sensorTypeCode', 5],
-        ['sensorMaxLimitCm', 6],
       ];
-      const writeResults: any[] = [];
+
+      // Pre-validate every proposed register change before dispatching any hardware write
+      const pendingChanges: Array<{ key: keyof TankSensorSettings; address: number; value: number }> = [];
       for (const [key, offset] of fieldOffsets) {
         if (dto[key] !== undefined && dto[key] !== null) {
-          const res = await this.updateRegisterValue(
-            user,
-            id,
-            setBase + offset,
-            dto[key],
-          );
-          writeResults.push({
-            field: key,
-            address: setBase + offset,
-            writeResult: res?.writeResult,
-          });
+          const addr = setBase + offset;
+          const validated = assertRegisterWriteSafety(addr, dto[key]);
+          const curVal = curRegs[addr];
+          if (curVal === validated && snap?.validity?.[addr] === 'observed') {
+            continue;
+          }
+          pendingChanges.push({ key, address: addr, value: validated });
         }
       }
+
+      const writeResults: any[] = [];
+      let verifiedCount = 0;
+      let failedCount = 0;
+      for (const ch of pendingChanges) {
+        const res = await this.updateRegisterValue(
+          user,
+          id,
+          ch.address,
+          ch.value,
+        );
+        if (res?.writeResult?.verified) verifiedCount += 1;
+        else failedCount += 1;
+        writeResults.push({
+          field: ch.key,
+          address: ch.address,
+          writeResult: res?.writeResult,
+        });
+      }
+
+      let reconciledRegisters: number[] | null = null;
+      let batchStatus: 'VERIFIED_SUCCESS' | 'PARTIAL_SUCCESS' | 'FAILED' = 'VERIFIED_SUCCESS';
+      if (failedCount > 0 && verifiedCount > 0) {
+        batchStatus = 'PARTIAL_SUCCESS';
+        try {
+          reconciledRegisters = await this.communicationService.readRegisters(existing, setBase, 7, {
+            purpose: 'manual_read',
+            queueIfBusy: true,
+          });
+        } catch {
+          reconciledRegisters = null;
+        }
+      } else if (failedCount > 0) {
+        batchStatus = 'FAILED';
+      }
+
       const refreshed = await this.repo.findOne({
         where: { id, deletedAt: IsNull() },
       });
       const refreshedSlots = this.normalizeSensorSlots(refreshed?.sensorSlots);
       const refreshedTarget =
         refreshedSlots.find((s) => s.slotNumber === slotNumber) ?? target;
-      return { ...refreshedTarget, writeResults };
+      return { ...refreshedTarget, batchStatus, writeResults, reconciledRegisters };
     }
 
     const codeToType: Record<number, SensorType | null> = {
@@ -1055,12 +1129,18 @@ export class DevicesService {
       if (!Number.isInteger(addr) || addr < 0 || addr >= 1000 || !name) {
         continue;
       }
+      const access = rec.access === 'ro' ? 'ro' : 'rw';
+      if (access === 'rw' && !isVerifiedWritableRegister(addr)) {
+        throw new ForbiddenException(
+          `Custom register ${addr} cannot be marked writable ('rw'); register is unverified or read-only`,
+        );
+      }
       byAddr.set(addr, {
         address: addr,
         name,
         group: String(rec.group ?? 'Custom').trim() || 'Custom',
         unit: rec.unit ? String(rec.unit).trim() : undefined,
-        access: rec.access === 'ro' ? 'ro' : 'rw',
+        access,
         note: rec.note ? String(rec.note).trim() : undefined,
       });
     }
@@ -1154,16 +1234,8 @@ export class DevicesService {
     id: string,
     address: number,
     rawValue: unknown,
+    opts?: { idempotencyKey?: string; expectedStateRevision?: number },
   ) {
-    if (!Number.isInteger(address) || address < 0 || address >= 1000) {
-      throw new BadRequestException('Register address must be between 0 and 999');
-    }
-    const val = Number(rawValue);
-    if (!Number.isFinite(val) || val < 0 || val > 65535) {
-      throw new BadRequestException('Register value must be between 0 and 65535');
-    }
-    const intVal = Math.trunc(val);
-
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('Device not found');
 
@@ -1171,18 +1243,7 @@ export class DevicesService {
       ? existing.customRegisterBank.find((c) => c.address === address)
       : undefined;
 
-    // Explicit verified writable allowlist (GA-P0-04): never infer writeability from address patterns.
-    // Register 157 (RELAY_ON_OFF_CMD_1) has no assigned address in DATA.h and unverified relay/motor controls stay blocked.
-    const isVerifiedSettingReg =
-      address >= 251 && address <= 327 && (address - 251) % 10 <= 6;
-    const isWritable =
-      customEntry?.access !== 'ro' &&
-      (isVerifiedSettingReg || customEntry?.access === 'rw');
-    if (!isWritable) {
-      throw new ForbiddenException(
-        `Register ${address} is read-only or unverified pending hardware confirmation`,
-      );
-    }
+    const intVal = assertRegisterWriteSafety(address, rawValue, customEntry?.access);
     const isSystemComm =
       (address >= 336 && address <= 352) ||
       (address >= 375 && address <= 377) ||
@@ -1276,6 +1337,8 @@ export class DevicesService {
 
     let hwWriteStatus = 'saved_local_config';
     let writeResult: any = null;
+    let persistenceStatus: 'persisted' | 'error' | 'not_applicable' = 'not_applicable';
+    let persistenceError: string | null = null;
     if (simMode) {
       // Simulation mode NEVER transmits hardware commands even if MQTT is connected,
       // and NEVER overwrites DeviceStateStore / SQLite observed hardware state.
@@ -1293,6 +1356,11 @@ export class DevicesService {
         intVal,
         true,
         {
+          userId: user.userId,
+          username: user.username,
+          previousConfirmedValue: prevVal,
+          idempotencyKey: opts?.idempotencyKey ?? null,
+          expectedStateRevision: opts?.expectedStateRevision ?? null,
           authorizeBeforeDispatch: () =>
             revalidateDbAuthorization({
               dataSource: this.dataSource,
@@ -1306,13 +1374,33 @@ export class DevicesService {
       );
       writeResult = res;
       hwWriteStatus = res.status;
-      if (res.verified && typeof this.repo.update === 'function') {
-        await this.repo.update(existing.id, {
-          sensorSlots: slots,
-          updatedBy: user.username,
-        });
+      if (res.verified) {
+        try {
+          if (typeof this.repo.update === 'function') {
+            await this.repo.update(existing.id, {
+              sensorSlots: slots,
+              updatedBy: user.username,
+            });
+          }
+          await this.communicationService.flushDeviceState?.(existing.id);
+          persistenceStatus = 'persisted';
+          if (res.commandId) {
+            this.communicationService.writeCommands?.markPersistenceResult(res.commandId, 'persisted');
+          }
+        } catch (dbErr: any) {
+          persistenceStatus = 'error';
+          persistenceError = dbErr?.message || 'SQLite persistence failed';
+          if (res.commandId) {
+            this.communicationService.writeCommands?.markPersistenceResult(
+              res.commandId,
+              'failed',
+              persistenceError,
+            );
+          }
+        }
+      } else {
+        await this.communicationService.flushDeviceState?.(existing.id);
       }
-      await this.communicationService.flushDeviceState?.(existing.id);
     } else {
       this.communicationService?.applyLocalRegisterPatch?.(existing, localPatches);
       if (typeof this.repo.update === 'function') {
@@ -1322,6 +1410,7 @@ export class DevicesService {
         });
       }
       await this.communicationService?.flushDeviceState?.(existing.id);
+      persistenceStatus = 'persisted';
     }
 
     await this.auditLogsService.log({
@@ -1334,10 +1423,24 @@ export class DevicesService {
       organisationId: soc?.organisationId,
       societyId: soc?.id,
       previousValues: { address, value: prevVal },
-      updatedValues: { address, value: intVal, hwWriteStatus },
+      updatedValues: { address, value: intVal, hwWriteStatus, persistenceStatus },
     });
 
-    return { address, value: intVal, hwWriteStatus, writeResult };
+    return { address, value: intVal, hwWriteStatus, persistenceStatus, persistenceError, writeResult };
+  }
+
+  async getDeviceCommands(user: AuthUser, id: string) {
+    const dev = await this.findOne(user, id);
+    return this.communicationService?.getDeviceWriteCommands?.(dev.id) ?? [];
+  }
+
+  async getDeviceCommand(user: AuthUser, id: string, commandId: string) {
+    const dev = await this.findOne(user, id);
+    const cmd = this.communicationService?.getWriteCommand?.(commandId);
+    if (!cmd || cmd.deviceId !== dev.id) {
+      throw new NotFoundException('Write command not found for this device');
+    }
+    return cmd;
   }
 
   async remove(user: AuthUser, id: string) {

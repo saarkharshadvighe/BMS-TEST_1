@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/write_result_helper.dart';
 
 class TankSensorSettingsScreen extends StatefulWidget {
   final String deviceId;
@@ -51,8 +52,8 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
         TextEditingController(text: '${initial['lowerLevel'] ?? 50}');
     _upperLevelCtrl =
         TextEditingController(text: '${initial['upperLevel'] ?? 90}');
-    _sensorToTankCtrl = TextEditingController(
-        text: '${initial['sensorToTankHeightCm'] ?? 20}');
+    _sensorToTankCtrl =
+        TextEditingController(text: '${initial['sensorToTankHeightCm'] ?? 20}');
     _sensorMaxLimitCtrl =
         TextEditingController(text: '${initial['sensorMaxLimitCm'] ?? 500}');
     _relayMode = (initial['relayControlMode'] as num?)?.toInt() ?? 0;
@@ -133,7 +134,8 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
       final res = await api.get('/devices/${widget.deviceId}/tanks');
       final isOnline = res['connectionStatus']?.toString() == 'Connected';
       final tanks = List<Map<String, dynamic>>.from(
-          (res['tanks'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)));
+          (res['tanks'] as List? ?? [])
+              .map((e) => Map<String, dynamic>.from(e)));
       final found = tanks.cast<Map<String, dynamic>?>().firstWhere(
             (t) => (t?['slotNumber'] as num?)?.toInt() == _slotNumber,
             orElse: () => null,
@@ -162,6 +164,7 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   }
 
   Future<void> _saveField(Map<String, dynamic> patch, String label) async {
+    if (_saving) return;
     setState(() => _saving = true);
     try {
       final api = context.read<AuthProvider>().api;
@@ -174,39 +177,49 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
         if (updatedSlot is Map && updatedSlot['settings'] is Map) {
           _liveSettings =
               Map<String, dynamic>.from(updatedSlot['settings'] as Map);
-        } else {
-          _liveSettings = {..._liveSettings, ...patch};
         }
         if (updatedSlot is Map && updatedSlot['sensorType'] != null) {
           _sensorType = updatedSlot['sensorType'].toString();
         }
         _saving = false;
       });
-      final writeResults = (updatedSlot is Map && updatedSlot['writeResults'] is List)
-          ? (updatedSlot['writeResults'] as List)
-          : const [];
-      String msg = '$label saved';
+      final writeResults =
+          (updatedSlot is Map && updatedSlot['writeResults'] is List)
+              ? (updatedSlot['writeResults'] as List)
+              : const [];
+      final batchStatus =
+          updatedSlot is Map ? updatedSlot['batchStatus']?.toString() : null;
       if (writeResults.isNotEmpty) {
         final first = writeResults.first;
         final wr = first is Map ? first['writeResult'] : null;
-        if (wr is Map) {
-          final status = wr['status']?.toString() ?? '';
-          final verified = wr['verified'] == true;
-          final obs = wr['observedValue'];
-          if (verified) {
-            msg = '$label updated on hardware (verified: $obs)';
-          } else if (status.isNotEmpty) {
-            msg = '$label write status: $status${obs != null ? ' (observed: $obs)' : ''}';
-          }
-        }
+        final summary = WriteResultSummary.fromApiResponse(
+          wr ?? const {},
+          address: first is Map ? (first['address'] as num?)?.toInt() : null,
+        );
+        final prefix =
+            batchStatus == 'PARTIAL_SUCCESS' ? 'Partial success: ' : '';
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$prefix${summary.message}'),
+            backgroundColor:
+                (summary.isWarning || batchStatus == 'PARTIAL_SUCCESS')
+                    ? Colors.orange.shade800
+                    : null,
+            duration: Duration(seconds: summary.isWarning ? 4 : 2),
+          ),
+        );
+      } else {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                '$label saved as local configuration (awaiting hardware verification)'),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 3),
+          ),
+        );
       }
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(msg),
-          duration: const Duration(seconds: 3),
-        ),
-      );
       await _refresh();
     } catch (e) {
       if (!mounted) return;
@@ -369,9 +382,7 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
         // 2-column grid of 7 parameter cards
         Expanded(
           child: Container(
-            color: isDark
-                ? null
-                : const Color(0xFFF8FAFC),
+            color: isDark ? null : const Color(0xFFF8FAFC),
             child: LayoutBuilder(
               builder: (ctx, constraints) {
                 final twoCols = constraints.maxWidth > 760;
@@ -379,7 +390,8 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                   _buildNumberCard(
                     title: 'Tank Height',
                     reg: 'SET_TANK_HEIGHT_$_slotNumber (Holding_Reg[$baseReg])',
-                    liveText: 'Live: ${_liveSettings['tankHeightCm'] ?? 300} cm',
+                    liveText:
+                        'Live: ${_liveSettings['tankHeightCm'] ?? 300} cm',
                     controller: _tankHeightCtrl,
                     onSave: () {
                       final val = int.tryParse(_tankHeightCtrl.text.trim());
@@ -423,17 +435,17 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                     onSave: () {
                       final val = int.tryParse(_sensorToTankCtrl.text.trim());
                       if (val == null || val < 0) return;
-                      _saveField(
-                          {'sensorToTankHeightCm': val}, 'Sensor-to-Tank Height');
+                      _saveField({'sensorToTankHeightCm': val},
+                          'Sensor-to-Tank Height');
                     },
                   ),
                   _buildDropdownCard(
                     title: 'Relay Control Mode',
                     reg:
                         'SET_RELAY_CONTROL_MODE_$_slotNumber (Holding_Reg[${baseReg + 4}])',
-                    liveText:
-                        'Live: ${_liveSettings['relayControlMode'] ?? 0}',
-                    note: 'Placeholder mode codes pending firmware confirmation',
+                    liveText: 'Live: ${_liveSettings['relayControlMode'] ?? 0}',
+                    note:
+                        'Placeholder mode codes pending firmware confirmation',
                     value: _relayMode,
                     items: const [
                       DropdownMenuItem(
@@ -457,8 +469,7 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                     title: 'Sensor Type',
                     reg:
                         'SET_SENSOR_TYPE_$_slotNumber (Holding_Reg[${baseReg + 5}])',
-                    liveText:
-                        'Live: ${_liveSettings['sensorTypeCode'] ?? 0}',
+                    liveText: 'Live: ${_liveSettings['sensorTypeCode'] ?? 0}',
                     note:
                         'Placeholder sensor type codes pending firmware confirmation',
                     value: _sensorTypeCode,
@@ -681,8 +692,8 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFF0EA5E9).withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-            color: const Color(0xFF0EA5E9).withValues(alpha: 0.35)),
+        border:
+            Border.all(color: const Color(0xFF0EA5E9).withValues(alpha: 0.35)),
       ),
       child: Text(
         text,
