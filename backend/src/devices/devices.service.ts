@@ -182,7 +182,7 @@ export class DevicesService {
         connected,
         sensorType: resolvedType,
         tankName: rawName || `Tank ${slot}`,
-        capacityLiters: Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 0,
+        capacityLiters: Number.isFinite(rawCap) && rawCap > 0 ? rawCap : null,
         settings: this.normalizeSlotSettings(rec?.settings, resolvedType),
       });
     }
@@ -674,6 +674,7 @@ export class DevicesService {
             sensorType: slot.sensorType,
             capacityLiters: slot.capacityLiters,
             levelPercent: null,
+            calculatedVolumeLiters: null,
             currentLiters: null,
             metricLabel: null,
             status: comm.hardwareConnected ? 'NO DATA' : 'Not Connected',

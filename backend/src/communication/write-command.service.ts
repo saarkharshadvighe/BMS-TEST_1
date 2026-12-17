@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { ConflictException, Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { randomUUID } from 'crypto';
@@ -317,6 +317,11 @@ export class WriteCommandService {
       if (existingEntry && existingEntry.expiresAtMs > nowMonotonic) {
         const existingRec = this.commands.get(existingEntry.commandId);
         if (existingRec) {
+          if (existingRec.requestedValue !== params.requestedValue) {
+            throw new ConflictException(
+              `Idempotency key "${idemKey}" already used with a different requestedValue (${existingRec.requestedValue} vs ${params.requestedValue})`,
+            );
+          }
           return { record: existingRec, deduplicated: true };
         }
       }

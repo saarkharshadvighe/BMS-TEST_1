@@ -19,7 +19,7 @@ export interface SensorSlotConfig {
   connected: boolean;
   sensorType: SensorType | null;
   tankName: string;
-  capacityLiters: number;
+  capacityLiters: number | null;
   settings?: TankSensorSettings;
 }
 

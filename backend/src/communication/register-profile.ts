@@ -16,6 +16,8 @@ export interface RegisterProfileEntry {
   freshnessThresholdMs: number;
   safetyClass: RegisterSafetyClass;
   verificationStatus: RegisterVerificationStatus;
+  metadataSource?: 'DATA.h_macro' | 'software_fixture' | 'unverified';
+  hardwareVerified?: boolean;
   notes?: string;
 }
 
@@ -77,6 +79,8 @@ export function buildDataHRegisterInventory(): RegisterProfileEntry[] {
     freshnessThresholdMs: 15000,
     safetyClass: 'status',
     verificationStatus: 'UNVERIFIED',
+    metadataSource: 'DATA.h_macro',
+    hardwareVerified: false,
     notes: 'Bit ordering and write permissions not documented in DATA.h',
   });
 
@@ -107,6 +111,8 @@ export function buildDataHRegisterInventory(): RegisterProfileEntry[] {
         freshnessThresholdMs: 15000,
         safetyClass: offset <= 5 ? 'telemetry' : 'status',
         verificationStatus,
+        metadataSource: 'DATA.h_macro',
+        hardwareVerified: false,
       });
     }
     // Base + 6: RELAY_ON_OFF_CMD_1 has no assigned address in DATA.h; 2..8 remain blocked pending hardware safety verification
@@ -125,6 +131,8 @@ export function buildDataHRegisterInventory(): RegisterProfileEntry[] {
       freshnessThresholdMs: 15000,
       safetyClass: 'actuator_blocked',
       verificationStatus: 'BLOCKED',
+      metadataSource: 'DATA.h_macro',
+      hardwareVerified: false,
       notes: ch === 1 ? 'DATA.h macro RELAY_ON_OFF_CMD_1 has no assigned register address' : 'Unverified remote relay command; kept blocked',
     });
 
@@ -154,6 +162,8 @@ export function buildDataHRegisterInventory(): RegisterProfileEntry[] {
         freshnessThresholdMs: 60000,
         safetyClass: 'config',
         verificationStatus: 'VERIFIED',
+        metadataSource: 'DATA.h_macro',
+        hardwareVerified: false,
       });
     }
   }
@@ -183,6 +193,8 @@ export function buildDataHRegisterInventory(): RegisterProfileEntry[] {
       freshnessThresholdMs: 60000,
       safetyClass: addr >= 378 ? 'system_unverified' : 'actuator_blocked',
       verificationStatus: addr >= 378 ? 'UNVERIFIED' : 'BLOCKED',
+      metadataSource: 'DATA.h_macro',
+      hardwareVerified: false,
       notes: 'Motor command semantics (latched/momentary/interlocks) unverified in DATA.h; remote write blocked',
     });
   }
