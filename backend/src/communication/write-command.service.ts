@@ -1,6 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { performance } from 'perf_hooks';
+import { WriteCommand } from './entities/write-command.entity';
 
 export type WriteCommandState =
   | 'CREATED'
@@ -93,11 +96,184 @@ export class WriteCommandService {
   private readonly commands = new Map<string, WriteCommandRecord>();
   private readonly deviceCommandIds = new Map<string, string[]>();
   private readonly idempotencyMap = new Map<string, { commandId: string; expiresAtMs: number }>();
+  private readonly persistQueues = new Map<string, Promise<void>>();
+  private readonly idempotencyTtlMs = 60000;
 
   private readonly queueWaitSamples: number[] = [];
   private readonly writeAckSamples: number[] = [];
   private readonly verificationSamples: number[] = [];
   private readonly totalCompletionSamples: number[] = [];
+
+  constructor(
+    @Optional()
+    @InjectRepository(WriteCommand)
+    private cmdRepo?: Repository<WriteCommand>,
+  ) {}
+
+  setRepository(repo: Repository<WriteCommand>) {
+    this.cmdRepo = repo;
+  }
+
+  private schedulePersist(commandId: string) {
+    const repo = this.cmdRepo;
+    const rec = this.commands.get(commandId);
+    if (!repo || !rec || typeof repo.save !== 'function') return;
+
+    const snapshot: WriteCommand = {
+      commandId: rec.commandId,
+      idempotencyKey: rec.idempotencyKey,
+      userId: rec.userId,
+      username: rec.username,
+      deviceId: rec.deviceId,
+      gatewayId: rec.gatewayId,
+      busId: rec.busId,
+      slaveId: rec.slaveId,
+      registerAddress: rec.registerAddress,
+      requestedValue: rec.requestedValue,
+      previousConfirmedValue: rec.previousConfirmedValue,
+      actualObservedValue: rec.actualObservedValue,
+      expectedStateRevision: rec.expectedStateRevision,
+      state: rec.state,
+      stateUncertainty: rec.stateUncertainty,
+      persistenceStatus: rec.persistenceStatus,
+      persistenceError: rec.persistenceError,
+      stateRevision: rec.stateRevision,
+      failureReason: rec.failureReason,
+      createdAt: rec.createdAt,
+      updatedAt: rec.updatedAt,
+      completedAt: rec.completedAt,
+      idempotencyExpiresAt: rec.idempotencyKey
+        ? new Date(Date.now() + this.idempotencyTtlMs).toISOString()
+        : null,
+      auditTrail: rec.auditTrail.map((a) => ({ ...a })),
+    };
+
+    const prev = this.persistQueues.get(commandId) ?? Promise.resolve();
+    const next = prev
+      .catch(() => undefined)
+      .then(async () => {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            await repo.save(snapshot);
+            return;
+          } catch (err: any) {
+            if (String(err?.message || '').includes('SQLITE_BUSY') && attempt < 2) {
+              await new Promise((r) => setTimeout(r, 15 * (attempt + 1)));
+              continue;
+            }
+            return;
+          }
+        }
+      });
+    const tail = next.catch(() => undefined);
+    this.persistQueues.set(commandId, tail);
+    void tail.finally(() => {
+      if (this.persistQueues.get(commandId) === tail) {
+        this.persistQueues.delete(commandId);
+      }
+    });
+  }
+
+  async flushPersistence(): Promise<void> {
+    await Promise.all(Array.from(this.persistQueues.values()));
+  }
+
+  async hydrateFromDatabase(): Promise<{ restored: number; interrupted: number }> {
+    const repo = this.cmdRepo;
+    if (!repo || typeof repo.find !== 'function') {
+      return { restored: 0, interrupted: 0 };
+    }
+    let rows: WriteCommand[] = [];
+    try {
+      rows = await repo.find({ order: { createdAt: 'DESC' }, take: 500 });
+    } catch {
+      return { restored: 0, interrupted: 0 };
+    }
+    const nowWall = Date.now();
+    const nowMono = performance.now();
+    let restored = 0;
+    let interrupted = 0;
+
+    // Load oldest -> newest so deviceCommandIds preserves chronological order
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const row = rows[i];
+      const rec: WriteCommandRecord = {
+        commandId: row.commandId,
+        idempotencyKey: row.idempotencyKey ?? null,
+        userId: row.userId ?? null,
+        username: row.username ?? null,
+        deviceId: row.deviceId,
+        gatewayId: row.gatewayId,
+        busId: row.busId,
+        slaveId: Number(row.slaveId),
+        registerAddress: Number(row.registerAddress),
+        requestedValue: Number(row.requestedValue),
+        previousConfirmedValue: row.previousConfirmedValue ?? null,
+        actualObservedValue: row.actualObservedValue ?? null,
+        expectedStateRevision: row.expectedStateRevision ?? null,
+        state: row.state as WriteCommandState,
+        stateUncertainty: Boolean(row.stateUncertainty),
+        persistenceStatus: (row.persistenceStatus as any) || 'not_applicable',
+        persistenceError: row.persistenceError ?? null,
+        stateRevision: row.stateRevision ?? null,
+        failureReason: row.failureReason ?? null,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        completedAt: row.completedAt ?? null,
+        createdAtMs: nowMono,
+        dispatchedAtMs: null,
+        ackAtMs: null,
+        verificationStartedAtMs: null,
+        verifiedAtMs: null,
+        completedAtMs: row.completedAt ? nowMono : null,
+        overallDeadlineMs: nowMono,
+        queueDeadlineMs: nowMono,
+        auditTrail: Array.isArray(row.auditTrail)
+          ? row.auditTrail.map((a) => ({
+              state: a.state as WriteCommandState,
+              at: a.at,
+              monotonicMs: a.monotonicMs,
+              ...(a.detail ? { detail: a.detail } : {}),
+            }))
+          : [],
+      };
+      this.commands.set(rec.commandId, rec);
+      const list = this.deviceCommandIds.get(rec.deviceId) ?? [];
+      if (!list.includes(rec.commandId)) {
+        list.push(rec.commandId);
+        if (list.length > 100) list.shift();
+        this.deviceCommandIds.set(rec.deviceId, list);
+      }
+
+      if (rec.idempotencyKey && row.idempotencyExpiresAt) {
+        const expWall = Date.parse(row.idempotencyExpiresAt);
+        if (Number.isFinite(expWall) && expWall > nowWall) {
+          const scopedKey = `${rec.deviceId}:${rec.registerAddress}:${rec.idempotencyKey}`;
+          this.idempotencyMap.set(scopedKey, {
+            commandId: rec.commandId,
+            expiresAtMs: nowMono + (expWall - nowWall),
+          });
+        }
+      }
+
+      if (!TERMINAL_WRITE_STATES.has(rec.state)) {
+        this.transition(
+          rec.commandId,
+          'COMMUNICATION_LOST',
+          'Interrupted by server restart; physical state uncertain (recovered without replay)',
+          {
+            stateUncertainty: true,
+            failureReason: 'Interrupted by server restart; physical state uncertain',
+          },
+        );
+        interrupted += 1;
+      }
+      restored += 1;
+    }
+
+    await this.flushPersistence();
+    return { restored, interrupted };
+  }
 
   createCommand(params: {
     userId?: string | null;
@@ -181,10 +357,11 @@ export class WriteCommandService {
       const scopedKey = `${params.deviceId}:${params.registerAddress}:${idemKey}`;
       this.idempotencyMap.set(scopedKey, {
         commandId,
-        expiresAtMs: nowMonotonic + 60000,
+        expiresAtMs: nowMonotonic + this.idempotencyTtlMs,
       });
     }
 
+    this.schedulePersist(commandId);
     return { record, deduplicated: false };
   }
 
@@ -256,6 +433,7 @@ export class WriteCommandService {
       ...(detail ? { detail } : {}),
     });
 
+    this.schedulePersist(commandId);
     return rec;
   }
 
@@ -273,6 +451,7 @@ export class WriteCommandService {
       rec.stateRevision = stateRevision;
     }
     rec.updatedAt = new Date().toISOString();
+    this.schedulePersist(commandId);
   }
 
   isExpired(commandId: string): boolean {

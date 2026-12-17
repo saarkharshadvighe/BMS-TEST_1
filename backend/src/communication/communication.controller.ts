@@ -115,11 +115,13 @@ export class CommunicationController {
     return this.service.stopDiagnosticSession();
   }
 
+  @Roles(RoleName.SUPER_ADMIN)
   @Get('commands/:commandId')
   getWriteCommand(@Param('commandId') commandId: string) {
     return this.service.getWriteCommand(commandId);
   }
 
+  @Roles(RoleName.SUPER_ADMIN)
   @Get('commands/device/:deviceId')
   getDeviceWriteCommands(@Param('deviceId') deviceId: string) {
     return this.service.getDeviceWriteCommands(deviceId);

@@ -327,6 +327,7 @@ export class CommunicationService
   private customClientFactory: ((url: string, opts: mqtt.IClientOptions) => MqttClient) | undefined;
   private diagSession: { active: boolean; topicFilter: string; expiresAtMs: number; timer: NodeJS.Timeout | null } | null = null;
   private lastForeignWarnMs = 0;
+  private lastConfiguredBrokerHost = '';
 
   // Metrics counters
   private metrics = {
@@ -433,9 +434,10 @@ export class CommunicationService
   }
 
   async onModuleInit() {
-    if (process.env.NODE_ENV === 'production') {
+    if (this.isSimulationBlocked()) {
       this.simulationMode = false;
     }
+    await this.writeCommands.hydrateFromDatabase();
     if (!this.isTestIsolationMode() || process.env.SINGLE_ENGINE_LOCK_PATH) {
       this.singleEngineLock = acquireSingleEngineLock();
     }
@@ -478,12 +480,26 @@ export class CommunicationService
     if (process.env.SAARK_PRODUCTION === 'true') {
       return true;
     }
+    if (env !== 'test' && process.env.MQTT_TEST_ISOLATED !== 'true') {
+      return true;
+    }
+    const allowedLocal = new Set(['', 'localhost', '127.0.0.1', '::1', 'emqx', 'mock']);
     const mqttHost = (process.env.MQTT_HOST || '').trim().toLowerCase();
-    if (mqttHost.includes('network.saark.in')) {
+    const runtimeHost = (this.lastConfiguredBrokerHost || '').trim().toLowerCase();
+    if (
+      !allowedLocal.has(mqttHost) ||
+      mqttHost.includes('saark.in') ||
+      !allowedLocal.has(runtimeHost) ||
+      runtimeHost.includes('saark.in')
+    ) {
       return true;
     }
     const dbPath = (process.env.SQLITE_DB_PATH || '').trim().toLowerCase();
-    if (env !== 'test' && (dbPath.endsWith('saark_bms.sqlite') || dbPath.includes('saark_bms.sqlite'))) {
+    if (
+      (env !== 'test' && !dbPath) ||
+      dbPath.endsWith('saark_bms.sqlite') ||
+      dbPath.includes('saark_bms.sqlite')
+    ) {
       return true;
     }
     return false;
@@ -1189,9 +1205,6 @@ export class CommunicationService
           bytes: buf.length,
         };
       }
-      if (!user) {
-        throw new ForbiddenException('Explicit command authorization context is required');
-      }
       assertRegisterWriteSafety(logicalAddr, parsedReq.qtyOrValue);
       const writeResult = await this.writeRegister(
         targetDev,
@@ -1200,8 +1213,8 @@ export class CommunicationService
         true,
         user
           ? {
-              userId: user.userId,
-              username: user.username,
+            userId: user.userId,
+            username: user.username,
             authorizeBeforeDispatch: () =>
               revalidateDbAuthorization({
                 dataSource: this.dataSource,
@@ -1280,8 +1293,8 @@ export class CommunicationService
         true,
         user
           ? {
-              userId: user.userId,
-              username: user.username,
+            userId: user.userId,
+            username: user.username,
             authorizeBeforeDispatch: () =>
               revalidateDbAuthorization({
                 dataSource: this.dataSource,
@@ -2508,7 +2521,7 @@ export class CommunicationService
     const prevConfirmed =
       opts?.previousConfirmedValue ??
       (existingSnap &&
-      (existingSnap.validity?.[address] === 'observed' || existingSnap.validity?.[address] === 'persisted')
+        (existingSnap.validity?.[address] === 'observed' || existingSnap.validity?.[address] === 'persisted')
         ? existingSnap.registers[address]
         : null);
 
@@ -3114,6 +3127,10 @@ export class CommunicationService
         : current.rawModbusTopicFilter;
 
     const saved = await this.brokerRepo.save(current);
+    this.lastConfiguredBrokerHost = (saved.mqttHost || '').trim();
+    if (this.isSimulationBlocked()) {
+      this.simulationMode = false;
+    }
     this.wireMode =
       saved.wireAddressingMode === 'one-based' ? 'one-based' : 'zero-based';
     if (this.mqttConnected) {

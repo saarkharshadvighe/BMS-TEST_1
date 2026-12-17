@@ -693,7 +693,9 @@ export class DevicesService {
           };
         }
 
-        const hwPct = Math.min(100, Math.max(0, regs[liveBase + 5]));
+        const rawPct = regs[liveBase + 5];
+        const isRawPctValid = Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 100;
+        const hwPct = isRawPctValid ? rawPct : null;
         const hasDist =
           distV === 'observed' || distV === 'stale' || distV === 'persisted';
         const hwDist = hasDist ? regs[liveBase + 3] : null;
@@ -714,7 +716,8 @@ export class DevicesService {
             ? 'CONNECTED'
             : 'DISCONNECTED'
           : 'UNKNOWN';
-        const dataQuality = isDeviceOnline ? 'VALID' : 'STALE';
+        const dataQuality = !isRawPctValid ? 'INVALID' : isDeviceOnline ? 'VALID' : 'STALE';
+        const validCapacity = Number(slot.capacityLiters) > 0 ? Number(slot.capacityLiters) : null;
 
         return {
           slotNumber: slot.slotNumber,
@@ -722,19 +725,28 @@ export class DevicesService {
           sensorType: slot.sensorType,
           capacityLiters: slot.capacityLiters,
           levelPercent: hwPct,
-          currentLiters: Math.round((slot.capacityLiters * hwPct) / 100),
+          rawLevelPercent: rawPct,
+          currentLiters:
+            hwPct !== null && validCapacity !== null
+              ? Math.round((validCapacity * hwPct) / 100)
+              : null,
           metricLabel:
             slot.sensorType === 'Ultrasonic'
               ? (hwDist !== null ? `Distance: ${hwDist} cm` : 'Distance: —')
-              : `Pressure: ${(hwPct * 0.0045).toFixed(2)} bar`,
-          status: isDeviceOnline
-            ? (hwPct >= 85 ? 'Full' : hwPct <= 25 ? 'Low' : 'Normal')
-            : 'Stale',
-          isOnline: isDeviceOnline,
+              : hwPct !== null
+                ? `Pressure: ${(hwPct * 0.0045).toFixed(2)} bar`
+                : 'Pressure: —',
+          status: !isRawPctValid
+            ? 'Invalid'
+            : isDeviceOnline
+              ? (hwPct >= 85 ? 'Full' : hwPct <= 25 ? 'Low' : 'Normal')
+              : 'Stale',
+          isOnline: isDeviceOnline && isRawPctValid,
           isStale: !isDeviceOnline,
           dataQuality,
           faultState,
           sensorConnectState,
+          motorStatus: 'UNKNOWN',
           isSimulated: false,
           settings,
           relayControlMode,
