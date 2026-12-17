@@ -90,14 +90,17 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
   late bool _autoPolling;
   late List<Map<String, dynamic>> _slots;
   bool _submitting = false;
+  late String _initialMac;
+  late String _initialTopic;
 
   @override
   void initState() {
     super.initState();
     final e = widget.existing;
-    _macCtrl = TextEditingController(
-        text: (e?['macAddress'] ?? e?['masterAddress'] ?? '').toString());
-    _topicCtrl = TextEditingController(text: (e?['topicDeviceId'] ?? '').toString());
+    _initialMac = (e?['macAddress'] ?? e?['masterAddress'] ?? '').toString().trim();
+    _initialTopic = (e?['topicDeviceId'] ?? '').toString().trim();
+    _macCtrl = TextEditingController(text: _initialMac);
+    _topicCtrl = TextEditingController(text: _initialTopic);
     _nameCtrl = TextEditingController(text: (e?['name'] ?? '').toString());
     _slaveCtrl =
         TextEditingController(text: (e?['slaveAddress'] ?? '1').toString());
@@ -137,14 +140,21 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _submitting = true);
+    final nextMac = _macCtrl.text.trim();
+    final rawTopic = _topicCtrl.text.trim();
+    final effectiveTopic = rawTopic.isEmpty ||
+            (widget.existing != null &&
+                rawTopic == _initialTopic &&
+                _initialTopic == _initialMac &&
+                nextMac != _initialMac)
+        ? nextMac
+        : rawTopic;
     final body = {
       'towerId': widget.towerId,
       'name': _nameCtrl.text.trim(),
       'deviceType': 'Modbus Controller',
-      'macAddress': _macCtrl.text.trim(),
-      'topicDeviceId': _topicCtrl.text.trim().isEmpty
-          ? _macCtrl.text.trim()
-          : _topicCtrl.text.trim(),
+      'macAddress': nextMac,
+      'topicDeviceId': effectiveTopic,
       'slaveAddress': _slaveCtrl.text.trim(),
       'fetchingInterval': int.parse(_intervalCtrl.text.trim()),
       'fetchingIntervalUnit': 'milliseconds',

@@ -300,37 +300,56 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
         // Info bar
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Card(
-            color: simMode
-                ? Colors.teal.withValues(alpha: 0.08)
-                : Colors.amber.withValues(alpha: 0.10),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                children: [
-                  Icon(
-                    simMode ? Icons.water_drop : Icons.info_outline,
-                    size: 18,
-                    color: simMode ? Colors.teal : Colors.amber.shade800,
+          child: Builder(
+            builder: (context) {
+              final hwConnected = _data?['connectionStatus'] == 'Connected' ||
+                  device?['connectionStatus'] == 'Connected';
+              return Card(
+                color: simMode
+                    ? Colors.teal.withValues(alpha: 0.08)
+                    : hwConnected
+                        ? Colors.green.withValues(alpha: 0.08)
+                        : Colors.amber.withValues(alpha: 0.10),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        simMode
+                            ? Icons.water_drop
+                            : hwConnected
+                                ? Icons.sensors
+                                : Icons.info_outline,
+                        size: 18,
+                        color: simMode
+                            ? Colors.teal
+                            : hwConnected
+                                ? Colors.green.shade700
+                                : Colors.amber.shade800,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          simMode
+                              ? 'Simulation ON — $connectedCount/8 tank(s) live (3s).'
+                              : hwConnected
+                                  ? 'Hardware Connected — $connectedCount/8 tank(s) live.'
+                                  : 'Hardware Not Connected — $connectedCount tank(s). Toggle "Live Sim" to preview.',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Refresh',
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh, size: 18),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      simMode
-                          ? 'Simulation ON — $connectedCount/8 tank(s) live (3s).'
-                          : 'Hardware Not Connected — $connectedCount tank(s). Toggle "Live Sim" to preview.',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Refresh',
-                    onPressed: _load,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ),
 

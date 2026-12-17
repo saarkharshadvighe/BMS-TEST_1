@@ -227,14 +227,26 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
     }
   }
 
+  Future<void> _waitForConnectionState({required bool targetConnected}) async {
+    for (int i = 0; i < 12; i++) {
+      await _loadLogs();
+      if (!mounted) return;
+      if (_connected == targetConnected) return;
+      if (targetConnected && _mqttError != null && _mqttError!.isNotEmpty) return;
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+
   Future<void> _toggleConnection() async {
+    final connecting = !_connected;
     setState(() => _togglingConn = true);
     try {
       final api = context.read<AuthProvider>().api;
       await api.post(
-          _connected ? '/communication/disconnect' : '/communication/connect',
+          connecting ? '/communication/connect' : '/communication/disconnect',
           {});
-      await _loadLogs();
+      await _waitForConnectionState(targetConnected: connecting);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -267,6 +279,7 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
         'rawModbusDiagEnabled': _rawModbusDiagEnabled,
         'rawModbusTopicFilter': _rawFilterCtrl.text.trim(),
       });
+      await _waitForConnectionState(targetConnected: true);
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(

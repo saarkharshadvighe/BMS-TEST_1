@@ -267,7 +267,7 @@ export class CommunicationService
   private readonly instanceClientId = `SAARK_PLATFORM_${hostname().replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'HOST'}_${process.pid}_${randomBytes(2).toString('hex')}`;
   private static activeEngine: CommunicationService | null = null;
 
-  private readonly pollTimeoutMs = Number(process.env.POLL_TIMEOUT_MS || 2500);
+  private readonly pollTimeoutMs = Number(process.env.POLL_TIMEOUT_MS || 6000);
   private readonly writeTimeoutMs = Number(process.env.WRITE_TIMEOUT_MS || 5000);
   private readonly writeQueueCap = Number(process.env.WRITE_QUEUE_CAP || 16);
   private readonly maxWriteBurst = Number(process.env.MAX_WRITE_BURST || 4);

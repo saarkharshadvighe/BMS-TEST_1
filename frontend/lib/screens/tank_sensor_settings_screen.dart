@@ -26,6 +26,7 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   late String _sensorType;
   late Map<String, dynamic> _liveSettings;
   bool _saving = false;
+  bool _hardwareOnline = false;
 
   late final TextEditingController _tankHeightCtrl;
   late final TextEditingController _lowerLevelCtrl;
@@ -57,6 +58,9 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
     _relayMode = (initial['relayControlMode'] as num?)?.toInt() ?? 0;
     _sensorTypeCode = (initial['sensorTypeCode'] as num?)?.toInt() ??
         _codeFromType(_sensorType);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refresh();
+    });
   }
 
   @override
@@ -115,13 +119,28 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   Future<void> _refresh() async {
     try {
       final api = context.read<AuthProvider>().api;
+      if (!widget.simulationMode) {
+        final baseReg = 251 + (_slotNumber - 1) * 10;
+        try {
+          await api.post('/communication/modbus-command', {
+            'deviceId': widget.deviceId,
+            'fc': 3,
+            'address': baseReg,
+            'qtyOrValue': 7,
+          });
+        } catch (_) {}
+      }
       final res = await api.get('/devices/${widget.deviceId}/tanks');
+      final isOnline = res['connectionStatus']?.toString() == 'Connected';
       final tanks = List<Map<String, dynamic>>.from(
           (res['tanks'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)));
       final found = tanks.cast<Map<String, dynamic>?>().firstWhere(
             (t) => (t?['slotNumber'] as num?)?.toInt() == _slotNumber,
             orElse: () => null,
           );
+      if (mounted) {
+        setState(() => _hardwareOnline = isOnline);
+      }
       if (found != null && found['settings'] is Map && mounted) {
         final s = Map<String, dynamic>.from(found['settings'] as Map);
         setState(() {
@@ -163,17 +182,38 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
         }
         _saving = false;
       });
+      final writeResults = (updatedSlot is Map && updatedSlot['writeResults'] is List)
+          ? (updatedSlot['writeResults'] as List)
+          : const [];
+      String msg = '$label saved';
+      if (writeResults.isNotEmpty) {
+        final first = writeResults.first;
+        final wr = first is Map ? first['writeResult'] : null;
+        if (wr is Map) {
+          final status = wr['status']?.toString() ?? '';
+          final verified = wr['verified'] == true;
+          final obs = wr['observedValue'];
+          if (verified) {
+            msg = '$label updated on hardware (verified: $obs)';
+          } else if (status.isNotEmpty) {
+            msg = '$label write status: $status${obs != null ? ' (observed: $obs)' : ''}';
+          }
+        }
+      }
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('$label saved'),
-          duration: const Duration(seconds: 2),
+          content: Text(msg),
+          duration: const Duration(seconds: 3),
         ),
       );
+      await _refresh();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _saving = false);
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -261,12 +301,16 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                     decoration: BoxDecoration(
                       color: widget.simulationMode
                           ? Colors.teal.withValues(alpha: 0.14)
-                          : Colors.red.withValues(alpha: 0.10),
+                          : _hardwareOnline
+                              ? Colors.green.withValues(alpha: 0.12)
+                              : Colors.red.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(
                         color: widget.simulationMode
                             ? Colors.teal.withValues(alpha: 0.4)
-                            : Colors.red.withValues(alpha: 0.35),
+                            : _hardwareOnline
+                                ? Colors.green.withValues(alpha: 0.4)
+                                : Colors.red.withValues(alpha: 0.35),
                       ),
                     ),
                     child: Row(
@@ -275,18 +319,27 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                         Icon(
                           Icons.circle,
                           size: 8,
-                          color:
-                              widget.simulationMode ? Colors.teal : Colors.red,
+                          color: widget.simulationMode
+                              ? Colors.teal
+                              : _hardwareOnline
+                                  ? Colors.green
+                                  : Colors.red,
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          widget.simulationMode ? 'Simulated' : 'Offline',
+                          widget.simulationMode
+                              ? 'Simulated'
+                              : _hardwareOnline
+                                  ? 'Live'
+                                  : 'Offline',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: widget.simulationMode
                                 ? Colors.teal
-                                : Colors.red.shade700,
+                                : _hardwareOnline
+                                    ? Colors.green.shade700
+                                    : Colors.red.shade700,
                           ),
                         ),
                       ],

@@ -598,13 +598,38 @@ export class DevicesService {
       .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
     const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
-    const regs = this.ensureRegisterBank(snap?.registers ?? dev.holdingRegisters, slots);
+    const rawRegs = Array.isArray(snap?.registers)
+      ? snap.registers
+      : Array.isArray(dev.holdingRegisters)
+        ? dev.holdingRegisters
+        : [];
+    const regs = this.ensureRegisterBank(rawRegs, slots);
 
     const tanks = connectedSlots.map((slot) => {
       const idx = slot.slotNumber - 1;
       const liveBase = 151 + idx * 10;
       const setBase = 251 + idx * 10;
-      const settings = slot.settings ?? this.defaultSlotSettings(slot.sensorType);
+      const baseSettings = slot.settings ?? this.defaultSlotSettings(slot.sensorType);
+      const hasLiveSettings =
+        !comm.simulationMode &&
+        comm.hardwareConnected &&
+        (snap?.validity?.[setBase] === 'observed' ||
+          snap?.validity?.[setBase] === 'persisted');
+      const liveNum = (offset: number, fallback: number) => {
+        const n = Number(rawRegs[setBase + offset]);
+        return Number.isFinite(n) ? Math.trunc(n) : fallback;
+      };
+      const settings: TankSensorSettings = hasLiveSettings
+        ? {
+            tankHeightCm: liveNum(0, baseSettings.tankHeightCm),
+            lowerLevel: liveNum(1, baseSettings.lowerLevel),
+            upperLevel: liveNum(2, baseSettings.upperLevel),
+            sensorToTankHeightCm: liveNum(3, baseSettings.sensorToTankHeightCm),
+            relayControlMode: liveNum(4, baseSettings.relayControlMode),
+            sensorTypeCode: liveNum(5, baseSettings.sensorTypeCode),
+            sensorMaxLimitCm: liveNum(6, baseSettings.sensorMaxLimitCm),
+          }
+        : baseSettings;
       const relayControlMode = settings.relayControlMode ?? 0;
       const relayCmd = regs[liveBase + 6] !== 0 ? 1 : 0;
 
@@ -766,6 +791,43 @@ export class DevicesService {
     const target = slots.find((s) => s.slotNumber === slotNumber);
     if (!target) throw new NotFoundException('Slot not found');
 
+    const comm = this.communicationService?.getStatusSummary?.();
+    if (comm?.hardwareConnected && !comm?.simulationMode) {
+      const setBase = 251 + (slotNumber - 1) * 10;
+      const fieldOffsets: Array<[keyof TankSensorSettings, number]> = [
+        ['tankHeightCm', 0],
+        ['lowerLevel', 1],
+        ['upperLevel', 2],
+        ['sensorToTankHeightCm', 3],
+        ['relayControlMode', 4],
+        ['sensorTypeCode', 5],
+        ['sensorMaxLimitCm', 6],
+      ];
+      const writeResults: any[] = [];
+      for (const [key, offset] of fieldOffsets) {
+        if (dto[key] !== undefined && dto[key] !== null) {
+          const res = await this.updateRegisterValue(
+            user,
+            id,
+            setBase + offset,
+            dto[key],
+          );
+          writeResults.push({
+            field: key,
+            address: setBase + offset,
+            writeResult: res?.writeResult,
+          });
+        }
+      }
+      const refreshed = await this.repo.findOne({
+        where: { id, deletedAt: IsNull() },
+      });
+      const refreshedSlots = this.normalizeSensorSlots(refreshed?.sensorSlots);
+      const refreshedTarget =
+        refreshedSlots.find((s) => s.slotNumber === slotNumber) ?? target;
+      return { ...refreshedTarget, writeResults };
+    }
+
     const codeToType: Record<number, SensorType | null> = {
       0: null,
       1: 'Ultrasonic',
@@ -819,7 +881,24 @@ export class DevicesService {
     const comm = this.communicationService.getStatusSummary();
     const slots = this.normalizeSensorSlots(dev.sensorSlots);
     const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
-    const regs = this.ensureRegisterBank(snap?.registers ?? dev.holdingRegisters, slots);
+    const rawRegs = Array.isArray(snap?.registers)
+      ? snap.registers
+      : Array.isArray(dev.holdingRegisters)
+        ? dev.holdingRegisters
+        : [];
+    const regs = this.ensureRegisterBank(rawRegs, slots);
+    if (!comm.simulationMode && snap?.validity) {
+      for (let slotIdx = 0; slotIdx < 8; slotIdx++) {
+        const setBase = 251 + slotIdx * 10;
+        for (let off = 0; off < 7; off++) {
+          const v = snap.validity[setBase + off];
+          if (v === 'observed' || v === 'persisted') {
+            const n = Number(rawRegs[setBase + off]);
+            if (Number.isFinite(n)) regs[setBase + off] = Math.trunc(n);
+          }
+        }
+      }
+    }
 
     if (comm.simulationMode) {
       const simStored = this.simulatedRegistersByDevice.get(id);

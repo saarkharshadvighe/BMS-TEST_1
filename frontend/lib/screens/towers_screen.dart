@@ -215,6 +215,53 @@ class _TowersScreenState extends State<TowersScreen> {
       _load();
     } catch (e) {
       if (!mounted) return;
+      final msg = e.toString();
+      if (msg.contains('resident(s)') ||
+          msg.contains('flat(s)') ||
+          msg.contains('device(s)') ||
+          msg.contains('409')) {
+        final forceConfirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Force delete ${t['name']}?'),
+            content: Text(
+              '$msg\n\nDo you still want to force-delete this tower?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Force Delete'),
+              ),
+            ],
+          ),
+        );
+        if (forceConfirmed == true && mounted) {
+          try {
+            await context
+                .read<AuthProvider>()
+                .api
+                .delete('/towers/${t['id']}?force=true');
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Tower "${t['name']}" force-deleted')),
+            );
+            _load();
+            return;
+          } catch (fe) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Cannot force-delete tower: $fe')),
+            );
+            return;
+          }
+        }
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Cannot delete tower: $e')),
       );
