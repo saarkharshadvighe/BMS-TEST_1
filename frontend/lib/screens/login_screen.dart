@@ -54,7 +54,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final auth = context.watch<AuthProvider>();
     const navy = Color(0xFF0B202D);
     const teal = Color(0xFF0D9488);
     final wide = MediaQuery.of(context).size.width > 820;

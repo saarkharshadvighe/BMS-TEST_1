@@ -97,6 +97,7 @@ export class WriteCommandService {
   private readonly deviceCommandIds = new Map<string, string[]>();
   private readonly idempotencyMap = new Map<string, { commandId: string; expiresAtMs: number }>();
   private readonly persistQueues = new Map<string, Promise<void>>();
+  private readonly lastPersistErrors = new Map<string, string>();
   private readonly idempotencyTtlMs = 60000;
 
   private readonly queueWaitSamples: number[] = [];
@@ -155,12 +156,15 @@ export class WriteCommandService {
         for (let attempt = 0; attempt < 3; attempt += 1) {
           try {
             await repo.save(snapshot);
+            this.lastPersistErrors.delete(commandId);
             return;
           } catch (err: any) {
-            if (String(err?.message || '').includes('SQLITE_BUSY') && attempt < 2) {
+            const msg = String(err?.message || 'Persist failed');
+            if (msg.includes('SQLITE_BUSY') && attempt < 2) {
               await new Promise((r) => setTimeout(r, 15 * (attempt + 1)));
               continue;
             }
+            this.lastPersistErrors.set(commandId, msg);
             return;
           }
         }
@@ -176,6 +180,21 @@ export class WriteCommandService {
 
   async flushPersistence(): Promise<void> {
     await Promise.all(Array.from(this.persistQueues.values()));
+  }
+
+  async ensurePreDispatchPersisted(commandId: string): Promise<boolean> {
+    const repo = this.cmdRepo;
+    if (!repo || typeof repo.save !== 'function') {
+      return true;
+    }
+    const pending = this.persistQueues.get(commandId);
+    if (pending) {
+      await pending;
+    }
+    if (this.lastPersistErrors.has(commandId)) {
+      return false;
+    }
+    return true;
   }
 
   async hydrateFromDatabase(): Promise<{ restored: number; interrupted: number }> {

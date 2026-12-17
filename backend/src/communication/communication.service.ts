@@ -2682,6 +2682,15 @@ export class CommunicationService
               return;
             }
           }
+          const durableOk = await this.writeCommands.ensurePreDispatchPersisted(cmd.commandId);
+          if (!durableOk) {
+            this.metrics.writesCancelled += 1;
+            this.writeCommands.transition(cmd.commandId, 'CANCELLED', 'Command audit durability failed before dispatch', {
+              failureReason: 'Write cancelled before dispatch: audit durability unavailable',
+            });
+            finishReject(new Error('Write cancelled before dispatch: audit durability unavailable'));
+            return;
+          }
           const slaveId = Number(dev.slaveAddress) || 1;
           const wireAddr = toModbusWireAddress(address, this.wireMode);
           const frame = buildModbusRtuWriteSingleBytes(slaveId, wireAddr, value);

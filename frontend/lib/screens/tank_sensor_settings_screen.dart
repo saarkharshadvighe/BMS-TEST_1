@@ -36,26 +36,33 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   late final TextEditingController _sensorMaxLimitCtrl;
   int _relayMode = 0;
   int _sensorTypeCode = 0;
+  String _commandStage = 'IDLE';
+  String? _commandDetail;
 
   @override
   void initState() {
     super.initState();
     _slotNumber = (widget.tank['slotNumber'] as num?)?.toInt() ?? 1;
     _sensorType = (widget.tank['sensorType'] ?? 'Ultrasonic').toString();
-    final initial = Map<String, dynamic>.from(
-        (widget.tank['settings'] as Map?) ?? _defaultSettings());
+    final initial = widget.tank['settings'] is Map
+        ? Map<String, dynamic>.from(widget.tank['settings'] as Map)
+        : <String, dynamic>{};
     _liveSettings = initial;
 
-    _tankHeightCtrl =
-        TextEditingController(text: '${initial['tankHeightCm'] ?? 300}');
-    _lowerLevelCtrl =
-        TextEditingController(text: '${initial['lowerLevel'] ?? 50}');
-    _upperLevelCtrl =
-        TextEditingController(text: '${initial['upperLevel'] ?? 90}');
-    _sensorToTankCtrl =
-        TextEditingController(text: '${initial['sensorToTankHeightCm'] ?? 20}');
-    _sensorMaxLimitCtrl =
-        TextEditingController(text: '${initial['sensorMaxLimitCm'] ?? 500}');
+    _tankHeightCtrl = TextEditingController(
+        text: initial['tankHeightCm'] != null ? '${initial['tankHeightCm']}' : '');
+    _lowerLevelCtrl = TextEditingController(
+        text: initial['lowerLevel'] != null ? '${initial['lowerLevel']}' : '');
+    _upperLevelCtrl = TextEditingController(
+        text: initial['upperLevel'] != null ? '${initial['upperLevel']}' : '');
+    _sensorToTankCtrl = TextEditingController(
+        text: initial['sensorToTankHeightCm'] != null
+            ? '${initial['sensorToTankHeightCm']}'
+            : '');
+    _sensorMaxLimitCtrl = TextEditingController(
+        text: initial['sensorMaxLimitCm'] != null
+            ? '${initial['sensorMaxLimitCm']}'
+            : '');
     _relayMode = (initial['relayControlMode'] as num?)?.toInt() ?? 0;
     _sensorTypeCode = (initial['sensorTypeCode'] as num?)?.toInt() ??
         _codeFromType(_sensorType);
@@ -147,15 +154,32 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
         final s = Map<String, dynamic>.from(found['settings'] as Map);
         setState(() {
           _liveSettings = s;
-          _tankHeightCtrl.text = '${s['tankHeightCm'] ?? 300}';
-          _lowerLevelCtrl.text = '${s['lowerLevel'] ?? 50}';
-          _upperLevelCtrl.text = '${s['upperLevel'] ?? 90}';
-          _sensorToTankCtrl.text = '${s['sensorToTankHeightCm'] ?? 20}';
-          _sensorMaxLimitCtrl.text = '${s['sensorMaxLimitCm'] ?? 500}';
+          _tankHeightCtrl.text =
+              s['tankHeightCm'] != null ? '${s['tankHeightCm']}' : '';
+          _lowerLevelCtrl.text =
+              s['lowerLevel'] != null ? '${s['lowerLevel']}' : '';
+          _upperLevelCtrl.text =
+              s['upperLevel'] != null ? '${s['upperLevel']}' : '';
+          _sensorToTankCtrl.text = s['sensorToTankHeightCm'] != null
+              ? '${s['sensorToTankHeightCm']}'
+              : '';
+          _sensorMaxLimitCtrl.text =
+              s['sensorMaxLimitCm'] != null ? '${s['sensorMaxLimitCm']}' : '';
           _relayMode = (s['relayControlMode'] as num?)?.toInt() ?? 0;
           _sensorTypeCode = (s['sensorTypeCode'] as num?)?.toInt() ?? 0;
         });
       }
+      // Recover recent durable command status after navigation/reconnect/restart
+      try {
+        final cmds = await api.get('/devices/${widget.deviceId}/commands');
+        if (cmds is List && cmds.isNotEmpty && mounted) {
+          final latest = Map<String, dynamic>.from(cmds.first as Map);
+          setState(() {
+            _commandStage = (latest['state'] ?? 'IDLE').toString();
+            _commandDetail = latest['failureReason']?.toString();
+          });
+        }
+      } catch (_) {}
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -165,12 +189,20 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
 
   Future<void> _saveField(Map<String, dynamic> patch, String label) async {
     if (_saving) return;
-    setState(() => _saving = true);
+    setState(() {
+      _saving = true;
+      _commandStage = 'QUEUED';
+      _commandDetail = 'Submitting $label...';
+    });
     try {
       final api = context.read<AuthProvider>().api;
       final updatedSlot = await api.patch(
         '/devices/${widget.deviceId}/slots/$_slotNumber/settings',
-        patch,
+        {
+          ...patch,
+          'idempotencyKey':
+              'ui-${widget.deviceId}-$_slotNumber-${DateTime.now().microsecondsSinceEpoch}',
+        },
       );
       if (!mounted) return;
       setState(() {
@@ -196,6 +228,14 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
           wr ?? const {},
           address: first is Map ? (first['address'] as num?)?.toInt() : null,
         );
+        if (mounted) {
+          setState(() {
+            _commandStage = batchStatus == 'PARTIAL_SUCCESS'
+                ? 'PARTIAL_SUCCESS'
+                : summary.lifecycleStage.toUpperCase();
+            _commandDetail = summary.message;
+          });
+        }
         final prefix =
             batchStatus == 'PARTIAL_SUCCESS' ? 'Partial success: ' : '';
         if (!mounted) return;
@@ -308,6 +348,16 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (_commandStage != 'IDLE')
+                    Chip(
+                      label: Text(
+                        _commandDetail != null
+                            ? '$_commandStage: $_commandDetail'
+                            : _commandStage,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
