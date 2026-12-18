@@ -3311,6 +3311,12 @@ export class CommunicationService
 
           // Mandatory FC03 read-back verification preserved across all write paths
           this.writeCommands.transition(cmd.commandId, 'VERIFYING');
+          const settleMs = Number(
+            process.env.WRITE_VERIFY_SETTLE_MS ?? (process.env.NODE_ENV === 'test' ? 0 : 250),
+          );
+          if (ackOutcome === 'acked' && Number.isFinite(settleMs) && settleMs > 0) {
+            await new Promise<void>((r) => setTimeout(r, settleMs));
+          }
           let observedValue: number | null = null;
           let readErr: string | null = null;
           try {
