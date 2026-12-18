@@ -385,42 +385,46 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                       .where((d) => d['towerId'] == tower['id'])
                                       .map((d) => Map<String, dynamic>.from(d))
                                       .toList();
-                                  final totalTanks = towerDevices.fold<int>(
-                                    0,
-                                    (sum, d) =>
-                                        sum + _connectedSlotsOf(d).length,
-                                  );
+                                    final totalTanks = towerDevices.fold<int>(
+                                      0,
+                                      (sum, d) =>
+                                          sum + _connectedSlotsOf(d).length,
+                                    );
+                                    final connectedCount = towerDevices
+                                        .where((d) =>
+                                            d['connectionStatus'] ==
+                                            'Connected')
+                                        .length;
+                                    final allConnected =
+                                        towerDevices.isNotEmpty &&
+                                            connectedCount ==
+                                                towerDevices.length;
+                                    final anyConnected = connectedCount > 0;
 
-                                  return Card(
-                                    elevation: 2,
-                                    clipBehavior: Clip.antiAlias,
-                                    child: InkWell(
-                                      onTap: () =>
-                                          setState(() => _activeTower = tower),
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(16),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                CircleAvatar(
-                                                  backgroundColor:
-                                                      Theme.of(context)
-                                                          .colorScheme
-                                                          .primary
-                                                          .withValues(
-                                                              alpha: 0.12),
-                                                  child: Icon(
-                                                    Icons.domain,
-                                                    color: Theme.of(context)
-                                                        .colorScheme
-                                                        .primary,
+                                    return Card(
+                                      elevation: 2,
+                                      clipBehavior: Clip.antiAlias,
+                                      child: InkWell(
+                                        onTap: () =>
+                                            setState(() => _activeTower = tower),
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(16),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  _StatusLightAvatar(
+                                                    icon: Icons.domain,
+                                                    hasDevices:
+                                                        towerDevices.isNotEmpty,
+                                                    isConnected: allConnected,
+                                                    isPartial: !allConnected &&
+                                                        anyConnected,
                                                   ),
-                                                ),
                                                 const SizedBox(width: 10),
                                                 Expanded(
                                                   child: Column(
@@ -595,10 +599,12 @@ class _DevicesScreenState extends State<DevicesScreen> {
                             children: [
                               Row(
                                 children: [
-                                  const CircleAvatar(
-                                    backgroundColor: Color(0xFF0D9488),
-                                    child: Icon(Icons.developer_board,
-                                        color: Colors.white),
+                                  _StatusLightAvatar(
+                                    icon: Icons.developer_board,
+                                    hasDevices: true,
+                                    isConnected: d['connectionStatus'] ==
+                                        'Connected',
+                                    isPartial: false,
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -693,6 +699,114 @@ class _DevicesScreenState extends State<DevicesScreen> {
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _StatusLightAvatar extends StatefulWidget {
+  final IconData icon;
+  final bool hasDevices;
+  final bool isConnected;
+  final bool isPartial;
+
+  const _StatusLightAvatar({
+    required this.icon,
+    required this.hasDevices,
+    required this.isConnected,
+    required this.isPartial,
+  });
+
+  @override
+  State<_StatusLightAvatar> createState() => _StatusLightAvatarState();
+}
+
+class _StatusLightAvatarState extends State<_StatusLightAvatar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    if (widget.isConnected || widget.isPartial) {
+      _ctrl.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _StatusLightAvatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final shouldBlink = widget.isConnected || widget.isPartial;
+    if (shouldBlink && !_ctrl.isAnimating) {
+      _ctrl.repeat(reverse: true);
+    } else if (!shouldBlink && _ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.hasDevices) {
+      return CircleAvatar(
+        backgroundColor: Colors.grey.shade200,
+        child: Icon(widget.icon, color: Colors.grey.shade600),
+      );
+    }
+
+    final Color baseColor = widget.isConnected
+        ? const Color(0xFF16A34A)
+        : widget.isPartial
+            ? const Color(0xFFD97706)
+            : const Color(0xFFDC2626);
+
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        final blink = (widget.isConnected || widget.isPartial)
+            ? (0.35 + 0.65 * _ctrl.value)
+            : 1.0;
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            CircleAvatar(
+              backgroundColor: baseColor.withValues(alpha: 0.14),
+              child: Icon(widget.icon, color: baseColor),
+            ),
+            Positioned(
+              right: -1,
+              bottom: -1,
+              child: Container(
+                width: 13,
+                height: 13,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: baseColor.withValues(alpha: blink),
+                  border: Border.all(color: Colors.white, width: 2),
+                  boxShadow: (widget.isConnected || widget.isPartial)
+                      ? [
+                          BoxShadow(
+                            color: baseColor.withValues(alpha: 0.55 * blink),
+                            blurRadius: 6,
+                            spreadRadius: 1,
+                          ),
+                        ]
+                      : null,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }
