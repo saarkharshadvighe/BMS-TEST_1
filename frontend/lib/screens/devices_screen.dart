@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../services/realtime_service.dart';
 import '../widgets/modbus_controller_dialog.dart';
 import '../widgets/status_badge.dart';
 import 'controller_tank_dashboard.dart';
@@ -23,15 +25,43 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Map<String, dynamic>? _activeTower;
   Map<String, dynamic>? _activeController;
   Map<String, dynamic>? _debugController;
+  Timer? _refreshTimer;
+  StreamSubscription<String>? _wsSub;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _wsSub = RealtimeService.instance.onDeviceUpdate.listen((devId) {
+      if (!mounted) return;
+      final st = RealtimeService.instance.getDeviceState(devId);
+      if (st == null) return;
+      final idx = _devices.indexWhere((d) => d is Map && d['id'] == devId);
+      if (idx != -1 && _devices[idx]['connectionStatus'] != st.connectionStatus) {
+        setState(() {
+          _devices[idx] = {
+            ...Map<String, dynamic>.from(_devices[idx] as Map),
+            'connectionStatus': st.connectionStatus,
+          };
+        });
+      }
+    });
+    _refreshTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted && _activeController == null && _debugController == null) {
+        _load(silent: true);
+      }
+    });
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    _wsSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) setState(() => _loading = true);
     try {
       final api = context.read<AuthProvider>().api;
       final results = await Future.wait([
@@ -45,8 +75,10 @@ class _DevicesScreenState extends State<DevicesScreen> {
         _towers = List<dynamic>.from(results[1]);
         _devices = List<dynamic>.from(results[2]);
       });
+    } catch (_) {
+      // Keep existing state on silent background refresh error
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!silent && mounted) setState(() => _loading = false);
     }
   }
 
@@ -514,6 +546,11 @@ class _DevicesScreenState extends State<DevicesScreen> {
                           style: Theme.of(context).textTheme.bodySmall),
                   ],
                 ),
+              ),
+              IconButton(
+                tooltip: 'Refresh',
+                icon: const Icon(Icons.refresh),
+                onPressed: () => _load(),
               ),
             ],
           ),

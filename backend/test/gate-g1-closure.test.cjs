@@ -487,3 +487,197 @@ test('G1-09: 4 Masters x 5 Slaves (20 devices) with 2.3s and 4.5s delayed fixtur
     if (prevPoll === undefined) delete process.env.POLL_TIMEOUT_MS; else process.env.POLL_TIMEOUT_MS = prevPoll;
   }
 });
+
+test('Plain MODBUS/REQ & MODBUS/RES topic format (Slave 05, 150..249) + 0xFF fast no-response', async () => {
+  const prevFmt = process.env.MODBUS_TOPIC_FORMAT;
+  const prevPoll = process.env.POLL_TIMEOUT_MS;
+  process.env.MODBUS_TOPIC_FORMAT = 'plain';
+  process.env.POLL_TIMEOUT_MS = '3000';
+
+  const { computeModbusCrc16 } = require('../dist/communication/modbus-raw');
+  const broker = new MockMqttBroker();
+  const seenTopics = [];
+  let sendFf = false;
+
+  // Hook MockMqttBroker publish so plain SE-2026120105/MODBUS/REQ is answered on SE-2026120105/MODBUS/RES
+  const origCreateClient = broker.createClient.bind(broker);
+  const hookedFactory = () => {
+    const c = origCreateClient();
+    const origPub = c.publish.bind(c);
+    c.publish = (topic, payload, opts, cb) => {
+      seenTopics.push(topic);
+      if (topic === 'SE-2026120105/MODBUS/REQ') {
+        const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+        setTimeout(() => {
+          if (sendFf) {
+            c.emit('message', 'SE-2026120105/MODBUS/RES', Buffer.from([0xff]));
+            return;
+          }
+          const qty = buf.readUInt16BE(4);
+          const dataBytes = Buffer.alloc(qty * 2);
+          dataBytes.writeUInt16BE(123, 0);
+          dataBytes.writeUInt16BE(75, 12); // offset 6 -> reg 156
+          const hdr = Buffer.from([buf[0], buf[1], qty * 2]);
+          const body = Buffer.concat([hdr, dataBytes]);
+          const crc = computeModbusCrc16(body);
+          const frame = Buffer.concat([body, Buffer.from([crc & 0xff, (crc >> 8) & 0xff])]);
+          c.emit('message', 'SE-2026120105/MODBUS/RES', frame);
+        }, 15);
+        if (cb) cb(null);
+        return c;
+      }
+      return origPub(topic, payload, opts, cb);
+    };
+    return c;
+  };
+
+  const dev = {
+    id: 'dev-plain-5',
+    towerId: 't1',
+    name: 'Plain Slave 05',
+    topicDeviceId: 'SE-2026120105',
+    macAddress: 'SE-2026120105',
+    slaveAddress: '5',
+    fetchingInterval: 2000,
+    dataAddress: '150',
+    registerCount: 100,
+    baudrate: 9600,
+    dataBits: 8,
+    parity: 0,
+    stopBits: 1,
+    autoPolling: false,
+    isEnabled: true,
+    connectionStatus: 'Not Connected',
+    holdingRegisters: new Array(1000).fill(0),
+    configGeneration: 1,
+    persistenceRevision: 0,
+  };
+  const settings = { id: 's1', mqttHost: '127.0.0.1', mqttPort: 1884, keepAliveSeconds: 60, pollingIntervalSeconds: 2, autoReconnect: false };
+  const comm = new CommunicationService(
+    { find: async () => [settings], findOne: async () => settings, create: (x) => x, save: async (x) => x },
+    { find: async () => [dev], findOne: async () => dev, update: async () => ({ affected: 1 }), save: async (x) => x },
+  );
+
+  try {
+    await comm.connect(hookedFactory);
+    while (!comm.isGatewaySubscriptionReady('SE-2026120105')) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+
+    const vals = await comm.readRegisters(dev, 150, 100, { queueIfBusy: true });
+    assert.equal(vals.length, 100);
+    assert.equal(vals[0], 123);
+    assert.equal(vals[6], 75);
+    assert.ok(seenTopics.includes('SE-2026120105/MODBUS/REQ'));
+
+    // 0xFF should fail fast (< 500ms) instead of waiting full 3000ms timeout
+    sendFf = true;
+    const t0 = Date.now();
+    await assert.rejects(() => comm.readRegisters(dev, 150, 100, { queueIfBusy: true }));
+    const elapsed = Date.now() - t0;
+    assert.ok(elapsed < 500, `0xFF did not fast-fail: ${elapsed}ms`);
+  } finally {
+    await comm.onModuleDestroy();
+    if (prevFmt === undefined) delete process.env.MODBUS_TOPIC_FORMAT; else process.env.MODBUS_TOPIC_FORMAT = prevFmt;
+    if (prevPoll === undefined) delete process.env.POLL_TIMEOUT_MS; else process.env.POLL_TIMEOUT_MS = prevPoll;
+  }
+});
+
+test('Custom register add/rename/read/write (reg 403 int16) preserves hard-blocks (157)', async () => {
+  const opts = buildSqliteTypeOrmOptions([
+    Distributor, Organisation, Society, Tower, Device,
+    User, UserRoleAssignment, BrokerSettings, ResidentMembership,
+  ]);
+  const ds = new DataSource({ ...opts, database: ':memory:', synchronize: true });
+  await ds.initialize();
+
+  const dist = await ds.getRepository(Distributor).save({ name: 'D', ownerName: 'O', code: 'DCUST' });
+  const org = await ds.getRepository(Organisation).save({ name: 'O', ownerName: 'O', distributorId: dist.id });
+  const soc = await ds.getRepository(Society).save({ name: 'S', distributorId: dist.id, organisationId: org.id });
+  const tower = await ds.getRepository(Tower).save({ name: 'T', societyId: soc.id });
+  await ds.getRepository(BrokerSettings).save({
+    mqttHost: '127.0.0.1', mqttPort: 1884, keepAliveSeconds: 60, rootTopic: '',
+    wireAddressingMode: 'zero-based', rawModbusDiagEnabled: false, rawModbusTopicFilter: '', clientId: 'SAARK_CUST',
+  });
+
+  const devRepo = ds.getRepository(Device);
+  const dev = await devRepo.save({
+    towerId: tower.id, name: 'Custom Dev', topicDeviceId: 'GW_CUST', slaveAddress: '5',
+    fetchingInterval: 5000, dataAddress: '150', registerCount: 100, baudrate: 9600,
+    dataBits: 8, parity: 0, stopBits: 1, autoPolling: false, isEnabled: true,
+    connectionStatus: 'Not Connected', holdingRegisters: new Array(1000).fill(0),
+  });
+
+  const userRepo = ds.getRepository(User);
+  const assignRepo = ds.getRepository(UserRoleAssignment);
+  const uSuper = await userRepo.save({ username: 'cust_sa', email: 'csa@saark.test', passwordHash: 'x', fullName: 'SA', isEnabled: true });
+  const aSuper = await assignRepo.save({ userId: uSuper.id, role: RoleName.SUPER_ADMIN, isEnabled: true });
+  const uSoc = await userRepo.save({ username: 'cust_soc', email: 'csoc@saark.test', passwordHash: 'x', fullName: 'SOC', isEnabled: true });
+  const aSoc = await assignRepo.save({ userId: uSoc.id, role: RoleName.SOCIETY_ADMIN, distributorId: dist.id, organisationId: org.id, societyId: soc.id, isEnabled: true });
+
+  const authSuper = {
+    userId: uSuper.id, username: uSuper.username, email: uSuper.email, fullName: uSuper.fullName,
+    workspace: { portal: 'platform_admin', assignmentId: aSuper.id },
+    activeAssignment: { id: aSuper.id, role: RoleName.SUPER_ADMIN },
+    assignments: [{ id: aSuper.id, role: RoleName.SUPER_ADMIN }],
+  };
+  const authSoc = {
+    userId: uSoc.id, username: uSoc.username, email: uSoc.email, fullName: uSoc.fullName,
+    workspace: { portal: 'society_head', assignmentId: aSoc.id },
+    activeAssignment: { id: aSoc.id, role: RoleName.SOCIETY_ADMIN, distributorId: dist.id, organisationId: org.id, societyId: soc.id },
+    assignments: [{ id: aSoc.id, role: RoleName.SOCIETY_ADMIN, distributorId: dist.id, organisationId: org.id, societyId: soc.id }],
+  };
+
+  const broker = new MockMqttBroker();
+  const s5 = broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'GW_CUST', slaveId: 5, delayMs: 10 }));
+  s5.registers[403] = 42;
+
+  const comm = new CommunicationService(ds.getRepository(BrokerSettings), devRepo, ds);
+  const devicesService = new DevicesService(
+    devRepo, ds.getRepository(Tower), ds.getRepository(Society),
+    ds.getRepository(Organisation), ds.getRepository(Distributor),
+    ds, { log: async () => {} }, comm,
+  );
+
+  try {
+    await comm.connect(() => broker.createClient());
+    while (!comm.isGatewaySubscriptionReady('GW_CUST')) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+
+    // 1. Non-SUPER_ADMIN cannot mark 403 as rw
+    await assert.rejects(
+      () => devicesService.updateCustomRegisterBank(authSoc, dev.id, [
+        { address: 403, name: 'LORA_MODE', group: 'Custom', access: 'rw', dataType: 'int16' },
+      ]),
+      /SUPER_ADMIN/i,
+    );
+
+    // 2. Hard-blocked 157 still rejected even for SUPER_ADMIN
+    await assert.rejects(
+      () => devicesService.updateCustomRegisterBank(authSuper, dev.id, [
+        { address: 157, name: 'RELAY_HACK', group: 'Custom', access: 'rw' },
+      ]),
+      /unverified|read-only/i,
+    );
+
+    // 3. SUPER_ADMIN adds reg 403 (rw, int16) and renames reg 156
+    const bankRes = await devicesService.updateCustomRegisterBank(authSuper, dev.id, [
+      { address: 403, name: 'LORA_MODE_CUSTOM', group: 'Custom', access: 'rw', dataType: 'int16' },
+      { address: 156, name: 'MY_TANK_LEVEL_PCT', group: 'Sensor 1–8 Live', unit: '%', access: 'ro' },
+    ]);
+    assert.equal(bankRes.customRegisterBank.length, 2);
+
+    // 4. Read reg 403 from hardware
+    const readRes = await devicesService.readRegistersLive(authSuper, dev.id, 403, 1);
+    assert.equal(readRes.registers[0], 42);
+
+    // 5. Write negative int16 (-5 => 65531) to reg 403 and verify FC03 read-back
+    const writeRes = await devicesService.updateRegisterValue(authSuper, dev.id, 403, -5);
+    assert.equal(writeRes.hwWriteStatus, 'verified');
+    assert.equal(s5.registers[403], 65531);
+  } finally {
+    await comm.onModuleDestroy();
+    await ds.destroy();
+  }
+});

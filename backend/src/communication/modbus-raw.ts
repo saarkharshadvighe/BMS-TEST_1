@@ -224,7 +224,8 @@ export function matchModbusResponse(
   tx: ExpectedModbusTransaction,
 ): boolean {
   if (!decoded.valid) return false;
-  if (topicSlaveId !== tx.slaveId || decoded.slaveId !== tx.slaveId) return false;
+  if (topicSlaveId > 0 && topicSlaveId !== tx.slaveId) return false;
+  if (decoded.slaveId !== tx.slaveId) return false;
   if (decoded.functionCode !== tx.functionCode) return false;
   if (decoded.isException) return true;
   if (tx.functionCode === 3 || tx.functionCode === 4) {

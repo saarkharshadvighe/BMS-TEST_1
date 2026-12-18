@@ -26,6 +26,7 @@ import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation
 import { revalidateDbAuthorization } from '../common/helpers/write-authz.helper';
 import {
   assertRegisterWriteSafety,
+  isHardBlockedRegister,
   isVerifiedWritableRegister,
 } from '../common/helpers/register-safety.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
@@ -230,7 +231,15 @@ export class DevicesService {
       }
     }
 
-    return qb.getMany();
+    const list = await qb.getMany();
+    return list.map((dev) => {
+      const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
+      if (!snap) return dev;
+      return {
+        ...dev,
+        connectionStatus: snap.connectionStatus ?? dev.connectionStatus,
+      };
+    });
   }
 
   async findOne(user: AuthUser, id: string) {
@@ -262,8 +271,10 @@ export class DevicesService {
       society.distributorId,
     );
 
+    const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
     return {
       ...dev,
+      connectionStatus: snap?.connectionStatus ?? dev.connectionStatus,
       towerName: tower?.name ?? null,
       societyId: society?.id ?? null,
       societyName: society?.name ?? null,
@@ -1163,17 +1174,26 @@ export class DevicesService {
         continue;
       }
       const access = rec.access === 'ro' ? 'ro' : 'rw';
-      if (access === 'rw' && !isVerifiedWritableRegister(addr)) {
-        throw new ForbiddenException(
-          `Custom register ${addr} cannot be marked writable ('rw'); register is unverified or read-only`,
-        );
+      if (access === 'rw') {
+        if (isHardBlockedRegister(addr)) {
+          throw new ForbiddenException(
+            `Custom register ${addr} cannot be marked writable ('rw'); register is unverified or read-only`,
+          );
+        }
+        if (!isVerifiedWritableRegister(addr) && !ScopeHelper.isSuperAdmin(user)) {
+          throw new ForbiddenException(
+            `Custom register ${addr} cannot be marked writable ('rw'); SUPER_ADMIN role required`,
+          );
+        }
       }
+      const dataType = rec.dataType === 'int16' ? 'int16' : 'uint16';
       byAddr.set(addr, {
         address: addr,
         name,
         group: String(rec.group ?? 'Custom').trim() || 'Custom',
         unit: rec.unit ? String(rec.unit).trim() : undefined,
         access,
+        dataType,
         note: rec.note ? String(rec.note).trim() : undefined,
       });
     }
@@ -1276,12 +1296,18 @@ export class DevicesService {
       ? existing.customRegisterBank.find((c) => c.address === address)
       : undefined;
 
-    const intVal = assertRegisterWriteSafety(address, rawValue, customEntry?.access);
+    const intVal = assertRegisterWriteSafety(
+      address,
+      rawValue,
+      customEntry?.access,
+      customEntry?.dataType,
+    );
     const isSystemComm =
       (address >= 336 && address <= 352) ||
       (address >= 375 && address <= 377) ||
       address === 401 ||
-      address === 402;
+      address === 402 ||
+      (customEntry?.access === 'rw' && !isVerifiedWritableRegister(address));
     if (isSystemComm && !ScopeHelper.isSuperAdmin(user)) {
       throw new ForbiddenException(
         `Register ${address} requires SUPER_ADMIN role`,

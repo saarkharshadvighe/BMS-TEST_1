@@ -29,6 +29,7 @@ export interface CustomRegisterDef {
   group: string;
   unit?: string;
   access?: 'rw' | 'ro';
+  dataType?: 'uint16' | 'int16';
   note?: string;
 }
 

@@ -307,15 +307,24 @@ export class CommunicationService
   private readonly instanceClientId = `SAARK_PLATFORM_${hostname().replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'HOST'}_${process.pid}_${randomBytes(2).toString('hex')}`;
   private static activeEngine: CommunicationService | null = null;
 
-  private readonly pollTimeoutMs = Number(process.env.POLL_TIMEOUT_MS || 6000);
-  private readonly writeTimeoutMs = Number(process.env.WRITE_TIMEOUT_MS || 5000);
+  private readonly isTestEnv = process.env.NODE_ENV === 'test';
+  private readonly pollTimeoutMs = Number(
+    process.env.POLL_TIMEOUT_MS || (this.isTestEnv ? 6000 : 10000),
+  );
+  private readonly writeTimeoutMs = Number(
+    process.env.WRITE_TIMEOUT_MS || (this.isTestEnv ? 5000 : 8000),
+  );
   private readonly writeQueueCap = Number(process.env.WRITE_QUEUE_CAP || 16);
   private readonly readQueueCap = Number(process.env.READ_QUEUE_CAP || 32);
   private readonly maxWriteBurst = Number(process.env.MAX_WRITE_BURST || 4);
   private readonly maxGlobalInFlight = Number(process.env.MAX_GLOBAL_INFLIGHT || 50);
   private readonly initialJitterMaxMs = Number(process.env.POLL_JITTER_MAX_MS ?? 5000);
-  private readonly postTimeoutGuardMs = Number(process.env.POST_TIMEOUT_GUARD_MS ?? 500);
-  private readonly lateResponseWindowMs = Number(process.env.LATE_RESPONSE_WINDOW_MS ?? 5000);
+  private readonly postTimeoutGuardMs = Number(
+    process.env.POST_TIMEOUT_GUARD_MS ?? (this.isTestEnv ? 500 : 1500),
+  );
+  private readonly lateResponseWindowMs = Number(
+    process.env.LATE_RESPONSE_WINDOW_MS ?? (this.isTestEnv ? 5000 : 8000),
+  );
   private readonly maxDiagTtlMs = Number(process.env.MQTT_DIAGNOSTIC_TTL_MS || 600000);
   private globalInFlight = 0;
   private maxObservedGlobalInFlight = 0;
@@ -779,7 +788,7 @@ export class CommunicationService
       cb(new Error('Connection epoch expired before publish'));
       return false;
     }
-    if (opts.retain && topic.includes('/MODBUS/REQ/')) {
+    if (opts.retain && (topic.endsWith('/MODBUS/REQ') || topic.includes('/MODBUS/REQ/'))) {
       this.metrics.writesRejected += 1;
       cb(new BadRequestException('Retained MQTT messages are forbidden on hardware REQ topics'));
       return false;
@@ -1147,17 +1156,19 @@ export class CommunicationService
         this.metrics.diagRejected += 1;
         throw new BadRequestException(parsedReq.error || 'Invalid or unsupported Modbus RTU request');
       }
-      if (reqParts.length !== reqModbusIdx + 7) {
+      const isPlainReq = reqParts.length === reqModbusIdx + 2;
+      const isParamReq = reqParts.length === reqModbusIdx + 7;
+      if (!isPlainReq && !isParamReq) {
         this.metrics.diagRejected += 1;
         throw new BadRequestException('Invalid MODBUS/REQ topic format');
       }
       const targetTid = reqParts[reqModbusIdx - 1];
-      const topicSlave = Number(reqParts[reqModbusIdx + 2]);
-      const topicBaud = Number(reqParts[reqModbusIdx + 3]);
-      const topicBits = Number(reqParts[reqModbusIdx + 4]);
-      const topicParity = Number(reqParts[reqModbusIdx + 5]);
-      const topicStop = Number(reqParts[reqModbusIdx + 6]);
-      if (topicSlave !== parsedReq.slaveId) {
+      const topicSlave = isParamReq ? Number(reqParts[reqModbusIdx + 2]) : parsedReq.slaveId;
+      const topicBaud = isParamReq ? Number(reqParts[reqModbusIdx + 3]) : 0;
+      const topicBits = isParamReq ? Number(reqParts[reqModbusIdx + 4]) : 0;
+      const topicParity = isParamReq ? Number(reqParts[reqModbusIdx + 5]) : 0;
+      const topicStop = isParamReq ? Number(reqParts[reqModbusIdx + 6]) : 0;
+      if (isParamReq && topicSlave !== parsedReq.slaveId) {
         this.metrics.diagRejected += 1;
         throw new BadRequestException('Topic slave ID does not match Modbus RTU payload slave ID');
       }
@@ -1175,10 +1186,11 @@ export class CommunicationService
         );
       }
       if (
-        topicBaud !== (targetDev.baudrate || 9600) ||
-        topicBits !== (targetDev.dataBits || 8) ||
-        topicParity !== (targetDev.parity ?? 0) ||
-        topicStop !== (targetDev.stopBits || 1)
+        isParamReq &&
+        (topicBaud !== (targetDev.baudrate || 9600) ||
+          topicBits !== (targetDev.dataBits || 8) ||
+          topicParity !== (targetDev.parity ?? 0) ||
+          topicStop !== (targetDev.stopBits || 1))
       ) {
         this.metrics.diagRejected += 1;
         throw new BadRequestException('Topic serial settings do not match configured device parameters');
@@ -1209,7 +1221,15 @@ export class CommunicationService
           bytes: buf.length,
         };
       }
-      assertRegisterWriteSafety(logicalAddr, parsedReq.qtyOrValue);
+      const customEntry = Array.isArray(targetDev.customRegisterBank)
+        ? targetDev.customRegisterBank.find((c) => c.address === logicalAddr)
+        : undefined;
+      assertRegisterWriteSafety(
+        logicalAddr,
+        parsedReq.qtyOrValue,
+        customEntry?.access,
+        customEntry?.dataType,
+      );
       const writeResult = await this.writeRegister(
         targetDev,
         logicalAddr,
@@ -1258,7 +1278,7 @@ export class CommunicationService
     });
     this.pushModbusLog({
       direction: 'OUT',
-      kind: topic.includes('/MODBUS/REQ/') ? 'REQ' : 'RAW',
+      kind: topic.endsWith('/MODBUS/REQ') || topic.includes('/MODBUS/REQ/') ? 'REQ' : 'RAW',
       topic,
       hex: this.formatHex(buf),
       textPreview: format !== 'hex' ? rawPayload.slice(0, 120) : undefined,
@@ -1289,7 +1309,10 @@ export class CommunicationService
       return { ok: true, fc: 3, address: addr, registers: regs };
     }
     if (fc === 6) {
-      assertRegisterWriteSafety(addr, qv);
+      const customEntry = Array.isArray(dev.customRegisterBank)
+        ? dev.customRegisterBank.find((c) => c.address === addr)
+        : undefined;
+      assertRegisterWriteSafety(addr, qv, customEntry?.access, customEntry?.dataType);
       const res = await this.writeRegister(
         dev,
         addr,
@@ -1575,11 +1598,41 @@ export class CommunicationService
     if (kind !== 'RES') return;
     this.metrics.resIn += 1;
 
-    const decoded = decodeModbusRtuResponse(buf);
     const busKey = this.busKeyByTopicId.get(topicDeviceId) ?? resolveCanonicalBusKey(topicDeviceId);
     const bus = this.busByDevice.get(busKey);
     const nowMs = Date.now();
     const rttMs = bus?.inFlight ? nowMs - bus.inFlight.sentAtMs : undefined;
+
+    // Some gateways publish single-byte 0xFF on {ID}/MODBUS/RES when RS485 slave does not respond
+    if (buf.length === 1 && buf[0] === 0xff) {
+      this.metrics.invalidRes += 1;
+      this.pushModbusLog({
+        direction: 'IN',
+        kind: 'ERR',
+        topic,
+        hex: this.formatHex(buf),
+        rttMs,
+        decodedSummary: 'Gateway RS485 no-response (0xFF)',
+      });
+      if (
+        bus?.inFlight &&
+        !bus.inFlight.settled &&
+        nowMs <= bus.inFlight.deadlineMs &&
+        topicDeviceId === bus.inFlight.topicDeviceId
+      ) {
+        this.releaseInFlight(
+          bus,
+          bus.inFlight,
+          'timed_out',
+          'Gateway RS485 no-response (0xFF)',
+          undefined,
+          new Error('Gateway RS485 no-response (0xFF)'),
+        );
+      }
+      return;
+    }
+
+    const decoded = decodeModbusRtuResponse(buf);
 
     if (!decoded.valid) {
       this.metrics.invalidRes += 1;
@@ -1598,7 +1651,7 @@ export class CommunicationService
       const isLateMatch =
         sig &&
         nowMs <= sig.expiresAtMs &&
-        topicSlave === sig.slaveId &&
+        (topicSlave === 0 || topicSlave === sig.slaveId) &&
         decoded.slaveId === sig.slaveId &&
         decoded.functionCode === sig.fc &&
         (sig.fc !== 3 || decoded.registers?.length === sig.qtyOrVal);
@@ -1972,6 +2025,13 @@ export class CommunicationService
   }
 
   private buildReqTopic(dev: Device, topicDeviceId: string): string {
+    const topicFormat = (
+      process.env.MODBUS_TOPIC_FORMAT ||
+      (process.env.NODE_ENV === 'test' ? 'parameterized' : 'plain')
+    ).toLowerCase();
+    if (topicFormat === 'plain') {
+      return `${topicDeviceId}/MODBUS/REQ`;
+    }
     const slave = Number(dev.slaveAddress) || 1;
     return `${topicDeviceId}/MODBUS/REQ/${slave}/${dev.baudrate || 9600}/${dev.dataBits || 8}/${dev.parity || 0}/${dev.stopBits || 1}`;
   }
