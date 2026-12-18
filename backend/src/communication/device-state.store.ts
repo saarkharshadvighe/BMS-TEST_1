@@ -384,7 +384,15 @@ export class DeviceStateStore {
     st.connectionStatus = 'Connected';
     st.availability = 'online';
 
-    if (changedAddresses.length > 0 || statusChanged) {
+    const steadyFlushIntervalMs = Math.max(
+      0,
+      Number(process.env.STEADY_STATE_FLUSH_MS ?? 60000),
+    );
+    const steadyTimestampDue =
+      st.lastPersistedAtMs === null ||
+      nowMs - st.lastPersistedAtMs >= steadyFlushIntervalMs;
+
+    if (changedAddresses.length > 0 || statusChanged || steadyTimestampDue) {
       st.stateRevision += 1;
       st.dirty = true;
       this.schedulePersistence(st);
@@ -437,7 +445,15 @@ export class DeviceStateStore {
     st.connectionStatus = 'Connected';
     st.availability = 'online';
 
-    if (changedAddresses.length > 0 || statusChanged) {
+    const steadyFlushIntervalMs = Math.max(
+      0,
+      Number(process.env.STEADY_STATE_FLUSH_MS ?? 60000),
+    );
+    const steadyTimestampDue =
+      st.lastPersistedAtMs === null ||
+      nowMs - st.lastPersistedAtMs >= steadyFlushIntervalMs;
+
+    if (changedAddresses.length > 0 || statusChanged || steadyTimestampDue) {
       st.stateRevision += 1;
       st.dirty = true;
       this.schedulePersistence(st);
