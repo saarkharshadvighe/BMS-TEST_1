@@ -2711,6 +2711,12 @@ export class CommunicationService
     this.metrics.pollsOk += 1;
     this.latencyMetrics.fc03.record(performance.now() - monoStart);
 
+    const latestWriteSeqNow = this.lastWriteSeqByDevice.get(dev.id) ?? 0;
+    if (!opts?.isVerification && latestWriteSeqNow > lastWriteSeq) {
+      // Do not allow an older pre-write FC03 read to overwrite a newer verified hardware write
+      return regs;
+    }
+
     // Atomically merge only [startAddr..startAddr+qty-1] into authoritative DeviceStateStore
     const mergeStart = performance.now();
     this.stateStore.initializeDeviceState(dev, configGenAtStart);
