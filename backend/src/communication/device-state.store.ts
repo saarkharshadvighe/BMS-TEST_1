@@ -707,10 +707,17 @@ export class DeviceStateStore {
         if (ok) flushed += 1;
       }),
     );
-    await Promise.race([
-      work,
-      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
-    ]);
+    let raceTimer: NodeJS.Timeout | null = null;
+    try {
+      await Promise.race([
+        work,
+        new Promise<void>((resolve) => {
+          raceTimer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (raceTimer) clearTimeout(raceTimer);
+    }
 
     const remainingDirty = Array.from(this.states.values()).filter(
       (s) => (s.dirty || s.dirtyDesired) && !s.deleted,

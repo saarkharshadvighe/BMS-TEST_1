@@ -182,12 +182,19 @@ interface PendingTx {
   expectedWriteValue?: number;
   createdAtMs: number;
   sentAtMs: number;
+  sentMonoMs: number;
   deadlineMs: number;
+  deadlineMonoMs: number;
   softDeadlineMonoMs?: number;
   hardDeadlineMonoMs?: number;
   effectiveTiming?: EffectiveDeviceTiming;
   inGrace?: boolean;
   graceTimer?: NodeJS.Timeout | null;
+  reserveVerification?: {
+    requestId: string;
+    deviceId: string;
+    durationMs: number;
+  };
   state: TxState;
   completionReason?: string;
   timer: NodeJS.Timeout | null;
@@ -215,6 +222,7 @@ interface QueuedReadTask {
   connectionEpoch: number;
   lastWriteSeq: number;
   deadlineMs: number;
+  deadlineMonoMs: number;
   deadlineTimer: NodeJS.Timeout | null;
   waiters: Array<{
     startAddr: number;
@@ -231,6 +239,7 @@ interface TimeoutSignature {
   fc: 3 | 6;
   qtyOrVal: number;
   expiresAtMs: number;
+  expiresMonoMs: number;
 }
 
 interface ExpiredTxEntry {
@@ -243,6 +252,7 @@ interface ExpiredTxEntry {
   configGeneration: number;
   expiredAtMonoMs: number;
   expiresAtMs: number;
+  expiresMonoMs: number;
 }
 
 interface DeviceBusState {
@@ -255,8 +265,14 @@ interface DeviceBusState {
   dispatchScheduled: boolean;
   dispatchTimer: NodeJS.Timeout | null;
   guardUntilMs: number;
+  guardUntilMonoMs: number;
+  verificationReservation: {
+    requestId: string;
+    deviceId: string;
+    expiresMonoMs: number;
+  } | null;
   lastTimeoutSignature: TimeoutSignature | null;
-  recentSlaveTimeouts: Map<string, { startAddr: number; expiresAtMs: number }>;
+  recentSlaveTimeouts: Map<string, { startAddr: number; expiresAtMs: number; expiresMonoMs: number }>;
   consecutiveTimeouts: number;
   backoffMultiplier: number;
   pollTimer: NodeJS.Timeout | null;
@@ -597,7 +613,7 @@ export class CommunicationService
       unknownDevices: devList.filter((d) => d.availability === 'initializing' || d.availability === 'stale').length,
       disabledDevices: devList.filter((d) => d.availability === 'disabled').length,
       activeMasters: this.busByDevice.size,
-      uncertainBuses: Array.from(this.busByDevice.values()).filter((b) => b.guardUntilMs > Date.now()).length,
+      uncertainBuses: Array.from(this.busByDevice.values()).filter((b) => b.guardUntilMonoMs > performance.now()).length,
       averageRttMs: avgRttMs,
       pendingRequests: this.globalInFlight + Array.from(this.busByDevice.values()).reduce((s, b) => s + b.readQueue.length + b.writeQueue.length, 0),
       persistenceFailures: this.stateStore.getMetricsSummary().persistenceFailures ?? 0,
@@ -679,8 +695,10 @@ export class CommunicationService
         dispatchScheduled: false,
         dispatchTimer: null,
         guardUntilMs: 0,
+        guardUntilMonoMs: 0,
+        verificationReservation: null,
         lastTimeoutSignature: null,
-        recentSlaveTimeouts: new Map<string, { startAddr: number; expiresAtMs: number }>(),
+        recentSlaveTimeouts: new Map<string, { startAddr: number; expiresAtMs: number; expiresMonoMs: number }>(),
         consecutiveTimeouts: 0,
         backoffMultiplier: 1,
         pollTimer: null,
@@ -901,6 +919,22 @@ export class CommunicationService
     return this.stateStore.onStateChange(listener);
   }
 
+  private hasActiveVerificationReservation(
+    bus: DeviceBusState,
+    verificationRequestId?: string,
+  ): boolean {
+    const res = bus.verificationReservation;
+    if (!res) return false;
+    if (performance.now() > res.expiresMonoMs) {
+      bus.verificationReservation = null;
+      return false;
+    }
+    if (verificationRequestId && res.requestId === verificationRequestId) {
+      return false;
+    }
+    return true;
+  }
+
   private setBusInFlight(bus: DeviceBusState, tx: PendingTx) {
     bus.inFlight = tx;
     this.globalInFlight += 1;
@@ -940,13 +974,17 @@ export class CommunicationService
     this.globalInFlight = Math.max(0, this.globalInFlight - 1);
 
     if (finalState === 'timed_out') {
+      const nowWall = Date.now();
+      const nowMono = performance.now();
       this.metrics.busRecoveryEvents += 1;
-      bus.guardUntilMs = Math.max(bus.guardUntilMs, Date.now() + this.postTimeoutGuardMs);
+      bus.guardUntilMs = Math.max(bus.guardUntilMs, nowWall + this.postTimeoutGuardMs);
+      bus.guardUntilMonoMs = Math.max(bus.guardUntilMonoMs, nowMono + this.postTimeoutGuardMs);
       bus.lastTimeoutSignature = {
         slaveId: tx.slaveId,
         fc: tx.fc,
         qtyOrVal: tx.qtyOrVal,
-        expiresAtMs: Date.now() + this.lateResponseWindowMs,
+        expiresAtMs: nowWall + this.lateResponseWindowMs,
+        expiresMonoMs: nowMono + this.lateResponseWindowMs,
       };
       const ledger = this.expiredTxLedgerByBus.get(bus.physicalBusKey) ?? [];
       ledger.push({
@@ -957,8 +995,9 @@ export class CommunicationService
         startAddr: tx.startAddr,
         qtyOrVal: tx.qtyOrVal,
         configGeneration: tx.configGeneration,
-        expiredAtMonoMs: performance.now(),
-        expiresAtMs: Date.now() + this.lateResponseWindowMs,
+        expiredAtMonoMs: nowMono,
+        expiresAtMs: nowWall + this.lateResponseWindowMs,
+        expiresMonoMs: nowMono + this.lateResponseWindowMs,
       });
       if (ledger.length > this.maxExpiredLedgerPerBus) {
         ledger.splice(0, ledger.length - this.maxExpiredLedgerPerBus);
@@ -968,9 +1007,24 @@ export class CommunicationService
         const quarantineMs = Math.max(this.postTimeoutGuardMs, this.pollTimeoutMs);
         bus.recentSlaveTimeouts.set(`${tx.slaveId}:${tx.fc}:${tx.qtyOrVal}`, {
           startAddr: tx.startAddr,
-          expiresAtMs: Date.now() + quarantineMs,
+          expiresAtMs: nowWall + quarantineMs,
+          expiresMonoMs: nowMono + quarantineMs,
         });
       }
+    }
+
+    if (
+      tx.fc === 6 &&
+      tx.reserveVerification &&
+      (finalState === 'completed' || finalState === 'timed_out') &&
+      !this.shuttingDown &&
+      this.mqttConnected
+    ) {
+      bus.verificationReservation = {
+        requestId: tx.reserveVerification.requestId,
+        deviceId: tx.reserveVerification.deviceId,
+        expiresMonoMs: performance.now() + tx.reserveVerification.durationMs,
+      };
     }
 
     if (err) {
@@ -1012,8 +1066,8 @@ export class CommunicationService
     if (bus.inFlight || (bus.writeQueue.length === 0 && bus.readQueue.length === 0)) return;
     if (bus.dispatchScheduled) return;
 
-    const now = Date.now();
-    const waitMs = Math.max(0, bus.guardUntilMs - now);
+    const nowMono = performance.now();
+    const waitMs = Math.max(0, Math.ceil(bus.guardUntilMonoMs - nowMono));
     bus.dispatchScheduled = true;
 
     const runNext = () => {
@@ -1023,6 +1077,15 @@ export class CommunicationService
       if (bus.inFlight || (bus.writeQueue.length === 0 && bus.readQueue.length === 0)) return;
       if (!this.isGatewaySubscriptionReady(bus.topicDeviceId)) {
         // Wait for SUBACK readiness before dispatching queued hardware writes/reads
+        return;
+      }
+      if (this.hasActiveVerificationReservation(bus)) {
+        bus.dispatchScheduled = true;
+        bus.dispatchTimer = setTimeout(() => {
+          bus.dispatchTimer = null;
+          bus.dispatchScheduled = false;
+          this.scheduleDispatch(bus);
+        }, 25);
         return;
       }
 
@@ -1083,7 +1146,7 @@ export class CommunicationService
         this.scheduleDispatch(bus);
         return;
       }
-      if (Date.now() > nextRead.deadlineMs) {
+      if (performance.now() > nextRead.deadlineMonoMs) {
         nextRead.cancel('Manual read queue deadline expired');
         this.scheduleDispatch(bus);
         return;
@@ -1613,6 +1676,9 @@ export class CommunicationService
       st.dispatchTimer = null;
       st.dispatchScheduled = false;
       st.consecutiveWrites = 0;
+      st.guardUntilMs = 0;
+      st.guardUntilMonoMs = 0;
+      st.verificationReservation = null;
       while (st.writeQueue.length > 0) {
         const queued = st.writeQueue.shift()!;
         this.metrics.writesCancelled += 1;
@@ -1684,8 +1750,8 @@ export class CommunicationService
 
     const busKey = this.busKeyByTopicId.get(topicDeviceId) ?? resolveCanonicalBusKey(topicDeviceId);
     const bus = this.busByDevice.get(busKey);
-    const nowMs = Date.now();
-    const rttMs = bus?.inFlight ? nowMs - bus.inFlight.sentAtMs : undefined;
+    const nowMono = performance.now();
+    const rttMs = bus?.inFlight ? Math.max(0, Math.round(nowMono - bus.inFlight.sentMonoMs)) : undefined;
 
     // Some gateways publish single-byte 0xFF when RS485 slave does not respond.
     // Terminate active transaction only when reliably correlated to it.
@@ -1695,7 +1761,7 @@ export class CommunicationService
       const canCorrelateFf = Boolean(
         bus?.inFlight &&
           !bus.inFlight.settled &&
-          nowMs <= bus.inFlight.deadlineMs &&
+          nowMono <= bus.inFlight.deadlineMonoMs &&
           topicDeviceId === bus.inFlight.topicDeviceId &&
           ((topicSlave > 0 && topicSlave === bus.inFlight.slaveId) ||
             (topicSlave === 0 && busDevices.length <= 1)),
@@ -1775,7 +1841,7 @@ export class CommunicationService
         topicSlave,
         bus,
         frame.decoded,
-        nowMs,
+        nowMono,
         rttMs,
       );
     }
@@ -1789,7 +1855,7 @@ export class CommunicationService
     topicSlave: number,
     bus: DeviceBusState | undefined,
     decoded: DecodedModbusResponse,
-    nowMs: number,
+    nowMono: number,
     rttMs: number | undefined,
   ) {
     if (!decoded.valid) {
@@ -1801,7 +1867,7 @@ export class CommunicationService
       const ledger = (bus ? this.expiredTxLedgerByBus.get(bus.physicalBusKey) : undefined) ?? [];
       const matchingEntries = ledger.filter(
         (e) =>
-          nowMs <= e.expiresAtMs &&
+          nowMono <= e.expiresMonoMs &&
           (topicSlave === 0 || topicSlave === e.slaveId) &&
           decoded.slaveId === e.slaveId &&
           decoded.functionCode === e.fc &&
@@ -1836,7 +1902,7 @@ export class CommunicationService
       const sig = bus?.lastTimeoutSignature;
       const isLateMatch =
         sig &&
-        nowMs <= sig.expiresAtMs &&
+        nowMono <= sig.expiresMonoMs &&
         (topicSlave === 0 || topicSlave === sig.slaveId) &&
         decoded.slaveId === sig.slaveId &&
         decoded.functionCode === sig.fc &&
@@ -1859,7 +1925,7 @@ export class CommunicationService
     }
 
     const tx = bus.inFlight;
-    if (tx.settled || nowMs > tx.deadlineMs) {
+    if (tx.settled || nowMono > tx.deadlineMonoMs) {
       this.metrics.lateRes += 1;
       this.pushModbusLog({
         direction: 'IN',
@@ -1933,7 +1999,7 @@ export class CommunicationService
     if (tx.inGrace) {
       this.metrics.acceptedLateResponses += 1;
     }
-    bus.lastSeenMs = nowMs;
+    bus.lastSeenMs = Date.now();
     this.metrics.lastRttMs = rttMs ?? 0;
     this.pushModbusLog({
       direction: 'IN',
@@ -2065,6 +2131,10 @@ export class CommunicationService
     const prev = this.deviceStates.get(deviceId);
     this.stateStore.removeDeviceState(deviceId);
     if (prev) {
+      const bus = this.busByDevice.get(prev.physicalBusKey);
+      if (bus?.verificationReservation?.deviceId === deviceId) {
+        bus.verificationReservation = null;
+      }
       if (prev.isEnabled) {
         this.releaseGatewaySubscription(prev.topicDeviceId);
       }
@@ -2147,8 +2217,9 @@ export class CommunicationService
     if (!this.isGatewaySubscriptionReady(bus.topicDeviceId)) {
       return;
     }
-    if (bus.inFlight || bus.guardUntilMs > Date.now()) {
-      const wait = bus.guardUntilMs > Date.now() ? bus.guardUntilMs - Date.now() : 25;
+    const guardRemainMs = Math.max(0, Math.ceil(bus.guardUntilMonoMs - performance.now()));
+    if (bus.inFlight || guardRemainMs > 0 || this.hasActiveVerificationReservation(bus)) {
+      const wait = guardRemainMs > 0 ? guardRemainMs : 25;
       this.scheduleBusWakeup(bus, wait);
       return;
     }
@@ -2261,6 +2332,7 @@ export class CommunicationService
     qty: number,
     opts?: {
       isVerification?: boolean;
+      verificationRequestId?: string;
       expectedConfigGeneration?: number;
       purpose?: PublishPurpose;
       queueIfBusy?: boolean;
@@ -2325,6 +2397,7 @@ export class CommunicationService
       }
       const qTimeout = Math.max(10, opts?.queueTimeoutMs ?? Math.max(this.pollTimeoutMs * 2, 10000));
       const deadlineMs = Date.now() + qTimeout;
+      const deadlineMonoMs = performance.now() + qTimeout;
       return new Promise<number[]>((resolve, reject) => {
         const task: QueuedReadTask = {
           requestId: randomUUID(),
@@ -2336,6 +2409,7 @@ export class CommunicationService
           connectionEpoch: epochAtStart,
           lastWriteSeq,
           deadlineMs,
+          deadlineMonoMs,
           deadlineTimer: null,
           waiters: [{ startAddr, qty, resolve, reject }],
           cancel: (reason: string) => {
@@ -2349,7 +2423,7 @@ export class CommunicationService
             }
           },
           run: async () => {
-            if (Date.now() > task.deadlineMs) {
+            if (performance.now() > task.deadlineMonoMs) {
               task.cancel('Manual read queue deadline expired');
               return;
             }
@@ -2385,10 +2459,17 @@ export class CommunicationService
       });
     };
 
-    if (bus.guardUntilMs > Date.now()) {
+    if (this.hasActiveVerificationReservation(bus, opts?.verificationRequestId)) {
+      if (canQueueManual) {
+        return enqueueManualRead();
+      }
+      throw new BadRequestException('RS485 bus reserved for pending write verification');
+    }
+
+    const guardWaitMs = Math.max(0, Math.ceil(bus.guardUntilMonoMs - performance.now()));
+    if (guardWaitMs > 0) {
       if (opts?.isVerification) {
-        const waitMs = Math.max(0, bus.guardUntilMs - Date.now());
-        if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+        await new Promise((r) => setTimeout(r, guardWaitMs));
       } else if (canQueueManual) {
         return enqueueManualRead();
       } else {
@@ -2397,12 +2478,12 @@ export class CommunicationService
     }
     const sameSlaveKey = `${slaveId}:3:${qty}`;
     const sameSlaveEntry = bus.recentSlaveTimeouts.get(sameSlaveKey);
-    const sameSlaveQuarantineUntil =
-      sameSlaveEntry && sameSlaveEntry.startAddr !== startAddr ? sameSlaveEntry.expiresAtMs : 0;
-    if (sameSlaveQuarantineUntil > Date.now()) {
-      const qWait = sameSlaveQuarantineUntil - Date.now();
+    const sameSlaveQuarantineUntilMono =
+      sameSlaveEntry && sameSlaveEntry.startAddr !== startAddr ? sameSlaveEntry.expiresMonoMs : 0;
+    const quarantineWaitMs = Math.max(0, Math.ceil(sameSlaveQuarantineUntilMono - performance.now()));
+    if (quarantineWaitMs > 0) {
       if (opts?.isVerification || canQueueManual || purpose === 'manual_read') {
-        await new Promise((r) => setTimeout(r, qWait));
+        await new Promise((r) => setTimeout(r, quarantineWaitMs));
       } else {
         throw new BadRequestException('Same-slave late-response quarantine active');
       }
@@ -2495,7 +2576,9 @@ export class CommunicationService
         expectedFrameLength: 5 + qty * 2,
         createdAtMs,
         sentAtMs: createdAtMs,
+        sentMonoMs: monoStart,
         deadlineMs: createdAtMs + hardMs,
+        deadlineMonoMs: monoStart + hardMs,
         softDeadlineMonoMs: monoStart + softMs,
         hardDeadlineMonoMs: monoStart + hardMs,
         effectiveTiming,
@@ -3077,7 +3160,17 @@ export class CommunicationService
               expectedWriteValue: value,
               createdAtMs,
               sentAtMs: createdAtMs,
+              sentMonoMs: writeMonoStart,
               deadlineMs: createdAtMs + writeAckTimeoutMs,
+              deadlineMonoMs: writeMonoStart + writeAckTimeoutMs,
+              reserveVerification: {
+                requestId,
+                deviceId: dev.id,
+                durationMs:
+                  this.postTimeoutGuardMs +
+                  Math.max(writeAckTimeoutMs, this.pollTimeoutMs) +
+                  2000,
+              },
               state: 'publishing',
               timer: null,
               settled: false,
@@ -3213,11 +3306,18 @@ export class CommunicationService
           try {
             const read = await this.readRegisters(dev, address, 1, {
               isVerification: true,
+              verificationRequestId: requestId,
               expectedConfigGeneration: configGenAtQueue,
             });
             observedValue = read[0];
           } catch (err: any) {
             readErr = err?.message || 'FC03 verification failed';
+          } finally {
+            if (bus.verificationReservation?.requestId === requestId) {
+              bus.verificationReservation = null;
+              this.scheduleDispatch(bus);
+              this.scheduleBusWakeup(bus);
+            }
           }
 
           if (ackOutcome === 'acked') {
