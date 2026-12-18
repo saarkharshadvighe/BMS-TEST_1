@@ -29,6 +29,10 @@ import {
   isHardBlockedRegister,
   isVerifiedWritableRegister,
 } from '../common/helpers/register-safety.helper';
+import {
+  resolveEffectiveDeviceTiming,
+  validateDeviceTimingInput,
+} from '../communication/device-timing.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { isActuatorOrModeRegister } from '../communication/register-read-planner';
 import { CommunicationService } from '../communication/communication.service';
@@ -234,10 +238,12 @@ export class DevicesService {
     const list = await qb.getMany();
     return list.map((dev) => {
       const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
-      if (!snap) return dev;
+      const effectiveTiming = resolveEffectiveDeviceTiming(dev);
+      if (!snap) return { ...dev, effectiveTiming };
       return {
         ...dev,
         connectionStatus: snap.connectionStatus ?? dev.connectionStatus,
+        effectiveTiming,
       };
     });
   }
@@ -275,6 +281,7 @@ export class DevicesService {
     return {
       ...dev,
       connectionStatus: snap?.connectionStatus ?? dev.connectionStatus,
+      effectiveTiming: resolveEffectiveDeviceTiming(dev),
       towerName: tower?.name ?? null,
       societyId: society?.id ?? null,
       societyName: society?.name ?? null,
@@ -300,6 +307,10 @@ export class DevicesService {
     }
     if (!dto.registerCount || Number(dto.registerCount) <= 0) {
       throw new BadRequestException('Register Count must be a positive number');
+    }
+    const timingInput = validateDeviceTimingInput(dto as Record<string, any>);
+    for (const [k, v] of Object.entries(timingInput)) {
+      if (v !== undefined) (dto as any)[k] = v;
     }
 
     const saved = await this.dataSource.transaction(async (manager) => {
@@ -526,8 +537,13 @@ export class DevicesService {
       holdingRegisters: _ignoredRegs,
       connectionStatus: _ignoredConn,
       desiredRegisters: _ignoredDesired,
+      effectiveTiming: _ignoredTiming,
       ...allowedDto
     } = dto as any;
+    const timingPatch = validateDeviceTimingInput(allowedDto);
+    for (const [k, v] of Object.entries(timingPatch)) {
+      if (v !== undefined) allowedDto[k] = v;
+    }
     const hwIdentityOrConfigChanged =
       (dto.topicDeviceId !== undefined && dto.topicDeviceId !== existing.topicDeviceId) ||
       (dto.macAddress !== undefined && dto.macAddress !== existing.macAddress) ||

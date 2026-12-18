@@ -119,4 +119,25 @@ export class Device extends BaseAuditEntity {
 
   @Column({ name: 'persistence_revision', type: 'integer', default: 0 })
   persistenceRevision: number;
+
+  @Column({ name: 'poll_response_timeout_ms', type: 'integer', nullable: true })
+  pollResponseTimeoutMs: number | null;
+
+  @Column({ name: 'late_response_grace_ms', type: 'integer', nullable: true })
+  lateResponseGraceMs: number | null;
+
+  @Column({ name: 'polling_interval_ms', type: 'integer', nullable: true })
+  pollingIntervalMs: number | null;
+
+  @Column({ name: 'offline_recovery_interval_ms', type: 'integer', nullable: true })
+  offlineRecoveryIntervalMs: number | null;
+
+  @Column({ name: 'manual_read_timeout_ms', type: 'integer', nullable: true })
+  manualReadTimeoutMs: number | null;
+
+  @Column({ name: 'write_ack_timeout_ms', type: 'integer', nullable: true })
+  writeAckTimeoutMs: number | null;
+
+  @Column({ name: 'write_verification_timeout_ms', type: 'integer', nullable: true })
+  writeVerificationTimeoutMs: number | null;
 }

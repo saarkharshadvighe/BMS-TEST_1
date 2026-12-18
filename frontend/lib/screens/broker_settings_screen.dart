@@ -1018,6 +1018,30 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
                                 style: const TextStyle(fontSize: 11)),
                             visualDensity: VisualDensity.compact,
                           ),
+                          Chip(
+                            label: Text(
+                                'Frames: ${_metrics['extractedFrames'] ?? 0} • Multi: ${_metrics['concatenatedPayloads'] ?? 0}',
+                                style: const TextStyle(fontSize: 11)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          Chip(
+                            label: Text(
+                                'CRC Err: ${_metrics['crcFailures'] ?? 0} • Trunc: ${_metrics['truncatedFrames'] ?? 0}',
+                                style: const TextStyle(fontSize: 11)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          Chip(
+                            label: Text(
+                                'Late OK: ${_metrics['acceptedLateResponses'] ?? 0} • Ambig: ${_metrics['ambiguousLateResponses'] ?? 0}',
+                                style: const TextStyle(fontSize: 11)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          Chip(
+                            label: Text(
+                                'Soft/Hard TO: ${_metrics['softTimeouts'] ?? 0}/${_metrics['hardTimeouts'] ?? 0}',
+                                style: const TextStyle(fontSize: 11)),
+                            visualDensity: VisualDensity.compact,
+                          ),
                         ],
                       ),
                       const SizedBox(height: 12),

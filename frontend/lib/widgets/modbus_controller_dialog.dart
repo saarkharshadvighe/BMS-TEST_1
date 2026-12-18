@@ -86,6 +86,13 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
   late final TextEditingController _dataBitsCtrl;
   late final TextEditingController _parityCtrl;
   late final TextEditingController _stopBitsCtrl;
+  late final TextEditingController _pollTimeoutSecCtrl;
+  late final TextEditingController _lateGraceSecCtrl;
+  late final TextEditingController _pollingIntervalMsCtrl;
+  late final TextEditingController _offlineRecoveryMsCtrl;
+  late final TextEditingController _manualReadTimeoutSecCtrl;
+  late final TextEditingController _writeAckTimeoutSecCtrl;
+  late final TextEditingController _writeVerifyTimeoutSecCtrl;
 
   late bool _autoPolling;
   late List<Map<String, dynamic>> _slots;
@@ -117,6 +124,19 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
     _parityCtrl = TextEditingController(text: (e?['parity'] ?? 0).toString());
     _stopBitsCtrl =
         TextEditingController(text: (e?['stopBits'] ?? 1).toString());
+    String msToSecText(dynamic msVal) {
+      final n = (msVal as num?)?.toDouble();
+      if (n == null) return '';
+      final sec = n / 1000.0;
+      return sec == sec.roundToDouble() ? sec.toInt().toString() : sec.toStringAsFixed(1);
+    }
+    _pollTimeoutSecCtrl = TextEditingController(text: msToSecText(e?['pollResponseTimeoutMs']));
+    _lateGraceSecCtrl = TextEditingController(text: msToSecText(e?['lateResponseGraceMs']));
+    _pollingIntervalMsCtrl = TextEditingController(text: e?['pollingIntervalMs']?.toString() ?? '');
+    _offlineRecoveryMsCtrl = TextEditingController(text: e?['offlineRecoveryIntervalMs']?.toString() ?? '');
+    _manualReadTimeoutSecCtrl = TextEditingController(text: msToSecText(e?['manualReadTimeoutMs']));
+    _writeAckTimeoutSecCtrl = TextEditingController(text: msToSecText(e?['writeAckTimeoutMs']));
+    _writeVerifyTimeoutSecCtrl = TextEditingController(text: msToSecText(e?['writeVerificationTimeoutMs']));
     _autoPolling = e?['autoPolling'] ?? true;
     _slots = SensorSlotsHelper.defaultEightSlots(e?['sensorSlots']);
   }
@@ -134,6 +154,13 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
     _dataBitsCtrl.dispose();
     _parityCtrl.dispose();
     _stopBitsCtrl.dispose();
+    _pollTimeoutSecCtrl.dispose();
+    _lateGraceSecCtrl.dispose();
+    _pollingIntervalMsCtrl.dispose();
+    _offlineRecoveryMsCtrl.dispose();
+    _manualReadTimeoutSecCtrl.dispose();
+    _writeAckTimeoutSecCtrl.dispose();
+    _writeVerifyTimeoutSecCtrl.dispose();
     super.dispose();
   }
 
@@ -149,6 +176,18 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
                 nextMac != _initialMac)
         ? nextMac
         : rawTopic;
+    int? parseSecToMs(TextEditingController c) {
+      final raw = c.text.trim();
+      if (raw.isEmpty) return null;
+      final sec = double.tryParse(raw);
+      if (sec == null) return null;
+      return (sec * 1000).round();
+    }
+    int? parseOptInt(TextEditingController c) {
+      final raw = c.text.trim();
+      if (raw.isEmpty) return null;
+      return int.tryParse(raw);
+    }
     final body = {
       'towerId': widget.towerId,
       'name': _nameCtrl.text.trim(),
@@ -164,6 +203,13 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
       'dataBits': int.tryParse(_dataBitsCtrl.text.trim()) ?? 8,
       'parity': int.tryParse(_parityCtrl.text.trim()) ?? 0,
       'stopBits': int.tryParse(_stopBitsCtrl.text.trim()) ?? 1,
+      'pollResponseTimeoutMs': parseSecToMs(_pollTimeoutSecCtrl),
+      'lateResponseGraceMs': parseSecToMs(_lateGraceSecCtrl),
+      'pollingIntervalMs': parseOptInt(_pollingIntervalMsCtrl),
+      'offlineRecoveryIntervalMs': parseOptInt(_offlineRecoveryMsCtrl),
+      'manualReadTimeoutMs': parseSecToMs(_manualReadTimeoutSecCtrl),
+      'writeAckTimeoutMs': parseSecToMs(_writeAckTimeoutSecCtrl),
+      'writeVerificationTimeoutMs': parseSecToMs(_writeVerifyTimeoutSecCtrl),
       'autoPolling': _autoPolling,
       'sensorSlots': SensorSlotsHelper.buildPayload(_slots),
       'isEnabled': true,
@@ -542,6 +588,209 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
                   ),
                 ],
               ),
+            ),
+            const SizedBox(height: 12),
+
+            // Per-Slave Communication Timing (Basic + Advanced)
+            Builder(
+              builder: (context) {
+                final eff = widget.existing?['effectiveTiming'] as Map?;
+                final effPollMs = (eff?['pollResponseTimeoutMs'] as num?)?.toInt() ?? 10000;
+                final effGraceMs = (eff?['lateResponseGraceMs'] as num?)?.toInt() ?? 2000;
+                final customPollMs = double.tryParse(_pollTimeoutSecCtrl.text.trim()) != null
+                    ? (double.parse(_pollTimeoutSecCtrl.text.trim()) * 1000).round()
+                    : effPollMs;
+                final customGraceMs = double.tryParse(_lateGraceSecCtrl.text.trim()) != null
+                    ? (double.parse(_lateGraceSecCtrl.text.trim()) * 1000).round()
+                    : effGraceMs;
+                final maxWaitSec = ((customPollMs + customGraceMs) / 1000.0).toStringAsFixed(1);
+                return Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.blueGrey.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.blueGrey.withValues(alpha: 0.25)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Communication Timing (Per-Slave)',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(() {
+                              _pollTimeoutSecCtrl.clear();
+                              _lateGraceSecCtrl.clear();
+                              _pollingIntervalMsCtrl.clear();
+                              _offlineRecoveryMsCtrl.clear();
+                              _manualReadTimeoutSecCtrl.clear();
+                              _writeAckTimeoutSecCtrl.clear();
+                              _writeVerifyTimeoutSecCtrl.clear();
+                            }),
+                            child: const Text('Restore Inherited', style: TextStyle(fontSize: 12)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      _labeledField(
+                        label: 'Request Response Timeout (seconds, blank = inherited ${(effPollMs / 1000).toStringAsFixed(1)}s)',
+                        small: true,
+                        child: TextFormField(
+                          controller: _pollTimeoutSecCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            hintText: 'Inherited: ${(effPollMs / 1000).toStringAsFixed(1)} s',
+                            isDense: true,
+                          ),
+                          validator: (v) {
+                            if (v == null || v.trim().isEmpty) return null;
+                            final s = double.tryParse(v.trim());
+                            if (s == null || s < 0.5 || s > 60) return '0.5–60 s';
+                            return null;
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Normal Deadline: ${(customPollMs / 1000).toStringAsFixed(1)}s • Grace: ${(customGraceMs / 1000).toStringAsFixed(1)}s • Max Waiting Window: ${maxWaitSec}s',
+                        style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                      ),
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        title: const Text('Advanced Timing Overrides', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Late Grace (s)',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _lateGraceSecCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    onChanged: (_) => setState(() {}),
+                                    decoration: InputDecoration(hintText: (effGraceMs / 1000).toStringAsFixed(1), isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final s = double.tryParse(v.trim());
+                                      if (s == null || s < 0 || s > 15) return '0–15 s';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Manual Read (s)',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _manualReadTimeoutSecCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    decoration: const InputDecoration(hintText: 'Inherited', isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final s = double.tryParse(v.trim());
+                                      if (s == null || s < 0.5 || s > 60) return '0.5–60 s';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Write ACK (s)',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _writeAckTimeoutSecCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    decoration: const InputDecoration(hintText: 'Inherited', isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final s = double.tryParse(v.trim());
+                                      if (s == null || s < 0.5 || s > 60) return '0.5–60 s';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Write Verify (s)',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _writeVerifyTimeoutSecCtrl,
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    decoration: const InputDecoration(hintText: 'Inherited', isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final s = double.tryParse(v.trim());
+                                      if (s == null || s < 0.5 || s > 60) return '0.5–60 s';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Polling Interval (ms)',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _pollingIntervalMsCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(hintText: 'Inherited', isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final n = int.tryParse(v.trim());
+                                      if (n == null || n < 100 || n > 300000) return '100–300000';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Offline Recovery (ms)',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _offlineRecoveryMsCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(hintText: '15000', isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final n = int.tryParse(v.trim());
+                                      if (n == null || n < 1000 || n > 300000) return '1000–300000';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 12),
 

@@ -6,6 +6,7 @@ export const SUPPORTED_MIGRATION_NAMES = new Set([
   'AddDesiredRegisters1700000000001',
   'AddCommitBoundaryColumns1700000000002',
   'AddWriteCommandsTable1700000000003',
+  'AddPerSlaveTimingColumns1700000000004',
 ]);
 
 const REQUIRED_SCHEMA_TABLES: Record<string, string[]> = {

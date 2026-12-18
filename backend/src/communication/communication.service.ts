@@ -15,6 +15,10 @@ import { AuthUser } from '../common/decorators/current-user.decorator';
 import { revalidateDbAuthorization } from '../common/helpers/write-authz.helper';
 import mqtt, { MqttClient } from 'mqtt';
 import { IHardwareCommunicationService } from './communication.interface';
+import {
+  EffectiveDeviceTiming,
+  resolveEffectiveDeviceTiming,
+} from './device-timing.helper';
 import { BrokerSettings } from './entities/broker-settings.entity';
 import { Device } from '../devices/entities/device.entity';
 import {
@@ -146,6 +150,7 @@ type TxState =
   | 'queued'
   | 'publishing'
   | 'awaiting_response'
+  | 'waiting_for_late_response'
   | 'completed'
   | 'failed'
   | 'timed_out'
@@ -178,6 +183,11 @@ interface PendingTx {
   createdAtMs: number;
   sentAtMs: number;
   deadlineMs: number;
+  softDeadlineMonoMs?: number;
+  hardDeadlineMonoMs?: number;
+  effectiveTiming?: EffectiveDeviceTiming;
+  inGrace?: boolean;
+  graceTimer?: NodeJS.Timeout | null;
   state: TxState;
   completionReason?: string;
   timer: NodeJS.Timeout | null;
@@ -220,6 +230,18 @@ interface TimeoutSignature {
   slaveId: number;
   fc: 3 | 6;
   qtyOrVal: number;
+  expiresAtMs: number;
+}
+
+interface ExpiredTxEntry {
+  opId: string;
+  deviceId: string;
+  slaveId: number;
+  fc: 3 | 6;
+  startAddr: number;
+  qtyOrVal: number;
+  configGeneration: number;
+  expiredAtMonoMs: number;
   expiresAtMs: number;
 }
 
@@ -327,6 +349,11 @@ export class CommunicationService
   private readonly lateResponseWindowMs = Number(
     process.env.LATE_RESPONSE_WINDOW_MS ?? (this.isTestEnv ? 5000 : 8000),
   );
+  private readonly lateResponseGraceMs = Number(
+    process.env.LATE_RESPONSE_GRACE_MS ?? (this.isTestEnv ? 0 : 2000),
+  );
+  private readonly expiredTxLedgerByBus = new Map<string, ExpiredTxEntry[]>();
+  private readonly maxExpiredLedgerPerBus = 200;
   private readonly maxDiagTtlMs = Number(process.env.MQTT_DIAGNOSTIC_TTL_MS || 600000);
   private globalInFlight = 0;
   private maxObservedGlobalInFlight = 0;
@@ -886,10 +913,15 @@ export class CommunicationService
       clearTimeout(tx.timer);
       tx.timer = null;
     }
+    if (tx.graceTimer) {
+      clearTimeout(tx.graceTimer);
+      tx.graceTimer = null;
+    }
     bus.inFlight = null;
     this.globalInFlight = Math.max(0, this.globalInFlight - 1);
 
     if (finalState === 'timed_out') {
+      this.metrics.busRecoveryEvents += 1;
       bus.guardUntilMs = Math.max(bus.guardUntilMs, Date.now() + this.postTimeoutGuardMs);
       bus.lastTimeoutSignature = {
         slaveId: tx.slaveId,
@@ -897,6 +929,22 @@ export class CommunicationService
         qtyOrVal: tx.qtyOrVal,
         expiresAtMs: Date.now() + this.lateResponseWindowMs,
       };
+      const ledger = this.expiredTxLedgerByBus.get(bus.physicalBusKey) ?? [];
+      ledger.push({
+        opId: tx.requestId,
+        deviceId: tx.deviceId,
+        slaveId: tx.slaveId,
+        fc: tx.fc,
+        startAddr: tx.startAddr,
+        qtyOrVal: tx.qtyOrVal,
+        configGeneration: tx.configGeneration,
+        expiredAtMonoMs: performance.now(),
+        expiresAtMs: Date.now() + this.lateResponseWindowMs,
+      });
+      if (ledger.length > this.maxExpiredLedgerPerBus) {
+        ledger.splice(0, ledger.length - this.maxExpiredLedgerPerBus);
+      }
+      this.expiredTxLedgerByBus.set(bus.physicalBusKey, ledger);
       if (tx.fc === 3) {
         const quarantineMs = Math.max(this.postTimeoutGuardMs, this.pollTimeoutMs);
         bus.recentSlaveTimeouts.set(`${tx.slaveId}:${tx.fc}:${tx.qtyOrVal}`, {
@@ -1529,6 +1577,7 @@ export class CommunicationService
       if (sub.retryTimer) clearTimeout(sub.retryTimer);
     }
     this.gatewaySubState.clear();
+    this.expiredTxLedgerByBus.clear();
     // Pause active range-poll timers on disconnect, preserving user-active intents for reconnect recovery
     for (const [devId, rp] of this.rangePollByDevice.entries()) {
       if (rp.timer) clearTimeout(rp.timer);
@@ -1702,6 +1751,7 @@ export class CommunicationService
       this.processValidatedResponseFrame(
         topic,
         buf,
+        frame.length,
         topicDeviceId,
         topicSlave,
         bus,
@@ -1715,6 +1765,7 @@ export class CommunicationService
   private processValidatedResponseFrame(
     topic: string,
     buf: Buffer,
+    frameLength: number,
     topicDeviceId: string,
     topicSlave: number,
     bus: DeviceBusState | undefined,
@@ -1728,6 +1779,41 @@ export class CommunicationService
     }
 
     if (!bus || !bus.inFlight) {
+      const ledger = (bus ? this.expiredTxLedgerByBus.get(bus.physicalBusKey) : undefined) ?? [];
+      const matchingEntries = ledger.filter(
+        (e) =>
+          nowMs <= e.expiresAtMs &&
+          (topicSlave === 0 || topicSlave === e.slaveId) &&
+          decoded.slaveId === e.slaveId &&
+          decoded.functionCode === e.fc &&
+          (e.fc !== 3 || decoded.registers?.length === e.qtyOrVal),
+      );
+      const distinctStarts = new Set(matchingEntries.map((e) => e.startAddr));
+      if (matchingEntries.length > 0 && distinctStarts.size > 1) {
+        this.metrics.ambiguousLateResponses += 1;
+        this.metrics.lateRes += 1;
+        this.pushModbusLog({
+          direction: 'IN',
+          kind: 'RES',
+          topic,
+          hex: this.formatHex(buf),
+          decodedSummary: `AMBIGUOUS_LATE_RESPONSE: Slave ${decoded.slaveId} FC0${decoded.functionCode} (${distinctStarts.size} candidate ranges, ignored safely)`,
+        });
+        return;
+      }
+      if (matchingEntries.length === 1 && decoded.functionCode === 3 && decoded.registers) {
+        this.metrics.ambiguousLateResponses += 1;
+        this.metrics.lateRes += 1;
+        this.pushModbusLog({
+          direction: 'IN',
+          kind: 'RES',
+          topic,
+          hex: this.formatHex(buf),
+          decodedSummary: `Late RES after hard timeout (quarantined/ignored safely): Slave ${decoded.slaveId} FC0${decoded.functionCode}`,
+        });
+        return;
+      }
+
       const sig = bus?.lastTimeoutSignature;
       const isLateMatch =
         sig &&
@@ -1813,18 +1899,21 @@ export class CommunicationService
       return;
     }
 
-    if (tx.fc === 3 && buf.length !== tx.expectedFrameLength) {
+    if (tx.fc === 3 && frameLength !== tx.expectedFrameLength) {
       this.metrics.invalidRes += 1;
       this.pushModbusLog({
         direction: 'IN',
         kind: 'ERR',
         topic,
         hex: this.formatHex(buf),
-        decodedSummary: `Unexpected FC03 frame length ${buf.length} (expected ${tx.expectedFrameLength})`,
+        decodedSummary: `Unexpected FC03 frame length ${frameLength} (expected ${tx.expectedFrameLength})`,
       });
       return;
     }
 
+    if (tx.inGrace) {
+      this.metrics.acceptedLateResponses += 1;
+    }
     bus.lastSeenMs = nowMs;
     this.metrics.lastRttMs = rttMs ?? 0;
     this.pushModbusLog({
@@ -1835,10 +1924,10 @@ export class CommunicationService
       rttMs,
       decodedSummary:
         tx.fc === 3
-          ? `Slave ${decoded.slaveId} FC03 OK (${decoded.registers?.length ?? 0} regs)`
+          ? `${tx.inGrace ? 'ACCEPTED_LATE_RESPONSE: ' : ''}Slave ${decoded.slaveId} FC03 OK (${decoded.registers?.length ?? 0} regs)`
           : `Slave ${decoded.slaveId} FC06 ACK Addr=${tx.startAddr} Val=${decoded.writeValue}`,
     });
-    this.releaseInFlight(bus, tx, 'completed', 'valid_response', {
+    this.releaseInFlight(bus, tx, 'completed', tx.inGrace ? 'accepted_late_response' : 'valid_response', {
       registers: decoded.registers,
       writeValue: decoded.writeValue,
     });
@@ -2091,6 +2180,31 @@ export class CommunicationService
       await this.readRegisters(latest, due.dataAddress, due.registerCount, {
         expectedConfigGeneration: due.configGeneration,
       });
+
+      // Phase 5: Auto-poll explicitly registered custom registers outside primary range
+      if (Array.isArray(latest.customRegisterBank) && latest.customRegisterBank.length > 0) {
+        const pStart = due.dataAddress;
+        const pEnd = due.dataAddress + due.registerCount - 1;
+        const outOfRange = latest.customRegisterBank
+          .map((c) => Number(c.address))
+          .filter((a) => Number.isInteger(a) && a >= 0 && a < 1000 && (a < pStart || a > pEnd))
+          .sort((a, b) => a - b);
+        const chunks: Array<{ start: number; qty: number }> = [];
+        for (const addr of outOfRange) {
+          const last = chunks[chunks.length - 1];
+          if (last && addr === last.start + last.qty && last.qty < 100) {
+            last.qty += 1;
+          } else if (!last || addr > last.start + last.qty - 1) {
+            chunks.push({ start: addr, qty: 1 });
+          }
+        }
+        for (const ch of chunks) {
+          if (this.shuttingDown || !this.mqttConnected) break;
+          await this.readRegisters(latest, ch.start, ch.qty, {
+            expectedConfigGeneration: due.configGeneration,
+          });
+        }
+      }
     } catch {
       // Timeout/error state already recorded per-device in readRegisters
     } finally {
@@ -2327,6 +2441,21 @@ export class CommunicationService
     const topic = this.buildReqTopic(dev, topicDeviceId);
     this.recordEcho(topic, frame);
 
+    const effectiveTiming = resolveEffectiveDeviceTiming(dev, null, {
+      pollResponseTimeoutMs: this.pollTimeoutMs,
+      lateResponseGraceMs: this.lateResponseGraceMs,
+      manualReadTimeoutMs: this.pollTimeoutMs,
+      writeAckTimeoutMs: this.writeTimeoutMs,
+      writeVerificationTimeoutMs: this.pollTimeoutMs,
+    });
+    const softMs = opts?.isVerification
+      ? effectiveTiming.writeVerificationTimeoutMs
+      : purpose === 'manual_read'
+        ? effectiveTiming.manualReadTimeoutMs
+        : effectiveTiming.pollResponseTimeoutMs;
+    const graceMs = opts?.isVerification ? 0 : effectiveTiming.lateResponseGraceMs;
+    const hardMs = softMs + graceMs;
+
     const createdAtMs = Date.now();
     const monoStart = performance.now();
     const regs = await new Promise<number[]>((resolve, reject) => {
@@ -2346,7 +2475,12 @@ export class CommunicationService
         expectedFrameLength: 5 + qty * 2,
         createdAtMs,
         sentAtMs: createdAtMs,
-        deadlineMs: createdAtMs + this.pollTimeoutMs,
+        deadlineMs: createdAtMs + hardMs,
+        softDeadlineMonoMs: monoStart + softMs,
+        hardDeadlineMonoMs: monoStart + hardMs,
+        effectiveTiming,
+        inGrace: false,
+        graceTimer: null,
         state: 'publishing',
         timer: null,
         settled: false,
@@ -2354,7 +2488,7 @@ export class CommunicationService
         reject,
       };
 
-      tx.timer = setTimeout(async () => {
+      const onHardTimeout = () => {
         if (bus.inFlight !== tx || tx.settled) return;
         const curRt = this.deviceStates.get(dev.id);
         if (curRt && curRt.configGeneration === tx.configGeneration) {
@@ -2369,16 +2503,29 @@ export class CommunicationService
             this.stateStore.updateDeviceAvailability(dev.id, 'slow');
           }
         }
+        this.metrics.hardTimeouts += 1;
         this.metrics.pollsTimeout += 1;
         this.releaseInFlight(
           bus,
           tx,
           'timed_out',
-          `FC03 timed out after ${this.pollTimeoutMs}ms`,
+          `FC03 timed out after ${hardMs}ms (soft=${softMs}ms, grace=${graceMs}ms)`,
           undefined,
-          new Error(`FC03 timed out after ${this.pollTimeoutMs}ms`),
+          new Error(`FC03 timed out after ${hardMs}ms`),
         );
-      }, this.pollTimeoutMs);
+      };
+
+      if (graceMs > 0) {
+        tx.timer = setTimeout(() => {
+          if (bus.inFlight !== tx || tx.settled) return;
+          tx.state = 'waiting_for_late_response';
+          tx.inGrace = true;
+          this.metrics.softTimeouts += 1;
+          tx.graceTimer = setTimeout(onHardTimeout, graceMs);
+        }, softMs);
+      } else {
+        tx.timer = setTimeout(onHardTimeout, softMs);
+      }
 
       this.setBusInFlight(bus, tx);
 
