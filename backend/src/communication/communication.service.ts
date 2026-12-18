@@ -1852,8 +1852,8 @@ export class CommunicationService
         topic,
         hex: this.formatHex(buf),
         decodedSummary: isLateMatch
-          ? `Late RES after timeout: Slave ${decoded.slaveId} FC0${decoded.functionCode} (ignored safely)`
-          : `Unmatched RES: Slave ${decoded.slaveId} FC0${decoded.functionCode}`,
+          ? `Late RES after timeout: Slave ${decoded.slaveId} FC0${decoded.functionCode} (topicSlave=${topicSlave}, ignored safely)`
+          : `Unmatched RES: Slave ${decoded.slaveId} FC0${decoded.functionCode} (topicSlave=${topicSlave})`,
       });
       return;
     }
@@ -1892,7 +1892,7 @@ export class CommunicationService
         kind: 'RES',
         topic,
         hex: this.formatHex(buf),
-        decodedSummary: `Mismatched RES (expected Slave ${tx.slaveId} FC0${tx.fc}, got Slave ${decoded.slaveId} FC0${decoded.functionCode})`,
+        decodedSummary: `Mismatched RES (expected Slave ${tx.slaveId} FC0${tx.fc}, got Slave ${decoded.slaveId} FC0${decoded.functionCode} on topicSlave=${topicSlave})`,
       });
       return;
     }
