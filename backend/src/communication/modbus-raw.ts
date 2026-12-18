@@ -210,6 +210,147 @@ export function decodeModbusRtuResponse(bytes: Uint8Array): DecodedModbusRespons
   return { valid: true, slaveId, functionCode: fc };
 }
 
+export type ModbusFrameClassification =
+  | 'VALID_SINGLE_FRAME'
+  | 'VALID_MULTI_FRAME_PAYLOAD'
+  | 'VALID_EXTRACTED_FRAME'
+  | 'INVALID_CRC'
+  | 'TRUNCATED_FRAME'
+  | 'INVALID_LENGTH'
+  | 'INVALID_BYTE_COUNT'
+  | 'UNSUPPORTED_FUNCTION';
+
+export interface ExtractedModbusFrame {
+  offset: number;
+  length: number;
+  rawHex: string;
+  decoded: DecodedModbusResponse;
+}
+
+export interface ModbusFrameExtractionResult {
+  classification: ModbusFrameClassification;
+  frames: ExtractedModbusFrame[];
+  rejectedOffset?: number;
+  rejectedLength?: number;
+  rejectedReason?: string;
+}
+
+/**
+ * Bounded, deterministic RTU frame extractor for MQTT MODBUS/RES payloads.
+ * Extracts sequential length-validated, CRC-verified frames without scanning
+ * arbitrary byte offsets or fabricating missing bytes.
+ */
+export function extractModbusRtuFrames(
+  bytes: Uint8Array,
+  opts?: { maxPayloadBytes?: number; maxFrames?: number },
+): ModbusFrameExtractionResult {
+  const maxPayloadBytes = opts?.maxPayloadBytes ?? 4096;
+  const maxFrames = opts?.maxFrames ?? 16;
+
+  if (!bytes || bytes.length === 0 || bytes.length > maxPayloadBytes) {
+    return {
+      classification: 'INVALID_LENGTH',
+      frames: [],
+      rejectedOffset: 0,
+      rejectedLength: bytes ? bytes.length : 0,
+      rejectedReason: bytes && bytes.length > maxPayloadBytes ? 'Payload exceeds maxPayloadBytes' : 'Empty payload',
+    };
+  }
+
+  const frames: ExtractedModbusFrame[] = [];
+  let offset = 0;
+  let rejectedOffset: number | undefined;
+  let rejectedLength: number | undefined;
+  let rejectedReason: string | undefined;
+  let errorClass: ModbusFrameClassification = 'INVALID_LENGTH';
+
+  while (offset < bytes.length && frames.length < maxFrames) {
+    const remaining = bytes.length - offset;
+    if (remaining < 5) {
+      rejectedOffset = offset;
+      rejectedLength = remaining;
+      rejectedReason = 'Truncated trailing RTU segment (< 5 bytes)';
+      errorClass = 'TRUNCATED_FRAME';
+      break;
+    }
+
+    const fc = bytes[offset + 1];
+    let expectedLen = 0;
+    if ((fc & 0x80) !== 0) {
+      expectedLen = 5;
+    } else if (fc === 0x03 || fc === 0x04) {
+      const byteCount = bytes[offset + 2];
+      if (byteCount === 0 || byteCount % 2 !== 0 || byteCount > 250) {
+        rejectedOffset = offset;
+        rejectedLength = remaining;
+        rejectedReason = `Invalid FC0${fc} byte count (${byteCount})`;
+        errorClass = 'INVALID_BYTE_COUNT';
+        break;
+      }
+      expectedLen = 3 + byteCount + 2;
+    } else if (fc === 0x06) {
+      expectedLen = 8;
+    } else {
+      rejectedOffset = offset;
+      rejectedLength = remaining;
+      rejectedReason = `Unsupported Modbus function code 0x${fc.toString(16)}`;
+      errorClass = 'UNSUPPORTED_FUNCTION';
+      break;
+    }
+
+    if (offset + expectedLen > bytes.length) {
+      rejectedOffset = offset;
+      rejectedLength = remaining;
+      rejectedReason = `Truncated RTU frame (expected ${expectedLen} bytes, got ${remaining})`;
+      errorClass = 'TRUNCATED_FRAME';
+      break;
+    }
+
+    const slice = bytes.subarray(offset, offset + expectedLen);
+    const decoded = decodeModbusRtuResponse(slice);
+    if (!decoded.valid) {
+      rejectedOffset = offset;
+      rejectedLength = remaining;
+      rejectedReason = decoded.error || 'CRC mismatch';
+      errorClass = decoded.error === 'CRC mismatch' ? 'INVALID_CRC' : 'INVALID_LENGTH';
+      break;
+    }
+
+    frames.push({
+      offset,
+      length: expectedLen,
+      rawHex: Buffer.from(slice).toString('hex'),
+      decoded,
+    });
+    offset += expectedLen;
+  }
+
+  if (frames.length === 0) {
+    return {
+      classification: errorClass,
+      frames: [],
+      rejectedOffset: rejectedOffset ?? 0,
+      rejectedLength: rejectedLength ?? bytes.length,
+      rejectedReason: rejectedReason ?? 'No valid RTU frames extracted',
+    };
+  }
+
+  if (rejectedOffset !== undefined || offset < bytes.length) {
+    return {
+      classification: 'VALID_EXTRACTED_FRAME',
+      frames,
+      rejectedOffset: rejectedOffset ?? offset,
+      rejectedLength: rejectedLength ?? bytes.length - offset,
+      rejectedReason: rejectedReason ?? 'Max extracted frames reached',
+    };
+  }
+
+  return {
+    classification: frames.length === 1 ? 'VALID_SINGLE_FRAME' : 'VALID_MULTI_FRAME_PAYLOAD',
+    frames,
+  };
+}
+
 export interface ExpectedModbusTransaction {
   slaveId: number;
   functionCode: 3 | 4 | 6;

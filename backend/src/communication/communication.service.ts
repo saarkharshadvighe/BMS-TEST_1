@@ -21,8 +21,10 @@ import {
   buildModbusRtuReadBytes,
   buildModbusRtuWriteSingleBytes,
   computeRs485WireTimeMs,
+  DecodedModbusResponse,
   decodeModbusRtuRequest,
   decodeModbusRtuResponse,
+  extractModbusRtuFrames,
   fromModbusWireAddress,
   matchModbusResponse,
   toModbusWireAddress,
@@ -361,6 +363,20 @@ export class CommunicationService
     rejectedObsoleteRequests: 0,
     rateLimited: 0,
     reconnects: 0,
+    extractedFrames: 0,
+    concatenatedPayloads: 0,
+    crcFailures: 0,
+    truncatedFrames: 0,
+    invalidByteCounts: 0,
+    unsupportedFunctions: 0,
+    unexpectedFunctionFrames: 0,
+    unexpectedSlaveFrames: 0,
+    duplicateResponses: 0,
+    softTimeouts: 0,
+    hardTimeouts: 0,
+    acceptedLateResponses: 0,
+    ambiguousLateResponses: 0,
+    busRecoveryEvents: 0,
     writesOk: 0,
     writesAcked: 0,
     writesMismatch: 0,
@@ -1603,23 +1619,30 @@ export class CommunicationService
     const nowMs = Date.now();
     const rttMs = bus?.inFlight ? nowMs - bus.inFlight.sentAtMs : undefined;
 
-    // Some gateways publish single-byte 0xFF on {ID}/MODBUS/RES when RS485 slave does not respond
+    // Some gateways publish single-byte 0xFF when RS485 slave does not respond.
+    // Terminate active transaction only when reliably correlated to it.
     if (buf.length === 1 && buf[0] === 0xff) {
       this.metrics.invalidRes += 1;
+      const busDevices = this.getBusDevices(busKey);
+      const canCorrelateFf = Boolean(
+        bus?.inFlight &&
+          !bus.inFlight.settled &&
+          nowMs <= bus.inFlight.deadlineMs &&
+          topicDeviceId === bus.inFlight.topicDeviceId &&
+          ((topicSlave > 0 && topicSlave === bus.inFlight.slaveId) ||
+            (topicSlave === 0 && busDevices.length <= 1)),
+      );
       this.pushModbusLog({
         direction: 'IN',
         kind: 'ERR',
         topic,
         hex: this.formatHex(buf),
         rttMs,
-        decodedSummary: 'Gateway RS485 no-response (0xFF)',
+        decodedSummary: canCorrelateFf
+          ? `Gateway RS485 no-response (0xFF) for Slave ${bus!.inFlight!.slaveId}`
+          : 'Uncorrelated gateway 0xFF marker — active transaction preserved',
       });
-      if (
-        bus?.inFlight &&
-        !bus.inFlight.settled &&
-        nowMs <= bus.inFlight.deadlineMs &&
-        topicDeviceId === bus.inFlight.topicDeviceId
-      ) {
+      if (canCorrelateFf && bus?.inFlight) {
         this.releaseInFlight(
           bus,
           bus.inFlight,
@@ -1632,17 +1655,75 @@ export class CommunicationService
       return;
     }
 
-    const decoded = decodeModbusRtuResponse(buf);
+    const extraction = extractModbusRtuFrames(buf);
+    this.metrics.extractedFrames += extraction.frames.length;
+    if (
+      extraction.classification === 'VALID_MULTI_FRAME_PAYLOAD' ||
+      extraction.classification === 'VALID_EXTRACTED_FRAME'
+    ) {
+      this.metrics.concatenatedPayloads += 1;
+    }
+    if (extraction.rejectedReason) {
+      if (extraction.classification === 'INVALID_CRC' || extraction.rejectedReason.includes('CRC')) {
+        this.metrics.crcFailures += 1;
+      } else if (extraction.classification === 'TRUNCATED_FRAME' || extraction.rejectedReason.includes('Truncated')) {
+        this.metrics.truncatedFrames += 1;
+      } else if (extraction.classification === 'INVALID_BYTE_COUNT' || extraction.rejectedReason.includes('byte count')) {
+        this.metrics.invalidByteCounts += 1;
+      } else if (extraction.classification === 'UNSUPPORTED_FUNCTION' || extraction.rejectedReason.includes('Unsupported')) {
+        this.metrics.unsupportedFunctions += 1;
+      }
+    }
 
-    if (!decoded.valid) {
+    if (extraction.frames.length === 0) {
       this.metrics.invalidRes += 1;
       this.pushModbusLog({
         direction: 'IN',
         kind: 'ERR',
         topic,
         hex: this.formatHex(buf),
-        decodedSummary: `Invalid RES (${decoded.error || 'CRC/frame error'}) — ignored`,
+        decodedSummary: `${extraction.classification}: ${extraction.rejectedReason || 'CRC/frame error'} — ignored`,
       });
+      return;
+    }
+
+    if (extraction.rejectedReason) {
+      this.metrics.invalidRes += 1;
+      this.pushModbusLog({
+        direction: 'IN',
+        kind: 'ERR',
+        topic,
+        hex: this.formatHex(buf),
+        decodedSummary: `${extraction.classification} (${extraction.frames.length} valid frame(s), rejected trailing ${extraction.rejectedLength}B: ${extraction.rejectedReason})`,
+      });
+    }
+
+    for (const frame of extraction.frames) {
+      this.processValidatedResponseFrame(
+        topic,
+        buf,
+        topicDeviceId,
+        topicSlave,
+        bus,
+        frame.decoded,
+        nowMs,
+        rttMs,
+      );
+    }
+  }
+
+  private processValidatedResponseFrame(
+    topic: string,
+    buf: Buffer,
+    topicDeviceId: string,
+    topicSlave: number,
+    bus: DeviceBusState | undefined,
+    decoded: DecodedModbusResponse,
+    nowMs: number,
+    rttMs: number | undefined,
+  ) {
+    if (!decoded.valid) {
+      this.metrics.invalidRes += 1;
       return;
     }
 
@@ -1695,13 +1776,18 @@ export class CommunicationService
         expectedWriteValue: tx.expectedWriteValue,
       })
     ) {
+      if (decoded.slaveId !== tx.slaveId) {
+        this.metrics.unexpectedSlaveFrames += 1;
+      } else if (decoded.functionCode !== tx.fc) {
+        this.metrics.unexpectedFunctionFrames += 1;
+      }
       this.metrics.unmatchedRes += 1;
       this.pushModbusLog({
         direction: 'IN',
         kind: 'RES',
         topic,
         hex: this.formatHex(buf),
-        decodedSummary: `Mismatched RES (expected Slave ${tx.slaveId} FC0${tx.fc})`,
+        decodedSummary: `Mismatched RES (expected Slave ${tx.slaveId} FC0${tx.fc}, got Slave ${decoded.slaveId} FC0${decoded.functionCode})`,
       });
       return;
     }
