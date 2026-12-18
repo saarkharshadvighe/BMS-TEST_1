@@ -40,10 +40,12 @@ import {
 import {
   buildDeviceRuntimeState,
   DeviceRuntimeState,
+  recordDeviceRttSample,
   resolveCanonicalBusKey,
   resolveCanonicalTopicId,
 } from './device-runtime-state';
 import {
+  computeGatewayCapacity,
   computeNextDueTimeMs,
   nextBusWakeupDelayMs,
   selectNextDueDevice,
@@ -599,6 +601,7 @@ export class CommunicationService
       consecutiveTimeouts: bus.consecutiveTimeouts,
       writeQueueDepth: bus.writeQueue.length,
       readQueueDepth: bus.readQueue.length,
+      capacity: computeGatewayCapacity(this.getBusDevices(bus.physicalBusKey)),
     }));
     const devList = Array.from(this.deviceStates.values());
     const rtts = devList.map((d) => d.averageRttMs).filter((x): x is number => typeof x === 'number');
@@ -2694,6 +2697,7 @@ export class CommunicationService
     latestRt.lastResponseAtMs = nowDoneMs;
     latestRt.lastSuccessAtMs = nowDoneMs;
     latestRt.lastLatencyMs = rttSampleMs;
+    recordDeviceRttSample(latestRt, rttSampleMs);
     latestRt.averageRttMs =
       latestRt.averageRttMs === null
         ? rttSampleMs

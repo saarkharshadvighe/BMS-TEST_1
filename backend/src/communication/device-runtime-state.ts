@@ -44,6 +44,11 @@ export interface DeviceRuntimeState {
   lastResponseAtMs: number | null;
   lastLatencyMs: number | null;
   averageRttMs: number | null;
+  rttSamplesMs?: number[];
+  p50RttMs?: number | null;
+  p95RttMs?: number | null;
+  p99RttMs?: number | null;
+  maxRttMs?: number | null;
   consecutiveTimeouts: number;
   consecutiveFailures: number;
   consecutiveSuccesses: number;
@@ -191,6 +196,11 @@ export function buildDeviceRuntimeState(
     lastResponseAtMs: prev?.lastResponseAtMs ?? null,
     lastLatencyMs: prev?.lastLatencyMs ?? null,
     averageRttMs: prev?.averageRttMs ?? null,
+    rttSamplesMs: prev?.rttSamplesMs ?? [],
+    p50RttMs: prev?.p50RttMs ?? null,
+    p95RttMs: prev?.p95RttMs ?? null,
+    p99RttMs: prev?.p99RttMs ?? null,
+    maxRttMs: prev?.maxRttMs ?? null,
     consecutiveTimeouts: configChanged ? 0 : (prev?.consecutiveTimeouts ?? 0),
     consecutiveFailures: configChanged ? 0 : (prev?.consecutiveFailures ?? 0),
     consecutiveSuccesses: configChanged ? 0 : (prev?.consecutiveSuccesses ?? 0),
@@ -212,4 +222,22 @@ export function buildDeviceRuntimeState(
         ? null
         : (prev?.rangePollIntent ?? null),
   };
+}
+
+/**
+ * Records a bounded rolling window (up to 20 samples) of RTT latencies for
+ * adaptive timing & gateway capacity estimation without unbounded memory growth.
+ */
+export function recordDeviceRttSample(state: DeviceRuntimeState, rttMs: number): void {
+  if (!Number.isFinite(rttMs) || rttMs < 0) return;
+  const arr = state.rttSamplesMs ? [...state.rttSamplesMs] : [];
+  arr.push(Math.round(rttMs));
+  if (arr.length > 20) arr.shift();
+  state.rttSamplesMs = arr;
+  const sorted = [...arr].sort((a, b) => a - b);
+  const pick = (pct: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil((pct / 100) * sorted.length) - 1))];
+  state.p50RttMs = pick(50);
+  state.p95RttMs = pick(95);
+  state.p99RttMs = pick(99);
+  state.maxRttMs = sorted[sorted.length - 1];
 }
