@@ -485,8 +485,7 @@ class TankCardWidget extends StatelessWidget {
             !isStale &&
             !isInvalid &&
             levelPercent != null);
-    final bool hasLevel =
-        !isInvalid && levelPercent != null && (isOnline || isStale);
+    final bool hasLevel = !isInvalid && levelPercent != null;
 
     final settings = tank['settings'] as Map<String, dynamic>?;
     final int? tankHeightCm = (settings?['tankHeightCm'] as num?)?.toInt();
@@ -613,12 +612,14 @@ class TankCardWidget extends StatelessWidget {
                         width: 156,
                         height: 205,
                         child: _Animated3DTank(
-                          fillFraction: isOnline
+                          fillFraction: hasLevel
                               ? (levelPercent.clamp(0, 100) / 100.0)
                               : 0.0,
                           upperFraction: (upperLevel.clamp(0, 100) / 100.0),
                           lowerFraction: (lowerLevel.clamp(0, 100) / 100.0),
                           isOnline: isOnline,
+                          hasData: hasLevel,
+                          isStale: isStale || (!isOnline && hasLevel),
                         ),
                       ),
                     ),
@@ -889,12 +890,16 @@ class _Animated3DTank extends StatefulWidget {
   final double upperFraction;
   final double lowerFraction;
   final bool isOnline;
+  final bool hasData;
+  final bool isStale;
 
   const _Animated3DTank({
     required this.fillFraction,
     required this.upperFraction,
     required this.lowerFraction,
     required this.isOnline,
+    this.hasData = false,
+    this.isStale = false,
   });
 
   @override
@@ -956,7 +961,7 @@ class _Animated3DTankState extends State<_Animated3DTank>
                               upperFraction: widget.upperFraction,
                               lowerFraction: widget.lowerFraction,
                               wavePhase: _waveCtrl.value,
-                              isOnline: widget.isOnline,
+                              isOnline: widget.hasData || widget.isOnline,
                             ),
                           );
                         },
@@ -973,7 +978,9 @@ class _Animated3DTankState extends State<_Animated3DTank>
                               const Color(0xFF0F172A).withValues(alpha: 0.92),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.85),
+                            color: widget.hasData && widget.isStale
+                                ? const Color(0xFFF59E0B)
+                                : Colors.white.withValues(alpha: 0.85),
                             width: 1.2,
                           ),
                           boxShadow: [
@@ -985,12 +992,14 @@ class _Animated3DTankState extends State<_Animated3DTank>
                           ],
                         ),
                         child: Text(
-                          widget.isOnline ? '$displayPct%' : 'NO DATA',
+                          widget.hasData ? '$displayPct%' : 'NO DATA',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: widget.hasData && widget.isStale
+                                ? const Color(0xFFFCD34D)
+                                : Colors.white,
                             fontWeight: FontWeight.bold,
-                            fontSize: widget.isOnline ? 13 : 10,
-                            letterSpacing: widget.isOnline ? 0.2 : 0.6,
+                            fontSize: widget.hasData ? 13 : 10,
+                            letterSpacing: widget.hasData ? 0.2 : 0.6,
                           ),
                         ),
                       ),

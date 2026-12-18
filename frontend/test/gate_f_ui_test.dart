@@ -100,4 +100,73 @@ void main() {
     expect(find.text('Invalid Data'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Phase G (RC-02): Offline/Stale tank with valid stored level displays % + Stale instead of NO DATA', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final api = _FakeTankApi({
+      'connectionStatus': 'Not Connected',
+      'tanks': [
+        {
+          'slotNumber': 1,
+          'tankName': 'Stale Tank',
+          'sensorType': 'Ultrasonic',
+          'capacityLiters': 10000,
+          'levelPercent': 45,
+          'measuredWaterLevelCm': 135,
+          'measuredDistanceCm': 165,
+          'isOnline': false,
+          'isStale': true,
+          'dataQuality': 'STALE',
+          'faultState': 'NO_FAULT',
+          'sensorConnectState': 'CONNECTED',
+          'relayControlMode': 0,
+          'relayOn': false,
+        },
+        {
+          'slotNumber': 2,
+          'tankName': 'Zero Tank',
+          'sensorType': 'Ultrasonic',
+          'capacityLiters': 10000,
+          'levelPercent': 0,
+          'measuredWaterLevelCm': 0,
+          'measuredDistanceCm': 300,
+          'isOnline': true,
+          'isStale': false,
+          'dataQuality': 'LIVE',
+          'faultState': 'NO_FAULT',
+          'sensorConnectState': 'CONNECTED',
+          'relayControlMode': 0,
+          'relayOn': false,
+        },
+      ],
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>(
+        create: (_) => AuthProvider(api),
+        child: MaterialApp(
+          home: Scaffold(
+            body: ControllerTankDashboard(
+              deviceId: 'dev-g1',
+              societyName: 'Soc',
+              towerName: 'Wing B',
+              onBack: () {},
+              onEditDevice: (_) async {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('45%'), findsOneWidget);
+    expect(find.text('0%'), findsOneWidget);
+    expect(find.text('Stale'), findsOneWidget);
+    expect(find.text('NO DATA'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
