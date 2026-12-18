@@ -1,5 +1,33 @@
 # SAARK BMS master checklist
 
+## Push-readiness fixes (2026-12-18)
+- [x] `widget_test.dart` and `business_login_flow_test.dart` fixed; full Flutter suite 60/60.
+- [x] Society code generated at Society creation (no restart needed).
+- [x] `POST /admin/invitations` guarded with JWT and roles.
+- [ ] Restore Super-Admin-only equipment create/update/delete lost in merge `38ab36d` (needs owner and hardware-developer decision; affects `gate-b` fixtures).
+- [ ] Public `GET /residential/societies` exposes every Society code (owner decision; Google onboarding uses it).
+- [ ] Remove or lock down legacy public `society-ops/public/*` resident sign-up.
+
+## Backend editor diagnostic and flaky tests (2026-12-18)
+- [x] Deprecated `baseUrl` removed from `backend/tsconfig.json` (VS Code error cleared).
+- [x] Backend tests run serially; full suite 120 passed, 0 failed, 4 skipped.
+
+## Push blockers resolved (2026-12-18)
+- [x] `backend/saark_bms.sqlite.bak` untracked (still in older pushed history).
+- [x] Default Super Admin password removed from source; seed reads `DEV_SUPERADMIN_PASSWORD`.
+- [x] Personal sender-address fallback replaced with `no-reply@localhost`.
+
+## Backend analysis and push-readiness check (2026-12-18)
+- [x] Backend build, `tsc --noEmit` and scripts type check clean; two unused declarations removed.
+- [x] Backend test suite: 120 passed, 0 failed, 4 skipped.
+- [x] Remove the tracked `backend/saark_bms.sqlite.bak`, the default Super Admin password and the personal sender fallback (done 2026-12-18).
+- [ ] `iot-stack/` not analysed.
+
+## Frontend analyzer cleanup (2026-12-18)
+- [x] Code-level `flutter analyze` diagnostics cleared (40 warnings/infos: unused elements, unnecessary casts, async `BuildContext`, deprecated `value`/`withOpacity`, braces, final fields, relative test imports).
+- [ ] Migrate `package:flutter/material.dart` imports to `material_ui` (103 infos; new dependency, pending approval).
+- [x] Fix pre-existing failing tests `widget_test.dart` and `business_login_flow_test.dart` (done 2026-12-18).
+
 ## Pre-push readiness audit (2026-12-16)
 - [x] Fresh-clone reproduction in isolation (no owner database used); root causes confirmed (missing schema bootstrap, local-only accounts and demo data, undocumented environment and Mailpit, machine-specific test fixture).
 - [x] `npm run db:init` safe initialiser (new databases only; Super Admin from environment variables); schema parity with the migrated database verified.
@@ -7,8 +35,8 @@
 - [x] Fresh-clone API workflow: distributor approval, organisation, sub-organisation, builder and sub-builder invitations, resend and revoke, Society Head, resident verification and approval (53/54 passed).
 - [x] Fresh-clone UI logins (Super Admin, Distributor, Organisation, Builder) and demo-seed logins for every role.
 - [x] `creation-workflow-e2e` test made portable (own fixtures); backend suite passes on a fresh clone (58 passed, 1 skipped).
-- [ ] Society code is generated only at backend start (new Societies cannot be looked up until restart); fix pending approval.
-- [ ] Remove the tracked `backend/saark_bms.sqlite.bak`, the default Super Admin password in `seed.service.ts`, and the JWT secret and personal sender fallbacks (pending approval).
+- [x] Society code is generated only at backend start (new Societies cannot be looked up until restart); fixed 2026-12-18.
+- [x] Remove the tracked `backend/saark_bms.sqlite.bak`, the default Super Admin password in `seed.service.ts`, and the personal sender fallback (done 2026-12-18; development-only JWT fallback kept, production requires `JWT_SECRET`).
 - [ ] Society Head and Resident Flutter UI sign-in, and browser Mailpit click-through, not repeated in this audit.
 
 ## Distributor dashboard redesign — PDF pages 1-13 (2026-12-16)
@@ -167,7 +195,7 @@ Status meanings: **Implemented** = code exists; **Tested** = verified by an auto
 - [x] Society notice management supports administrator publishing and published-only resident retrieval.
 - [x] Staff portal login regression passed with Society-scoped technician workspace claims.
 - [x] Demo counts audited: 7 distributors, 18 organisations, 7 sub-organisations, 21 builders, 9 sub-builders, 17 societies, 32 towers, 640 flats, 103 memberships, 10 projects, 15 staff assignments, 15 maintenance tasks/assignments, 15 notices, 17 complaints, 31 devices, 30 lifecycle records, 22 invitations and 150 audit records.
-- [ ] Full Flutter suite still contains the pre-existing broken `test/widget_test.dart`; focused workspace/branding tests pass.
+- [x] Full Flutter suite still contains the pre-existing broken `test/widget_test.dart`; focused workspace/branding tests pass. (Fixed 2026-12-18; full suite 60/60.)
 - [ ] Authenticated browser screenshots and Mailpit click-through remain unavailable.
 
 ### Master task continuation checkpoint 11 (2026-12-12)

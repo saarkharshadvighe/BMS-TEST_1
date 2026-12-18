@@ -30,7 +30,7 @@ Firebase Authentication provides verified user identity (`idToken` → `uid`), w
   - `frontend/lib/firebase_options.dart` & `frontend/firebase.json`: Copied project configuration.
   - `frontend/lib/main.dart`: Added `WidgetsFlutterBinding.ensureInitialized()` and `Firebase.initializeApp(...)` while preserving `ActivateInvitationScreen` and `SaarkBmsApp`.
   - `frontend/lib/providers/auth_provider.dart`: Email logins (`contains('@')`) authenticate via `FirebaseAuth.instance.signInWithEmailAndPassword` and exchange the ID token at `POST /auth/firebase-login`; username logins fall back to `POST /auth/login`; `logout()` signs out of Firebase and disconnects `RealtimeService`.
-  - `frontend/lib/screens/login_screen.dart`: Cleared prefilled `'superadmin'` / `'Saark@123'` controllers.
+  - `frontend/lib/screens/login_screen.dart`: Cleared the prefilled login username and password controllers.
   - `frontend/test/widget_test.dart`: Updated smoke test to verify `SaarkBmsApp` renders `LoginScreen`.
 
 ## 5. Conflicts Identified & Resolved

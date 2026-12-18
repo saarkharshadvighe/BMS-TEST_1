@@ -233,7 +233,7 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                       width: 210,
                       height: 34,
                       child: DropdownButtonFormField<String?>(
-                        value: _selectedDistId,
+                        initialValue: _selectedDistId,
                         decoration: const InputDecoration(
                           contentPadding: EdgeInsets.symmetric(horizontal: 10),
                           border: OutlineInputBorder(),

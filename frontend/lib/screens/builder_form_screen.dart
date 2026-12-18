@@ -169,7 +169,7 @@ class _BuilderFormScreenState extends State<BuilderFormScreen> {
                         widget.lockedParentBuilderId == null &&
                         widget.organisations.isNotEmpty) ...[
                       DropdownButtonFormField<String?>(
-                        value: _organisationId,
+                        initialValue: _organisationId,
                         decoration: const InputDecoration(
                             labelText: 'Parent Organisation (optional)'),
                         items: [
@@ -200,7 +200,7 @@ class _BuilderFormScreenState extends State<BuilderFormScreen> {
                         widget.lockedParentBuilderId == null &&
                         widget.leadBuilders.isNotEmpty) ...[
                       DropdownButtonFormField<String?>(
-                        value: _parentBuilderId,
+                        initialValue: _parentBuilderId,
                         decoration: const InputDecoration(
                             labelText: 'Parent Builder (for Sub-builder)'),
                         items: [

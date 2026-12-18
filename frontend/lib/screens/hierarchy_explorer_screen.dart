@@ -20,7 +20,7 @@ class HierarchyExplorerScreen extends StatefulWidget {
 class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
   final ScrollController _hScroll = ScrollController();
   bool _loading = true;
-  String _search = '';
+  final String _search = '';
 
   List<dynamic> _distributors = [];
   List<dynamic> _organisations = [];
@@ -67,6 +67,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
     setState(() => _loading = true);
     try {
       final data = await context.read<AuthProvider>().api.get('/distributors');
+      if (!mounted) return;
       setState(() => _distributors = List<dynamic>.from(data));
       if (widget.organisationId != null || widget.builderId != null) {
         final api = context.read<AuthProvider>().api;
@@ -117,6 +118,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         .read<AuthProvider>()
         .api
         .get('/organisations?distributorId=${d['id']}');
+    if (!mounted) return;
     final builders = await context
         .read<AuthProvider>()
         .api
@@ -144,6 +146,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         .read<AuthProvider>()
         .api
         .get('/builders?organisationId=${o['id']}');
+    if (!mounted) return;
     final data = await context
         .read<AuthProvider>()
         .api
@@ -829,6 +832,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
       ),
     );
     if (ok != true) return;
+    if (!mounted) return;
     final newName = nameCtrl.text.trim();
     if (newName.isEmpty) return;
     try {

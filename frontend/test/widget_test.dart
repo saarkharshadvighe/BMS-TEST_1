@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/core/api_client.dart';
 import 'package:saark_bms_frontend/main.dart';
 import 'package:saark_bms_frontend/providers/auth_provider.dart';
+import 'package:saark_bms_frontend/providers/branding_provider.dart';
 import 'package:saark_bms_frontend/providers/theme_provider.dart';
 import 'package:saark_bms_frontend/screens/login_screen.dart';
 
@@ -17,6 +18,10 @@ void main() {
         providers: [
           ChangeNotifierProvider(create: (_) => AuthProvider(ApiClient())),
           ChangeNotifierProvider(create: (_) => ThemeProvider()),
+          ChangeNotifierProxyProvider<AuthProvider, BrandingProvider>(
+            create: (_) => BrandingProvider(),
+            update: (_, auth, branding) => branding!..bind(auth),
+          ),
         ],
         child: const SaarkBmsApp(),
       ),

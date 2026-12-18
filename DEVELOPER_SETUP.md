@@ -156,7 +156,7 @@ Invitation **resend** and **revoke** are on the Invitations page. A revoked link
 Run these one after another, never in parallel:
 
 ```powershell
-cd backend;  npm run build; node --test test/*.test.cjs
+cd backend;  npm run build; node --test --test-concurrency=1 test/*.test.cjs
 cd ..\frontend; flutter analyze; flutter test; flutter build web
 cd ..; git diff --check
 ```

@@ -187,7 +187,7 @@ class _OrganisationFormScreenState extends State<OrganisationFormScreen> {
                         auth.isSuperAdmin &&
                         widget.distributors.isNotEmpty) ...[
                       DropdownButtonFormField<String?>(
-                        value: _distId,
+                        initialValue: _distId,
                         decoration: const InputDecoration(
                             labelText: 'Parent Distributor (optional)'),
                         items: [
@@ -218,7 +218,7 @@ class _OrganisationFormScreenState extends State<OrganisationFormScreen> {
                         widget.lockedParentOrganisationId == null &&
                         widget.leadOrganisations.isNotEmpty) ...[
                       DropdownButtonFormField<String?>(
-                        value: _parentOrgId,
+                        initialValue: _parentOrgId,
                         decoration: const InputDecoration(
                             labelText: 'Parent Organisation (for Sub-org)'),
                         items: [

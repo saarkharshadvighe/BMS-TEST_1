@@ -55,6 +55,19 @@ export class SocietiesService {
     private readonly appointmentRepo: Repository<SocietyHeadAppointment>,
   ) {}
 
+  /**
+   * Residents join through the Society code, so every new Society gets one at
+   * creation (same format as the ResidentialService start-up backfill).
+   */
+  private async generateSocietyCode(): Promise<string> {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const code = `SOC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      const taken = await this.repo.findOne({ where: { societyCode: code } });
+      if (!taken) return code;
+    }
+    throw new ConflictException('Could not allocate a unique Society code; please retry');
+  }
+
   async findAll(user: AuthUser, organisationId?: string, search?: string, builderId?: string) {
     const qb = this.repo
       .createQueryBuilder('s')
@@ -184,7 +197,7 @@ export class SocietiesService {
       ScopeHelper.assertBuilderAccess(user, builder.id, builder.distributorId, builder.organisationId, builder.parentBuilderId);
       const dup = await this.repo.findOne({ where: { builderId: builder.id, name: dto.name, deletedAt: IsNull() } });
       if (dup) throw new ConflictException(`Society "${dto.name}" already exists for this builder`);
-      const saved = await this.repo.save(this.repo.create({ ...dto, organisationId: null, builderId: builder.id, distributorId: builder.distributorId, createdBy: user.username, updatedBy: user.username }));
+      const saved = await this.repo.save(this.repo.create({ ...dto, societyCode: await this.generateSocietyCode(), organisationId: null, builderId: builder.id, distributorId: builder.distributorId, createdBy: user.username, updatedBy: user.username }));
       await this.auditLogsService.log({ userId: user.userId, userName: user.username, actionType: 'CREATE', entityType: 'society', entityId: saved.id, distributorId: saved.distributorId, societyId: saved.id, updatedValues: saved });
       return { ...saved, towersCount: 0, devicesCount: 0 };
     }
@@ -214,6 +227,7 @@ export class SocietiesService {
 
     const entity = this.repo.create({
       ...dto,
+      societyCode: await this.generateSocietyCode(),
       distributorId: org.distributorId,
       organisationId: org.id,
       createdBy: user.username,
@@ -331,7 +345,7 @@ export class SocietiesService {
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-    const invitation = await this.invRepo.save(
+    await this.invRepo.save(
       this.invRepo.create({
         tokenHash,
         email: dto.email.trim().toLowerCase(),

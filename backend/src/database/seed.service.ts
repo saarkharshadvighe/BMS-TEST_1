@@ -1,4 +1,4 @@
-import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
@@ -14,6 +14,8 @@ import { RoleName } from '../common/enums/role.enum';
 
 @Injectable()
 export class SeedService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(SeedService.name);
+
   constructor(
     @InjectRepository(Distributor) private readonly distRepo: Repository<Distributor>,
     @InjectRepository(Organisation) private readonly orgRepo: Repository<Organisation>,
@@ -40,8 +42,15 @@ export class SeedService implements OnApplicationBootstrap {
     }
 
     const userCount = await this.userRepo.count();
-    if (userCount === 0) {
-      const passwordHash = await bcrypt.hash('Saark@123', 10);
+    // The first Super Admin's password comes from the environment, never from source.
+    const bootstrapPassword = process.env.DEV_SUPERADMIN_PASSWORD;
+    if (userCount === 0 && !bootstrapPassword) {
+      this.logger.warn(
+        'No users exist and DEV_SUPERADMIN_PASSWORD is not set; no Super Admin was created. See DEVELOPER_SETUP.md (npm run db:init).',
+      );
+    }
+    if (userCount === 0 && bootstrapPassword) {
+      const passwordHash = await bcrypt.hash(bootstrapPassword, 10);
       const superAdmin = await this.userRepo.save(
         this.userRepo.create({
           fullName: 'SAARK Super Admin',

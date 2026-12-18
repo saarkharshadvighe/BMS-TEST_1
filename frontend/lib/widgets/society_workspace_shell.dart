@@ -192,7 +192,9 @@ class _SocietyWorkspaceShellState extends State<SocietyWorkspaceShell> {
       for (final user in groups[1]) {
         for (final a in (user['assignments'] as List? ?? []).whereType<Map>()) {
           if (a['societyId'] != widget.societyId || a['role'] != 'viewer' ||
-              a['flatId'] == null || a['isEnabled'] == false) continue;
+              a['flatId'] == null || a['isEnabled'] == false) {
+            continue;
+          }
           results.add(('${user['fullName']} - Flat ${a['flatNumber'] ?? ''}', () {
             _tab = 'towers';
             _openFlatDetails({'id': a['flatId'], 'towerId': a['towerId']});

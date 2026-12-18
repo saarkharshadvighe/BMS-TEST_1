@@ -82,7 +82,7 @@ echo   SAARK BMS is starting!
 echo   - Backend API : http://localhost:3000
 echo   - Swagger Docs: http://localhost:3000/api/docs
 echo   - Frontend Web: http://localhost:8085
-echo   - Login       : superadmin / Saark@123
+echo   - Login       : Super Admin from npm run db:init - see DEVELOPER_SETUP.md
 echo   Run stop.bat to stop both servers.
 echo ============================================
 endlocal

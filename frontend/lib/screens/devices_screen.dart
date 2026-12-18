@@ -133,7 +133,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
       ]),
       actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), FilledButton(onPressed: () async {
         if (description.text.trim().isEmpty) return;
-        try { await context.read<AuthProvider>().api.post('/complaints', {'societyId': device['societyId'], 'towerId': device['towerId'], 'category': 'Equipment', 'description': '${device['name']}: ${description.text.trim()}', 'priority': priority}); if (ctx.mounted) { Navigator.pop(ctx); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Equipment issue reported'))); } }
+        try { await context.read<AuthProvider>().api.post('/complaints', {'societyId': device['societyId'], 'towerId': device['towerId'], 'category': 'Equipment', 'description': '${device['name']}: ${description.text.trim()}', 'priority': priority}); if (ctx.mounted && mounted) { Navigator.pop(ctx); ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Equipment issue reported'))); } }
         catch (e) { if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString()))); }
       }, child: const Text('Report'))],
     )));

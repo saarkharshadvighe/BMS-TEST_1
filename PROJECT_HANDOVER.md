@@ -1,5 +1,45 @@
 # SAARK BMS handover
 
+## Push-readiness: failing tests and two backend bugs fixed (2026-12-18)
+- **Why:** owner asked to clear all errors before pushing to GitHub.
+- **What changed:**
+  - `frontend/test/widget_test.dart`: the test now provides `BrandingProvider` the same way `main.dart` does (it crashed with `ProviderNotFoundException`).
+  - `frontend/test/business_login_flow_test.dart`: the redesigned login form reaches the Distributor portal through the "Explore Distributor, Organisation & Builder Portals" link. The test now taps that link first. Assertions are unchanged.
+  - `backend/src/societies/societies.service.ts`: a new Society gets its `SOC-XXXXXX` code at creation (Organisation- and Builder-owned). Previously codes were generated only at backend start, so residents couldn't look up a new Society until a restart. A code supplied by the client is ignored.
+  - `backend/src/distributor-applications/distributor-applications.controller.ts`: `POST /admin/invitations` (Staff/Technician invitations) now has `JwtAuthGuard` and `RolesGuard`. Without them the request never carried a user, so the endpoint always returned 500.
+- **Found, not changed (needs owner decision):**
+  - **Equipment authority regression.** Merge `38ab36d` kept the hardware branch's `devices.controller.ts`. It lets Distributor, Organisation and Society admins create, update and delete devices and write registers in their scope. It also dropped the two service-level Super-Admin checks that `15627e7` had. Restoring them breaks `gate-b-data-integrity` fixtures (they update and remove devices as a Society Head), and the register endpoints belong to the hardware developer. The 2026-12-1x checkpoints that say equipment is Super-Admin-only are not true of the current code.
+  - `GET /residential/societies` is public and returns every Society code across all networks; Google onboarding uses it as a picker.
+  - `society-ops/public/register` and `/public/societies` (legacy resident sign-up from the hardware branch) are public. They skip the Society code and email verification, and they create a Firebase identity for any email. No screen reaches them.
+- **Verification:** see DEVELOPMENT_PROGRESS.md (backend 120/0/4, Flutter 60/60). No commit or push.
+
+## Backend editor diagnostic and flaky tests (2026-12-18)
+- **Editor error:** VS Code (TypeScript 6 language service) flagged `baseUrl` in `backend/tsconfig.json` as deprecated. No import used it (all relative, no `paths`), so it was removed. `nest build` (TypeScript 5.9.3) is unchanged.
+- **Flaky backend tests:** 21 MQTT test files connect to one shared external broker on 127.0.0.1:1884. `node --test` runs files in parallel, so different timing tests failed on different runs (`gate-c-reliability`, `gate-d-realtime-security`); each passed alone. `npm test`, CLAUDE.md and DEVELOPER_SETUP.md now run files with `--test-concurrency=1` (about 4 minutes instead of about 75 seconds).
+- **Deliberately left:** unused declarations reported only by an optional `--noUnusedLocals` scan. Tests construct `UsersService` and `OrganisationsService` positionally, and the rest are in hardware-owned communication/realtime files.
+
+## Push blockers resolved (2026-12-18)
+- **Why:** owner asked to fix the issues blocking a GitHub push.
+- **What changed:**
+  - `backend/saark_bms.sqlite.bak` removed from Git tracking (`git rm --cached`); the local file is kept and ignored by the existing `*.sqlite*.bak` rule. It remains in history on the already-pushed `bms-development*` branches; purging that needs a history rewrite and was not done.
+  - `seed.service.ts` no longer hard-codes the first Super Admin password. On an empty database it reads `DEV_SUPERADMIN_PASSWORD`; when unset it logs a warning and creates no user. Existing databases are unaffected (the seed only runs when there are no users).
+  - `mail.service.ts` sender fallback changed from a personal address to `no-reply@localhost`.
+  - Removed the old default password from the Swagger example (`auth.controller.ts`), the `run.bat` banner and `docs/UNIFIED_INTEGRATION_REPORT.md`. Added an empty `DEV_SUPERADMIN_PASSWORD` placeholder to `backend/.env.example`.
+- **Not done:** anyone who used the old default password on a real deployment should change it. The boot seed still creates a SAARK distributor record on an empty database (conflicts with the hierarchy rule; left for a separate approved task).
+
+## Backend analysis and push-readiness check (2026-12-18)
+- **What changed:** removed an unused `NotFoundException` import (`equipment-history.service.ts`) and an unused `invitation` variable (`societies.service.ts`; the `save` call is kept). Nothing else changed.
+- **Findings:** `nest build`, `tsc --noEmit` (src) and a type check of `backend/scripts/*.ts` are clean. An optional `--noUnusedLocals` scan reports 10 more unused declarations, left alone on purpose: 3 are in `communication.service.ts`/`realtime.service.ts` (hardware communication belongs to another developer), and 7 are unused injected repositories (removing them changes constructor signatures).
+- **Push blockers awaiting owner approval (unchanged, already listed under the 2026-12-16 audit):** the tracked `backend/saark_bms.sqlite.bak` (a database backup, already covered by `.gitignore` but still tracked); the hard-coded default Super Admin password in `seed.service.ts`; the personal sender-address fallback in `mail.service.ts`. The development JWT-secret fallback in `jwt.strategy.ts` applies only outside production.
+- **Not checked:** `iot-stack/` (dependencies not installed, out of scope).
+
+## Frontend analyzer cleanup (2026-12-18)
+- **Why:** prepare the frontend for push by clearing `flutter analyze` code-level diagnostics.
+- **What changed (behaviour-preserving):** removed dead code (`_openForm` and `_openSocietyDetails` in `societies_screen.dart`, `_openForm` in `towers_screen.dart`, `_field` in `builders_screen.dart`); added `mounted` guards after async gaps (approvals, broker settings, business applications, devices, hierarchy explorer, join-society wizard, societies); replaced deprecated dropdown `value:` with `initialValue:` (with a `ValueKey` where the selection is also changed programmatically: maintenance society, towers society filter, join-wizard floor); `withOpacity` to `withValues(alpha:)`; removed two unnecessary casts; `final` fields; braces on single-statement `for`/`if`; tests use `package:` imports.
+- **Files:** 18 files under `frontend/lib/screens`, `frontend/lib/widgets/society_workspace_shell.dart`, `frontend/test/realtime_service_test.dart`, `frontend/test/write_result_helper_test.dart`.
+- **Deliberately not done:** the 103 remaining infos are all the Flutter 3.47+ deprecation of `package:flutter/material.dart` in favour of the separate `material_ui` package. Migrating needs a new dependency and swaps the Material implementation app-wide, so it awaits owner approval.
+- **Remaining limitations:** `widget_test.dart` (missing `BrandingProvider` in test setup) and `business_login_flow_test.dart` (mobile Business entry) also fail on the unchanged HEAD; not fixed here. No authenticated browser or Mailpit check.
+
 ## Pre-push readiness audit and fresh-clone setup (2026-12-16)
 - **Why:** a second developer cloned the pushed branch and couldn't sign in, reach Business Portal workspaces or test invitations. This audit reproduced a fresh clone in isolation (copy of tracked and unignored files, `npm ci`, its own empty SQLite database, separate port) without touching the owner's database.
 - **Confirmed root causes:**

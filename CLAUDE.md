@@ -69,10 +69,10 @@ Rules:
 
 ## Verification
 
-Run these sequentially. A parallel run races `nest build` and loads incomplete `dist/` output.
+Run these sequentially. A parallel run races `nest build` and loads incomplete `dist/` output. Backend test files also run one at a time (`--test-concurrency=1`) because the MQTT tests share one broker on port 1884.
 
 ```
-cd backend   && npm.cmd run build && node --test test/*.test.cjs
+cd backend   && npm.cmd run build && node --test --test-concurrency=1 test/*.test.cjs
 cd frontend  && flutter analyze && flutter test && flutter build web
 git diff --check
 ```

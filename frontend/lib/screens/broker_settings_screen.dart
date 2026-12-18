@@ -118,6 +118,7 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
           .read<AuthProvider>()
           .api
           .get('/communication/logs?scope=$scopeParam$devParam');
+      if (!mounted) return;
       Map<String, dynamic>? healthRes;
       try {
         final auth = context.read<AuthProvider>();

@@ -11,7 +11,7 @@ class LoginDto {
   @IsNotEmpty()
   usernameOrEmail: string;
 
-  @ApiProperty({ example: 'Saark@123' })
+  @ApiProperty({ example: 'your-password' })
   @IsString()
   @IsNotEmpty()
   password: string;

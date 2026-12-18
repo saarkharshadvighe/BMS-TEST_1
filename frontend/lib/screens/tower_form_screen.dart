@@ -92,7 +92,7 @@ class _TowerFormScreenState extends State<TowerFormScreen> {
               const SizedBox(height: 18),
               if (editing || widget.lockedSocietyId != null) InputDecorator(decoration: const InputDecoration(labelText: 'Parent Society', border: OutlineInputBorder()), child: Text(parentName)),
               if (!editing && widget.lockedSocietyId == null) DropdownButtonFormField<String>(
-                value: _societyId,
+                initialValue: _societyId,
                 decoration: const InputDecoration(labelText: 'Parent Society *', border: OutlineInputBorder()),
                 items: widget.societies.map((s) => DropdownMenuItem<String>(value: s['id']?.toString(), child: Text(s['name']?.toString() ?? ''))).toList(),
                 onChanged: (v) => setState(() => _societyId = v),

@@ -49,7 +49,9 @@ class _SocietyFormScreenState extends State<SocietyFormScreen> {
 
   @override
   void dispose() {
-    for (final c in [_name, _address, _city, _postal, _contact, _email]) c.dispose();
+    for (final c in [_name, _address, _city, _postal, _contact, _email]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -105,7 +107,7 @@ class _SocietyFormScreenState extends State<SocietyFormScreen> {
                 InputDecorator(decoration: const InputDecoration(labelText: 'Owning business', border: OutlineInputBorder()), child: Text(parentLabel)),
               if (!editing && widget.builderId == null && widget.lockedOrganisationId == null) ...[
                 DropdownButtonFormField<String>(
-                  value: _organisationId,
+                  initialValue: _organisationId,
                   decoration: const InputDecoration(labelText: 'Parent Organisation *', border: OutlineInputBorder()),
                   items: widget.organisations.map((o) => DropdownMenuItem<String>(value: o['id']?.toString(), child: Text(o['name']?.toString() ?? ''))).toList(),
                   onChanged: (v) => setState(() => _organisationId = v),

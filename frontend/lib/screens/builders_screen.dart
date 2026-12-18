@@ -25,7 +25,7 @@ class _BuildersScreenState extends State<BuildersScreen> {
   String? _error;
   String _search = '';
   String _typeFilter = 'all';
-  bool _gridView = true;
+  final bool _gridView = true;
 
   @override
   void initState() { super.initState(); _load(); }
@@ -104,7 +104,6 @@ class _BuildersScreenState extends State<BuildersScreen> {
     }
   }
 
-  Widget _field(TextEditingController controller, String label, {bool required = false}) => Padding(padding: const EdgeInsets.only(bottom: 10), child: TextFormField(controller: controller, decoration: InputDecoration(labelText: label), validator: required ? (v) => v == null || v.trim().isEmpty ? 'Required' : null : null));
 
   @override
   Widget build(BuildContext context) {

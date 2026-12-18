@@ -135,6 +135,8 @@ export class DistributorApplicationsController {
     return this.service.listInvitations(user, organisationId, builderId);
   }
 
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
   @Post('admin/invitations')
   @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN, RoleName.SOCIETY_ADMIN)
   createManagedInvitation(@CurrentUser() user: AuthUser, @Body() body: any) {

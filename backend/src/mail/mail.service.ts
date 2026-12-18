@@ -48,7 +48,7 @@ export class MailService {
     distributorId: string;
     token: string;
   }): Promise<{ sent: boolean; error?: string }> {
-    const fromAddr = process.env.MAIL_FROM_ADDRESS || 'siddhi.saark@gmail.com';
+    const fromAddr = process.env.MAIL_FROM_ADDRESS || 'no-reply@localhost';
     const fromName = process.env.MAIL_FROM_NAME || 'SAARK BMS';
     const activationUrl = `${this.getFrontendUrl()}/#/activate-account?token=${params.token}`;
 
@@ -118,7 +118,7 @@ export class MailService {
     societyCode: string;
     token: string;
   }): Promise<{ sent: boolean; error?: string }> {
-    const fromAddr = process.env.MAIL_FROM_ADDRESS || 'siddhi.saark@gmail.com';
+    const fromAddr = process.env.MAIL_FROM_ADDRESS || 'no-reply@localhost';
     const fromName = process.env.MAIL_FROM_NAME || 'SAARK BMS';
     const activationUrl = `${this.getFrontendUrl()}/#/activate-account?token=${params.token}`;
 
@@ -178,7 +178,7 @@ export class MailService {
     workspaceName?: string;
     brandName?: string;
   }): Promise<{ sent: boolean; error?: string }> {
-    const fromAddr = process.env.MAIL_FROM_ADDRESS || 'siddhi.saark@gmail.com';
+    const fromAddr = process.env.MAIL_FROM_ADDRESS || 'no-reply@localhost';
     const fromName = process.env.MAIL_FROM_NAME || 'SAARK BMS';
     const activationUrl = `${this.getFrontendUrl()}/#/activate-account?token=${params.token}`;
     const roleLabel = ({

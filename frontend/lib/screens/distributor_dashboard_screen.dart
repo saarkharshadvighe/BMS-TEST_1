@@ -439,7 +439,7 @@ class _DistributorDashboardScreenState
       decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: fg.withOpacity(.35))),
+          border: Border.all(color: fg.withValues(alpha: .35))),
       child: Text(s,
           style:
               TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: fg),
@@ -672,11 +672,11 @@ class _DistributorDashboardScreenState
               border: Border.all(color: BmsColors.border),
               boxShadow: [
                 BoxShadow(
-                    color: BmsColors.sidebarNavy.withOpacity(.05),
+                    color: BmsColors.sidebarNavy.withValues(alpha: .05),
                     offset: const Offset(0, 1),
                     blurRadius: 3),
                 BoxShadow(
-                    color: BmsColors.sidebarNavy.withOpacity(.03),
+                    color: BmsColors.sidebarNavy.withValues(alpha: .03),
                     offset: const Offset(0, 6),
                     blurRadius: 16)
               ]),

@@ -33,7 +33,7 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
     } catch (e) {
       var errorMessage = e.toString();
       if (e is WorkspaceSelectionRequired && mounted) {
-        final selectionError = e as WorkspaceSelectionRequired;
+        final selectionError = e;
         final selected = await showDialog<String>(
           context: context,
           builder: (ctx) => SimpleDialog(

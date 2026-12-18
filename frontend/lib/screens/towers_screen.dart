@@ -83,141 +83,6 @@ class _TowersScreenState extends State<TowersScreen> {
     }
   }
 
-  Future<void> _openForm([Map<String, dynamic>? existing]) async {
-    final formKey = GlobalKey<FormState>();
-    String? socId = existing?['societyId'] ??
-        _selectedSocietyId ??
-        (_societies.isNotEmpty ? _societies.first['id'] : null);
-    final name = TextEditingController(text: existing?['name'] ?? '');
-    final code = TextEditingController(text: existing?['code'] ?? '');
-    final floors =
-        TextEditingController(text: existing?['floors']?.toString() ?? '');
-    final flats = TextEditingController(text: existing?['flats']?.toString() ?? '');
-    final desc = TextEditingController(text: existing?['description'] ?? '');
-    bool isEnabled = existing?['isEnabled'] ?? true;
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
-          title: Text(existing == null ? 'Add Tower' : 'Edit Tower'),
-          content: SizedBox(
-            width: 440,
-            child: SingleChildScrollView(
-              child: Form(
-                key: formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (context.read<AuthProvider>().activePortal == 'society_head')
-                      InputDecorator(
-                        decoration: const InputDecoration(labelText: 'Assigned Society'),
-                        child: Text(_societies.firstWhere(
-                          (s) => s['id']?.toString() == socId,
-                          orElse: () => {'name': 'Assigned Society'},
-                        )['name'].toString()),
-                      )
-                    else
-                      DropdownButtonFormField<String>(
-                        value: socId,
-                        decoration: const InputDecoration(labelText: 'Parent Society *'),
-                        items: _societies
-                            .map((s) => DropdownMenuItem<String>(
-                                  value: s['id'],
-                                  child: Text(s['name']),
-                                ))
-                            .toList(),
-                        onChanged: (v) => setDlgState(() => socId = v),
-                        validator: (v) => v == null ? 'Required' : null,
-                      ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: name,
-                      decoration: const InputDecoration(labelText: 'Tower Name *'),
-                      validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: code,
-                      decoration:
-                          const InputDecoration(labelText: 'Tower Code / Identifier'),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextFormField(
-                            controller: floors,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'Floors'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextFormField(
-                            controller: flats,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'Flats'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    TextFormField(
-                      controller: desc,
-                      decoration: const InputDecoration(labelText: 'Description'),
-                    ),
-                    SwitchListTile(
-                      title: const Text('Is Enabled'),
-                      value: isEnabled,
-                      onChanged: (v) => setDlgState(() => isEnabled = v),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                if (!formKey.currentState!.validate()) return;
-                final body = {
-                  'societyId': socId,
-                  'name': name.text.trim(),
-                  'code': code.text.trim(),
-                  if (floors.text.isNotEmpty) 'floors': int.tryParse(floors.text),
-                  if (flats.text.isNotEmpty) 'flatsPerFloor': int.tryParse(flats.text),
-                  'description': desc.text.trim(),
-                  'isEnabled': isEnabled,
-                };
-                try {
-                  final api = context.read<AuthProvider>().api;
-                  if (existing == null) {
-                    await api.post('/towers', body);
-                  } else {
-                    await api.patch('/towers/${existing['id']}', body);
-                  }
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  _load();
-                } catch (e) {
-                  if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx)
-                        .showSnackBar(SnackBar(content: Text(e.toString())));
-                  }
-                }
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Future<void> _openFullForm([Map<String, dynamic>? existing]) async {
     final selected = existing?['societyId']?.toString() ?? _selectedSocietyId ?? (widget.societyId ?? (_societies.isNotEmpty ? _societies.first['id']?.toString() : null));
     final society = _societies.whereType<Map>().cast<Map<String, dynamic>?>().firstWhere((s) => s?['id']?.toString() == selected, orElse: () => null);
@@ -612,7 +477,8 @@ class _TowersScreenState extends State<TowersScreen> {
                 width: 220,
                 child: DropdownButtonFormField<String>(
                   isExpanded: true,
-                  value: _selectedSocietyId,
+                  key: ValueKey(_selectedSocietyId),
+                  initialValue: _selectedSocietyId,
                   decoration: const InputDecoration(
                     labelText: 'Society',
                     isDense: true,
@@ -650,7 +516,7 @@ class _TowersScreenState extends State<TowersScreen> {
                 width: 170,
                 child: DropdownButtonFormField<String>(
                   isExpanded: true,
-                  value: _sortBy,
+                  initialValue: _sortBy,
                   decoration: const InputDecoration(
                     labelText: 'Sort by',
                     isDense: true,

@@ -95,7 +95,8 @@ class _MaintenanceScreenState extends State<MaintenanceScreen> {
               width: 240,
               child: DropdownButtonFormField<String>(
                 isExpanded: true,
-                value: _selectedSocietyId,
+                key: ValueKey(_selectedSocietyId),
+                initialValue: _selectedSocietyId,
                 decoration: const InputDecoration(
                   labelText: 'Society',
                   isDense: true,

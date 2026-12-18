@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/utils/write_result_helper.dart';
+import 'package:saark_bms_frontend/utils/write_result_helper.dart';
 
 void main() {
   test('WriteResultSummary distinguishes verified, simulated, mismatch, timeout, and offline outcomes', () {

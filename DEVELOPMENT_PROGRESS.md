@@ -1,5 +1,51 @@
 # SAARK BMS — Development Progress
 
+## Push-readiness fixes (2026-12-18)
+- Fixed `frontend/test/widget_test.dart` (missing `BrandingProvider`) and `frontend/test/business_login_flow_test.dart` (taps the new "Explore … Portals" link before choosing Distributor).
+- `SocietiesService.create` now assigns a unique `SOC-XXXXXX` Society code. `POST /admin/invitations` now has `JwtAuthGuard` + `RolesGuard`.
+- Verification:
+  - `npm run build`: passed.
+  - `node --test --test-concurrency=1 test/*.test.cjs`: 124 tests, 120 passed, 0 failed, 4 skipped (296 s).
+  - `flutter analyze`: 0 errors, 103 infos (existing `material.dart` deprecation).
+  - `flutter test`: 60 passed, 0 failed.
+  - `flutter build web`: passed.
+  - `git diff --check`: passed.
+  - Not performed: authenticated browser and Mailpit checks. No commit or push.
+
+## Backend editor diagnostic and flaky tests (2026-12-18)
+- Removed unused, deprecated `baseUrl` from `backend/tsconfig.json`; backend test command now `node --test --test-concurrency=1 test/*.test.cjs` (shared MQTT broker on port 1884).
+- Verification:
+  - `npm run build`: passed. `tsc --noEmit`: 0 errors. `backend/scripts/*.ts` type check: 0 errors.
+  - Parallel run (old command): 119 passed, 1 failed (`gate-d-realtime-security` GC-PENDING-02), 4 skipped; that file passed 3/3 alone.
+  - Serial run (new command): 124 tests, 120 passed, 0 failed, 4 skipped (253 s).
+  - VS Code Problems panel: no backend diagnostics.
+  - `git diff --check`: passed. No commit or push.
+
+## Push blockers resolved (2026-12-18)
+- Untracked `backend/saark_bms.sqlite.bak`; seed Super Admin password now from `DEV_SUPERADMIN_PASSWORD`; sender fallback `no-reply@localhost`; old default password removed from Swagger example, `run.bat` and one report.
+- Verification:
+  - `npm run build`: passed. `tsc --noEmit`: 0 errors.
+  - `node --test test/*.test.cjs`: 124 tests, 119 passed, 1 failed, 4 skipped. The failure was `gate-c-reliability` GC-OPEN-02/03 (`waitFor timed out after 1500ms`); it passed in the previous full run and 3/3 times when rerun alone (timing flake, unrelated code).
+  - Repository scan: no tracked databases, `.env`, keys or service-account files; no hard-coded passwords left in source.
+  - `git diff --check`: passed. No commit or push.
+
+## Backend analysis and push-readiness check (2026-12-18)
+- Removed one unused import and one unused variable in the backend.
+- Verification:
+  - `npm run build`: passed. `tsc --noEmit`: 0 errors. `backend/scripts/*.ts` type check: 0 errors.
+  - `node --test test/*.test.cjs`: 124 tests, 120 passed, 0 failed, 4 skipped (73 s).
+  - Tracked-file scan: `backend/saark_bms.sqlite.bak` is still tracked; no `.env`, keys or service-account files tracked.
+  - `git diff --check`: passed. No commit or push.
+
+## Frontend analyzer cleanup (2026-12-18)
+- Cleared all code-level analyzer diagnostics in `frontend/` (dead code removal, `mounted` guards, `initialValue`, `withValues`, casts, braces, final fields, package imports). No dependency changes.
+- Verification (Flutter 3.50.1):
+  - `flutter analyze`: 0 errors, 0 warnings; 103 infos, all the `material.dart` to `material_ui` deprecation (was 143 issues).
+  - `flutter test`: 58 passed, 2 failed (`widget_test.dart`, `business_login_flow_test.dart`); both fail the same way on a clean HEAD worktree.
+  - `flutter build web`: passed.
+  - `git diff --check`: passed.
+  - Backend not touched or rebuilt. No commit or push.
+
 ## Pre-push readiness audit (2026-12-16)
 - Reproduced a fresh clone in the scratchpad (tracked and unignored files only, `npm ci`, own database, port 3101) and confirmed it crashed with "no such table": the working tree uses `synchronize: false` and has no base-schema step.
 - Added `backend/scripts/init-dev-db.ts` (`npm run db:init`, guarded), `npm run start:local`, a full `.env.example`, `DEVELOPER_SETUP.md` and README setup updates. Made `creation-workflow-e2e.test.cjs` self-contained. Redacted a personal email address in PROJECT_HANDOVER.md.

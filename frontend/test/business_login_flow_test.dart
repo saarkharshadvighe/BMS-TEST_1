@@ -36,6 +36,13 @@ void main() {
     }
     await t.tap(find.text('Business'));
     await t.pumpAndSettle();
+    // The redesigned login form opens the business portals from a link
+    // beneath the sign-in card.
+    final explore =
+        find.text('Explore Distributor, Organisation & Builder Portals');
+    await t.ensureVisible(explore);
+    await t.tap(explore);
+    await t.pumpAndSettle();
     await t.tap(find.text('Distributor'));
     await t.pumpAndSettle();
     expect(find.text('Distributor portal'), findsOneWidget);

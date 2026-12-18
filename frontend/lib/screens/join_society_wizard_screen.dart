@@ -52,6 +52,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
           .api
           .get('/residential/society-lookup?code=${_codeCtrl.text.trim()}');
       final soc = Map<String, dynamic>.from(res as Map);
+      if (!mounted) return;
       final towers = await context
           .read<AuthProvider>()
           .api
@@ -356,7 +357,8 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                       if (floors.isNotEmpty) ...[
                         const SizedBox(height: 12),
                         DropdownButtonFormField<int>(
-                          value: _selFloor,
+                          key: ValueKey(_selFloor),
+                          initialValue: _selFloor,
                           decoration: const InputDecoration(
                               labelText: 'Select Floor',
                               border: OutlineInputBorder()),
@@ -387,7 +389,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                       ],
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
-                        value: _residentType,
+                        initialValue: _residentType,
                         decoration: const InputDecoration(
                             labelText: 'Resident Type',
                             border: OutlineInputBorder()),

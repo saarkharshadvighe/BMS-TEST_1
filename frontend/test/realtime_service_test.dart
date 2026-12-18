@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
-import '../lib/services/realtime_service.dart';
-import '../lib/services/realtime_socket_stub.dart';
+import 'package:saark_bms_frontend/services/realtime_service.dart';
+import 'package:saark_bms_frontend/services/realtime_socket_stub.dart';
 
 class _FakeSocketChannel implements RealtimeSocketChannel {
   final List<Map<String, dynamic>> sent = [];
