@@ -88,8 +88,10 @@ before(async () => {
 
 after(async () => {
   if (app) await app.close();
-  if (sqlite) sqlite.close();
-  if (dbPath) fs.rmSync(dbPath, { force: true });
+  if (sqlite) await new Promise((resolve) => sqlite.close(() => resolve()));
+  if (dbPath) {
+    try { fs.rmSync(dbPath, { force: true }); } catch {}
+  }
 });
 
 test('real HTTP creation preserves child relationships and rejects unsafe fallback', async () => {
