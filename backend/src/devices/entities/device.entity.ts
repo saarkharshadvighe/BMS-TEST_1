@@ -140,4 +140,25 @@ export class Device extends BaseAuditEntity {
 
   @Column({ name: 'write_verification_timeout_ms', type: 'integer', nullable: true })
   writeVerificationTimeoutMs: number | null;
+
+  @Column({ name: 'overall_command_deadline_ms', type: 'integer', nullable: true })
+  overallCommandDeadlineMs: number | null;
+
+  @Column({ name: 'offline_failure_threshold', type: 'integer', nullable: true })
+  offlineFailureThreshold: number | null;
+
+  @Column({ name: 'max_offline_recovery_interval_ms', type: 'integer', nullable: true })
+  maxOfflineRecoveryIntervalMs: number | null;
+
+  @Column({ name: 'offline_recovery_backoff_multiplier', type: 'integer', nullable: true })
+  offlineRecoveryBackoffMultiplier: number | null;
+
+  @Column({ name: 'data_stale_after_ms', type: 'integer', nullable: true })
+  dataStaleAfterMs: number | null;
+
+  @Column({ name: 'recovery_success_threshold', type: 'integer', nullable: true })
+  recoverySuccessThreshold: number | null;
+
+  @Column({ name: 'timing_configuration_mode', nullable: true })
+  timingConfigurationMode: 'inherited' | 'master' | 'custom' | null;
 }

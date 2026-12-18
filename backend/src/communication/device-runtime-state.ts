@@ -1,9 +1,14 @@
 import { Device } from '../devices/entities/device.entity';
+import {
+  EffectiveDeviceTiming,
+  resolveEffectiveDeviceTiming,
+} from './device-timing.helper';
 
 export type DeviceAvailability =
   | 'initializing'
   | 'online'
   | 'slow'
+  | 'degraded'
   | 'stale'
   | 'offline'
   | 'recovering'
@@ -36,10 +41,22 @@ export interface DeviceRuntimeState {
   nextPollAtMs: number;
   lastAttemptAtMs: number | null;
   lastSuccessAtMs: number | null;
+  lastResponseAtMs: number | null;
   lastLatencyMs: number | null;
+  averageRttMs: number | null;
   consecutiveTimeouts: number;
   consecutiveFailures: number;
+  consecutiveSuccesses: number;
+  totalRequests: number;
+  totalValidResponses: number;
+  totalHardTimeouts: number;
+  totalLateResponses: number;
+  totalCrcErrors: number;
   backoffMultiplier: number;
+  currentRecoveryIntervalMs: number | null;
+  nextRecoveryAtMs: number | null;
+  lastErrorCode: string | null;
+  effectiveTiming: EffectiveDeviceTiming;
   availability: DeviceAvailability;
   configGeneration: number;
   pollPending: boolean;
@@ -119,7 +136,8 @@ export function buildDeviceRuntimeState(
   const stopBits = Number(dev.stopBits) || 1;
   const dataAddress = Number(dev.dataAddress) || 150;
   const registerCount = Math.min(125, Math.max(1, Number(dev.registerCount) || 79));
-  const fetchingIntervalMs = Math.max(50, Number(dev.fetchingInterval) || 10000);
+  const effectiveTiming = resolveEffectiveDeviceTiming(dev);
+  const fetchingIntervalMs = Math.max(50, effectiveTiming.pollingIntervalMs || Number(dev.fetchingInterval) || 10000);
   const autoPolling = Boolean(dev.autoPolling);
   const isEnabled = dev.isEnabled !== false && !dev.deletedAt;
 
@@ -170,10 +188,22 @@ export function buildDeviceRuntimeState(
     nextPollAtMs: prev && !configChanged ? prev.nextPollAtMs : nowMs + jitter,
     lastAttemptAtMs: prev?.lastAttemptAtMs ?? null,
     lastSuccessAtMs: prev?.lastSuccessAtMs ?? null,
+    lastResponseAtMs: prev?.lastResponseAtMs ?? null,
     lastLatencyMs: prev?.lastLatencyMs ?? null,
+    averageRttMs: prev?.averageRttMs ?? null,
     consecutiveTimeouts: configChanged ? 0 : (prev?.consecutiveTimeouts ?? 0),
     consecutiveFailures: configChanged ? 0 : (prev?.consecutiveFailures ?? 0),
+    consecutiveSuccesses: configChanged ? 0 : (prev?.consecutiveSuccesses ?? 0),
+    totalRequests: prev?.totalRequests ?? 0,
+    totalValidResponses: prev?.totalValidResponses ?? 0,
+    totalHardTimeouts: prev?.totalHardTimeouts ?? 0,
+    totalLateResponses: prev?.totalLateResponses ?? 0,
+    totalCrcErrors: prev?.totalCrcErrors ?? 0,
     backoffMultiplier: configChanged ? 1 : (prev?.backoffMultiplier ?? 1),
+    currentRecoveryIntervalMs: configChanged ? null : (prev?.currentRecoveryIntervalMs ?? null),
+    nextRecoveryAtMs: configChanged ? null : (prev?.nextRecoveryAtMs ?? null),
+    lastErrorCode: configChanged ? null : (prev?.lastErrorCode ?? null),
+    effectiveTiming,
     availability,
     configGeneration,
     pollPending: false,

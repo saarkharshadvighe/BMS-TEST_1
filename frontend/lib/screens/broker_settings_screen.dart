@@ -28,6 +28,7 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
   bool _connected = false;
   String? _mqttError;
   Map<String, dynamic> _metrics = {};
+  Map<String, dynamic> _deviceOverview = {};
   Map<String, dynamic> _realtimeHealth = {};
   List<Map<String, dynamic>> _logs = [];
   List<Map<String, dynamic>> _devices = [];
@@ -136,6 +137,8 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
         _mqttError = status['mqttError']?.toString();
         _metrics = Map<String, dynamic>.from(
             (status['metrics'] as Map?) ?? <String, dynamic>{});
+        _deviceOverview = Map<String, dynamic>.from(
+            (status['deviceOverview'] as Map?) ?? <String, dynamic>{});
         if (healthRes != null) _realtimeHealth = healthRes;
         _devices = parsedDevices;
         if (_devices.isNotEmpty) {
@@ -1042,6 +1045,20 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
                                 style: const TextStyle(fontSize: 11)),
                             visualDensity: VisualDensity.compact,
                           ),
+                          if (_deviceOverview.isNotEmpty) ...[
+                            Chip(
+                              label: Text(
+                                  'Devices: ${_deviceOverview['totalDevices'] ?? 0} (On: ${_deviceOverview['onlineDevices'] ?? 0}, Slow: ${_deviceOverview['slowDevices'] ?? 0}, Deg: ${_deviceOverview['degradedDevices'] ?? 0}, Off: ${_deviceOverview['offlineDevices'] ?? 0})',
+                                  style: const TextStyle(fontSize: 11)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            Chip(
+                              label: Text(
+                                  'Avg RTT: ${_deviceOverview['averageRttMs'] ?? 0} ms • Pending: ${_deviceOverview['pendingRequests'] ?? 0}',
+                                  style: const TextStyle(fontSize: 11)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 12),

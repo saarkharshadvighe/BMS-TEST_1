@@ -584,10 +584,29 @@ export class CommunicationService
       writeQueueDepth: bus.writeQueue.length,
       readQueueDepth: bus.readQueue.length,
     }));
+    const devList = Array.from(this.deviceStates.values());
+    const rtts = devList.map((d) => d.averageRttMs).filter((x): x is number => typeof x === 'number');
+    const avgRttMs = rtts.length > 0 ? Math.round(rtts.reduce((a, b) => a + b, 0) / rtts.length) : 0;
+    const deviceOverview = {
+      totalDevices: devList.length,
+      onlineDevices: devList.filter((d) => d.availability === 'online').length,
+      slowDevices: devList.filter((d) => d.availability === 'slow').length,
+      degradedDevices: devList.filter((d) => d.availability === 'degraded').length,
+      offlineDevices: devList.filter((d) => d.availability === 'offline').length,
+      recoveringDevices: devList.filter((d) => d.availability === 'recovering').length,
+      unknownDevices: devList.filter((d) => d.availability === 'initializing' || d.availability === 'stale').length,
+      disabledDevices: devList.filter((d) => d.availability === 'disabled').length,
+      activeMasters: this.busByDevice.size,
+      uncertainBuses: Array.from(this.busByDevice.values()).filter((b) => b.guardUntilMs > Date.now()).length,
+      averageRttMs: avgRttMs,
+      pendingRequests: this.globalInFlight + Array.from(this.busByDevice.values()).reduce((s, b) => s + b.readQueue.length + b.writeQueue.length, 0),
+      persistenceFailures: this.stateStore.getMetricsSummary().persistenceFailures ?? 0,
+    };
     return {
       hardwareConnected: this.mqttConnected,
       brokerState,
       masterStates,
+      deviceOverview,
       simulationMode: effectiveSim,
       statusLabel: this.mqttConnected ? 'Connected' : 'Not Connected',
       mqttError: this.mqttError,
@@ -2456,6 +2475,7 @@ export class CommunicationService
     const graceMs = opts?.isVerification ? 0 : effectiveTiming.lateResponseGraceMs;
     const hardMs = softMs + graceMs;
 
+    let wasGrace = false;
     const createdAtMs = Date.now();
     const monoStart = performance.now();
     const regs = await new Promise<number[]>((resolve, reject) => {
@@ -2484,22 +2504,42 @@ export class CommunicationService
         state: 'publishing',
         timer: null,
         settled: false,
-        resolve: ({ registers }) => resolve(registers || []),
+        resolve: ({ registers }) => {
+          wasGrace = Boolean(tx.inGrace);
+          resolve(registers || []);
+        },
         reject,
       };
+
+      const rtAtDispatch = this.deviceStates.get(dev.id);
+      if (rtAtDispatch) {
+        rtAtDispatch.totalRequests += 1;
+        rtAtDispatch.lastAttemptAtMs = createdAtMs;
+      }
 
       const onHardTimeout = () => {
         if (bus.inFlight !== tx || tx.settled) return;
         const curRt = this.deviceStates.get(dev.id);
         if (curRt && curRt.configGeneration === tx.configGeneration) {
+          curRt.totalHardTimeouts += 1;
           curRt.consecutiveTimeouts += 1;
           curRt.consecutiveFailures += 1;
-          if (curRt.consecutiveTimeouts >= 3) {
+          curRt.consecutiveSuccesses = 0;
+          curRt.lastErrorCode = 'HARD_TIMEOUT';
+          const failThresh = tx.effectiveTiming?.offlineFailureThreshold ?? 3;
+          if (curRt.consecutiveTimeouts >= failThresh) {
+            const baseRec = tx.effectiveTiming?.offlineRecoveryIntervalMs ?? 15000;
+            const mult = tx.effectiveTiming?.offlineRecoveryBackoffMultiplier ?? 2;
+            const maxRec = tx.effectiveTiming?.maxOfflineRecoveryIntervalMs ?? 120000;
+            const exp = Math.max(0, curRt.consecutiveTimeouts - failThresh);
+            const recMs = Math.min(maxRec, Math.round(baseRec * Math.pow(mult, Math.min(6, exp))));
+            curRt.currentRecoveryIntervalMs = recMs;
+            curRt.nextRecoveryAtMs = Date.now() + recMs;
             curRt.backoffMultiplier = Math.min(8, curRt.backoffMultiplier * 2);
             curRt.availability = 'offline';
             this.stateStore.updateDeviceAvailability(dev.id, 'offline');
           } else {
-            curRt.availability = 'slow';
+            curRt.availability = 'degraded';
             this.stateStore.updateDeviceAvailability(dev.id, 'slow');
           }
         }
@@ -2557,12 +2597,30 @@ export class CommunicationService
       return regs;
     }
 
+    const nowDoneMs = Date.now();
+    const rttSampleMs = Math.max(0, nowDoneMs - createdAtMs);
+    latestRt.totalValidResponses += 1;
+    if (wasGrace) latestRt.totalLateResponses += 1;
+    latestRt.consecutiveSuccesses += 1;
     latestRt.consecutiveTimeouts = 0;
     latestRt.consecutiveFailures = 0;
     latestRt.backoffMultiplier = 1;
-    latestRt.availability = 'online';
-    latestRt.lastSuccessAtMs = Date.now();
-    latestRt.lastLatencyMs = Math.max(0, Date.now() - createdAtMs);
+    latestRt.currentRecoveryIntervalMs = null;
+    latestRt.nextRecoveryAtMs = null;
+    latestRt.lastErrorCode = null;
+    latestRt.lastResponseAtMs = nowDoneMs;
+    latestRt.lastSuccessAtMs = nowDoneMs;
+    latestRt.lastLatencyMs = rttSampleMs;
+    latestRt.averageRttMs =
+      latestRt.averageRttMs === null
+        ? rttSampleMs
+        : Math.round(latestRt.averageRttMs * 0.7 + rttSampleMs * 0.3);
+    const recovThresh = latestRt.effectiveTiming?.recoverySuccessThreshold ?? 1;
+    if (latestRt.availability === 'offline' && latestRt.consecutiveSuccesses < recovThresh) {
+      latestRt.availability = 'recovering';
+    } else {
+      latestRt.availability = wasGrace ? 'slow' : 'online';
+    }
     this.metrics.pollsOk += 1;
     this.latencyMetrics.fc03.record(performance.now() - monoStart);
 

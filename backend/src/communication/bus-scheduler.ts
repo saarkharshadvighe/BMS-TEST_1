@@ -38,8 +38,18 @@ export function computeNextDueTimeMs(
   state: DeviceRuntimeState,
   nowMs: number,
   wireFloorMs: number,
-  maxBackoffMs = 60000,
+  maxBackoffMs = 120000,
 ): number {
+  if (
+    (state.availability === 'offline' || state.availability === 'recovering') &&
+    state.currentRecoveryIntervalMs &&
+    state.currentRecoveryIntervalMs > 0
+  ) {
+    const cap = state.effectiveTiming?.maxOfflineRecoveryIntervalMs ?? maxBackoffMs;
+    const bounded = Math.max(wireFloorMs, Math.min(cap, state.currentRecoveryIntervalMs));
+    state.effectiveIntervalMs = bounded;
+    return nowMs + bounded;
+  }
   const baseMs = Math.max(wireFloorMs, state.fetchingIntervalMs);
   const effective = Math.min(maxBackoffMs, baseMs * state.backoffMultiplier);
   state.effectiveIntervalMs = effective;

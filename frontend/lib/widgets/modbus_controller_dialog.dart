@@ -93,6 +93,10 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
   late final TextEditingController _manualReadTimeoutSecCtrl;
   late final TextEditingController _writeAckTimeoutSecCtrl;
   late final TextEditingController _writeVerifyTimeoutSecCtrl;
+  late final TextEditingController _failThreshCtrl;
+  late final TextEditingController _maxOfflineMsCtrl;
+  late final TextEditingController _staleAfterMsCtrl;
+  late final TextEditingController _recovSuccessThreshCtrl;
 
   late bool _autoPolling;
   late List<Map<String, dynamic>> _slots;
@@ -137,6 +141,10 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
     _manualReadTimeoutSecCtrl = TextEditingController(text: msToSecText(e?['manualReadTimeoutMs']));
     _writeAckTimeoutSecCtrl = TextEditingController(text: msToSecText(e?['writeAckTimeoutMs']));
     _writeVerifyTimeoutSecCtrl = TextEditingController(text: msToSecText(e?['writeVerificationTimeoutMs']));
+    _failThreshCtrl = TextEditingController(text: e?['offlineFailureThreshold']?.toString() ?? '');
+    _maxOfflineMsCtrl = TextEditingController(text: e?['maxOfflineRecoveryIntervalMs']?.toString() ?? '');
+    _staleAfterMsCtrl = TextEditingController(text: e?['dataStaleAfterMs']?.toString() ?? '');
+    _recovSuccessThreshCtrl = TextEditingController(text: e?['recoverySuccessThreshold']?.toString() ?? '');
     _autoPolling = e?['autoPolling'] ?? true;
     _slots = SensorSlotsHelper.defaultEightSlots(e?['sensorSlots']);
   }
@@ -161,6 +169,10 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
     _manualReadTimeoutSecCtrl.dispose();
     _writeAckTimeoutSecCtrl.dispose();
     _writeVerifyTimeoutSecCtrl.dispose();
+    _failThreshCtrl.dispose();
+    _maxOfflineMsCtrl.dispose();
+    _staleAfterMsCtrl.dispose();
+    _recovSuccessThreshCtrl.dispose();
     super.dispose();
   }
 
@@ -210,6 +222,10 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
       'manualReadTimeoutMs': parseSecToMs(_manualReadTimeoutSecCtrl),
       'writeAckTimeoutMs': parseSecToMs(_writeAckTimeoutSecCtrl),
       'writeVerificationTimeoutMs': parseSecToMs(_writeVerifyTimeoutSecCtrl),
+      'offlineFailureThreshold': parseOptInt(_failThreshCtrl),
+      'maxOfflineRecoveryIntervalMs': parseOptInt(_maxOfflineMsCtrl),
+      'dataStaleAfterMs': parseOptInt(_staleAfterMsCtrl),
+      'recoverySuccessThreshold': parseOptInt(_recovSuccessThreshCtrl),
       'autoPolling': _autoPolling,
       'sensorSlots': SensorSlotsHelper.buildPayload(_slots),
       'isEnabled': true,
@@ -631,6 +647,10 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
                               _manualReadTimeoutSecCtrl.clear();
                               _writeAckTimeoutSecCtrl.clear();
                               _writeVerifyTimeoutSecCtrl.clear();
+                              _failThreshCtrl.clear();
+                              _maxOfflineMsCtrl.clear();
+                              _staleAfterMsCtrl.clear();
+                              _recovSuccessThreshCtrl.clear();
                             }),
                             child: const Text('Restore Inherited', style: TextStyle(fontSize: 12)),
                           ),
@@ -778,6 +798,86 @@ class _ModbusControllerFormBodyState extends State<_ModbusControllerFormBody> {
                                       if (v == null || v.trim().isEmpty) return null;
                                       final n = int.tryParse(v.trim());
                                       if (n == null || n < 1000 || n > 300000) return '1000–300000';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Offline Failures',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _failThreshCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(hintText: '3', isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final n = int.tryParse(v.trim());
+                                      if (n == null || n < 1 || n > 20) return '1–20';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Max Recovery (ms)',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _maxOfflineMsCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(hintText: '120000', isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final n = int.tryParse(v.trim());
+                                      if (n == null || n < 5000 || n > 600000) return '5000–600000';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Freshness / Stale (ms)',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _staleAfterMsCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(hintText: '30000', isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final n = int.tryParse(v.trim());
+                                      if (n == null || n < 2000 || n > 600000) return '2000–600000';
+                                      return null;
+                                    },
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _labeledField(
+                                  label: 'Recovery Successes',
+                                  small: true,
+                                  child: TextFormField(
+                                    controller: _recovSuccessThreshCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(hintText: '1', isDense: true),
+                                    validator: (v) {
+                                      if (v == null || v.trim().isEmpty) return null;
+                                      final n = int.tryParse(v.trim());
+                                      if (n == null || n < 1 || n > 10) return '1–10';
                                       return null;
                                     },
                                   ),
