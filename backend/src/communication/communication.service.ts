@@ -261,6 +261,7 @@ interface DeviceBusState {
   physicalBusKey: string;
   topicDeviceId: string;
   inFlight: PendingTx | null;
+  writePreparing: boolean;
   writeQueue: QueuedWriteTask[];
   readQueue: QueuedReadTask[];
   consecutiveWrites: number;
@@ -692,6 +693,7 @@ export class CommunicationService
         physicalBusKey,
         topicDeviceId: tid,
         inFlight: null,
+        writePreparing: false,
         writeQueue: [],
         readQueue: [],
         consecutiveWrites: 0,
@@ -939,6 +941,16 @@ export class CommunicationService
   }
 
   private setBusInFlight(bus: DeviceBusState, tx: PendingTx) {
+    if (bus.inFlight && bus.inFlight !== tx) {
+      this.releaseInFlight(
+        bus,
+        bus.inFlight,
+        'aborted',
+        'Superseded in-flight transaction',
+        undefined,
+        new Error('Superseded in-flight transaction'),
+      );
+    }
     bus.inFlight = tx;
     this.globalInFlight += 1;
     if (this.globalInFlight > this.maxObservedGlobalInFlight) {
@@ -1066,7 +1078,7 @@ export class CommunicationService
 
   private scheduleDispatch(bus: DeviceBusState) {
     if (this.shuttingDown || !this.mqttConnected) return;
-    if (bus.inFlight || (bus.writeQueue.length === 0 && bus.readQueue.length === 0)) return;
+    if (bus.inFlight || bus.writePreparing || (bus.writeQueue.length === 0 && bus.readQueue.length === 0)) return;
     if (bus.dispatchScheduled) return;
 
     const nowMono = performance.now();
@@ -1077,7 +1089,7 @@ export class CommunicationService
       bus.dispatchTimer = null;
       bus.dispatchScheduled = false;
       if (this.shuttingDown || !this.mqttConnected) return;
-      if (bus.inFlight || (bus.writeQueue.length === 0 && bus.readQueue.length === 0)) return;
+      if (bus.inFlight || bus.writePreparing || (bus.writeQueue.length === 0 && bus.readQueue.length === 0)) return;
       if (!this.isGatewaySubscriptionReady(bus.topicDeviceId)) {
         // Wait for SUBACK readiness before dispatching queued hardware writes/reads
         return;
@@ -2221,7 +2233,7 @@ export class CommunicationService
       return;
     }
     const guardRemainMs = Math.max(0, Math.ceil(bus.guardUntilMonoMs - performance.now()));
-    if (bus.inFlight || guardRemainMs > 0 || this.hasActiveVerificationReservation(bus)) {
+    if (bus.inFlight || bus.writePreparing || guardRemainMs > 0 || this.hasActiveVerificationReservation(bus)) {
       const wait = guardRemainMs > 0 ? guardRemainMs : 25;
       this.scheduleBusWakeup(bus, wait);
       return;
@@ -2493,6 +2505,12 @@ export class CommunicationService
       bus.recentSlaveTimeouts.delete(sameSlaveKey);
     }
 
+    if (bus.writePreparing) {
+      if (canQueueManual) {
+        return enqueueManualRead();
+      }
+      throw new BadRequestException('RS485 bus busy (write preparing)');
+    }
     if (bus.inFlight) {
       if (
         canCoalescePendingRead(bus.inFlight, {
@@ -3099,6 +3117,8 @@ export class CommunicationService
             finishReject(new Error('Write cancelled before dispatch (disconnected, disabled, or reconfigured)'));
             return;
           }
+          bus.writePreparing = true;
+          try {
           if (opts?.authorizeBeforeDispatch) {
             let authorized = false;
             try {
@@ -3140,6 +3160,9 @@ export class CommunicationService
             });
             finishReject(new Error('Write cancelled before dispatch: audit durability unavailable'));
             return;
+          }
+          } finally {
+            bus.writePreparing = false;
           }
           const slaveId = Number(dev.slaveAddress) || 1;
           const wireAddr = toModbusWireAddress(address, this.wireMode);
