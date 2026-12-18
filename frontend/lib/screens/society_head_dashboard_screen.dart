@@ -5,7 +5,8 @@ import '../providers/auth_provider.dart';
 
 class SocietyHeadDashboardScreen extends StatefulWidget {
   final void Function(String tabKey) onNavigateTab;
-  const SocietyHeadDashboardScreen({super.key, required this.onNavigateTab});
+  final String? societyId;
+  const SocietyHeadDashboardScreen({super.key, required this.onNavigateTab, this.societyId});
 
   @override
   State<SocietyHeadDashboardScreen> createState() =>
@@ -20,6 +21,7 @@ class _SocietyHeadDashboardScreenState
   int _flats = 0;
   int _residents = 0;
   int _devices = 0;
+  int _staff = 0;
   int _issues = 0;
   int _pendingApprovals = 0;
   List<dynamic> _logs = [];
@@ -31,27 +33,29 @@ class _SocietyHeadDashboardScreenState
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() => _loading = true);
     final api = context.read<AuthProvider>().api;
     try {
       final results = await Future.wait([
         api.get('/societies'),
-        api.get('/towers'),
-        api.get('/devices'),
+        api.get(widget.societyId == null ? '/towers' : '/towers?societyId=${Uri.encodeQueryComponent(widget.societyId!)}'),
+        api.get(widget.societyId == null ? '/devices' : '/devices?societyId=${Uri.encodeQueryComponent(widget.societyId!)}'),
         api.get('/complaints'),
         api.get('/residential/pending-approvals'),
         api.get('/audit-logs?limit=3'),
-        api.get('/users/resident-count'),
+        api.get('/users/resident-count${widget.societyId == null ? '' : '?societyId=${Uri.encodeQueryComponent(widget.societyId!)}'}'),
+        api.get('/staff${widget.societyId == null ? '' : '?societyId=${Uri.encodeQueryComponent(widget.societyId!)}'}'),
       ]);
       if (!mounted) return;
       final socs = results[0] as List<dynamic>;
       final towers = results[1] as List<dynamic>;
       final approvals = results[4] as List<dynamic>;
       final totalFlats = towers.fold<int>(
-          0, (s, t) => s + ((t['flats'] ?? 0) as num).toInt());
+          0, (s, t) => s + ((t['flatsCount'] ?? t['flats'] ?? 0) as num).toInt());
       setState(() {
         final societyId = context.read<AuthProvider>().workspace?['societyId'];
-        final match = socs.cast<Map>().where((s) => s['id'] == societyId).toList();
+        final match = socs.cast<Map>().where((s) => s['id']?.toString() == (widget.societyId ?? societyId)?.toString()).toList();
         _society = match.isNotEmpty
             ? Map<String, dynamic>.from(match.first)
             : null;
@@ -61,6 +65,7 @@ class _SocietyHeadDashboardScreenState
         _pendingApprovals =
             approvals.where((a) => a['status'] == 'Pending Approval').length;
         _devices = (results[2] as List).length;
+        _staff = (results[7] as List).length;
         _issues = (results[3] as List).length;
         _logs = results[5] as List<dynamic>;
         _loading = false;
@@ -146,7 +151,7 @@ class _SocietyHeadDashboardScreenState
                   _stat('Flats', '$_flats', Icons.door_front_door, 'towers'),
                   _stat('Residents', '$_residents', Icons.people, 'residents'),
                   _stat('Equipment', '$_devices', Icons.sensors, 'equipment'),
-                  _stat('Staff', '0', Icons.engineering, 'staff'),
+                  _stat('Staff', '$_staff', Icons.engineering, 'staff'),
                   _stat('Open Issues', '$_issues', Icons.report_problem, 'issues'),
                 ],
               );

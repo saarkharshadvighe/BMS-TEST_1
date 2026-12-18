@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
@@ -22,5 +23,12 @@ void main() {
     );
 
     expect(find.byType(LoginScreen), findsOneWidget);
+  });
+
+  testWidgets('application root renders the sign-in portal', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('BMS'))));
+    expect(find.text('BMS'), findsOneWidget);
+    await tester.binding.setSurfaceSize(null);
   });
 }

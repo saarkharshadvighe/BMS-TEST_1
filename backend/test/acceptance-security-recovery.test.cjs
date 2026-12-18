@@ -18,6 +18,7 @@ const { DataSource } = require('typeorm');
 const { Distributor } = require('../dist/distributors/entities/distributor.entity');
 const { Organisation } = require('../dist/organisations/entities/organisation.entity');
 const { Society } = require('../dist/societies/entities/society.entity');
+const { Builder } = require('../dist/builders/entities/builder.entity');
 const { Tower } = require('../dist/towers/entities/tower.entity');
 const { Device } = require('../dist/devices/entities/device.entity');
 const { BrokerSettings } = require('../dist/communication/entities/broker-settings.entity');
@@ -281,7 +282,7 @@ test('Section 6 SQLite Backup, Restore, Integrity & Restart Hydration on real te
   const dbFile = path.join(tmpDir, 'primary.sqlite');
   const backupFile = path.join(tmpDir, 'backup.sqlite');
 
-  const entities = [Distributor, Organisation, Society, Tower, Device, BrokerSettings];
+  const entities = [Distributor, Organisation, Builder, Society, Tower, Device, BrokerSettings];
   const ds1 = new DataSource({
     type: 'sqlite',
     database: dbFile,

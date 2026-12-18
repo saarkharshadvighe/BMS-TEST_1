@@ -24,13 +24,13 @@ export class UsersController {
   constructor(private readonly service: UsersService) {}
 
   @Get('resident-count')
-  residentCount(@CurrentUser() user: AuthUser) {
-    return this.service.findResidentCount(user);
+  residentCount(@CurrentUser() user: AuthUser, @Query('societyId') societyId?: string, @Query('towerId') towerId?: string) {
+    return this.service.findResidentCount(user, societyId, towerId);
   }
 
   @Get()
-  findAll(@CurrentUser() user: AuthUser, @Query('search') search?: string) {
-    return this.service.findAll(user, search);
+  findAll(@CurrentUser() user: AuthUser, @Query('search') search?: string, @Query('towerId') towerId?: string, @Query('societyId') societyId?: string, @Query('excludeResidents') excludeResidents?: string) {
+    return this.service.findAll(user, search, towerId, societyId, excludeResidents === 'true');
   }
 
   @Roles(

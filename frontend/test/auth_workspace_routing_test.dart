@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saark_bms_frontend/widgets/app_shell.dart';
 import 'package:saark_bms_frontend/widgets/super_admin_shell.dart';
 import 'package:saark_bms_frontend/widgets/distributor_shell.dart';
-import 'package:saark_bms_frontend/widgets/society_head_shell.dart';
+import 'package:saark_bms_frontend/widgets/society_workspace_shell.dart';
 import 'package:saark_bms_frontend/screens/residential_dashboard_screen.dart';
 
 void main() {
@@ -49,7 +49,7 @@ void main() {
         assignmentId: 'society',
         assignments: assignments,
       ),
-      isA<SocietyHeadShell>(),
+      isA<SocietyWorkspaceShell>(),
     );
     expect(
       buildAuthorizedWorkspaceShell(

@@ -6,6 +6,10 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
   private readonly transporter: nodemailer.Transporter;
 
+  private getFrontendUrl(): string {
+    return (process.env.FRONTEND_URL || 'http://127.0.0.1:8080').replace(/\/+$/, '');
+  }
+
   constructor() {
     const host = process.env.SMTP_HOST || '127.0.0.1';
     const port = Number(process.env.SMTP_PORT || 1025);
@@ -26,6 +30,16 @@ export class MailService {
     });
   }
 
+  async sendResidentCode(email: string, code: string) {
+    const delivery = await this.transporter.sendMail({
+      from: { name: 'Resident verification', address: process.env.MAIL_FROM_ADDRESS || 'no-reply@localhost' },
+      to: { name: '', address: email },
+      subject: 'Verify your resident membership',
+      text: 'Your verification code is ' + code + '. It expires in 30 minutes. If you did not request this, ignore this message.',
+    });
+    if (!delivery.accepted?.length) throw new Error('Verification mail not accepted');
+  }
+
   async sendDistributorApprovalEmail(params: {
     to: string;
     contactName: string;
@@ -36,8 +50,7 @@ export class MailService {
   }): Promise<{ sent: boolean; error?: string }> {
     const fromAddr = process.env.MAIL_FROM_ADDRESS || 'siddhi.saark@gmail.com';
     const fromName = process.env.MAIL_FROM_NAME || 'SAARK BMS';
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:8080';
-    const activationUrl = `${frontendUrl}/#/activate-account?token=${params.token}`;
+    const activationUrl = `${this.getFrontendUrl()}/#/activate-account?token=${params.token}`;
 
     const html = `
 <!DOCTYPE html>
@@ -107,8 +120,7 @@ export class MailService {
   }): Promise<{ sent: boolean; error?: string }> {
     const fromAddr = process.env.MAIL_FROM_ADDRESS || 'siddhi.saark@gmail.com';
     const fromName = process.env.MAIL_FROM_NAME || 'SAARK BMS';
-    const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:8080';
-    const activationUrl = `${frontendUrl}/#/activate-account?token=${params.token}`;
+    const activationUrl = `${this.getFrontendUrl()}/#/activate-account?token=${params.token}`;
 
     const html = `
 <!DOCTYPE html>
@@ -153,6 +165,55 @@ export class MailService {
       return { sent: true };
     } catch (err: any) {
       this.logger.error(`Failed to send Society Head invite to ${params.to}: ${err?.message}`);
+      return { sent: false, error: err?.message || 'SMTP delivery failed' };
+    }
+  }
+
+  async sendOrganisationInvitationEmail(params: {
+    to: string;
+    fullName: string;
+    organisationName: string;
+    token: string;
+    role?: string;
+    workspaceName?: string;
+    brandName?: string;
+  }): Promise<{ sent: boolean; error?: string }> {
+    const fromAddr = process.env.MAIL_FROM_ADDRESS || 'siddhi.saark@gmail.com';
+    const fromName = process.env.MAIL_FROM_NAME || 'SAARK BMS';
+    const activationUrl = `${this.getFrontendUrl()}/#/activate-account?token=${params.token}`;
+    const roleLabel = ({
+      organisation_admin: 'Organisation Administrator',
+      builder_admin: 'Builder Administrator',
+      subbuilder_admin: 'Sub-builder Administrator',
+      society_admin: 'Society Head',
+      staff: 'Staff member',
+      technician: 'Technician',
+    } as Record<string, string>)[params.role ?? 'organisation_admin'] ?? 'Administrator';
+    const workspaceName = params.workspaceName ?? params.organisationName;
+    const brandName = params.brandName ?? 'SAARK BMS';
+    const html = `
+<!DOCTYPE html><html><body style="margin:0;padding:0;background:#F1F5F9;font-family:Arial,Helvetica,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 16px"><tr><td align="center">
+    <table width="600" cellpadding="0" cellspacing="0" style="background:#FFF;border-radius:12px;border:1px solid #E2E8F0">
+      <tr><td style="background:#0B202D;padding:24px 32px;color:#FFF"><h1 style="margin:0;color:#5EEAD4">${brandName}</h1><p>${roleLabel} invitation</p></td></tr>
+      <tr><td style="padding:32px;color:#1E293B;font-size:14px;line-height:1.6"><h2>Activate your Organisation workspace</h2>
+        <p>Dear ${params.fullName},</p><p>You have been invited as <strong>${roleLabel}</strong> to <strong>${workspaceName}</strong>.</p>
+        <p style="text-align:center;margin:28px 0"><a href="${activationUrl}" style="background:#0D9488;color:#FFF;text-decoration:none;padding:12px 28px;border-radius:8px;font-weight:bold;display:inline-block">Activate Your Account</a></p>
+        <p style="font-size:12px;color:#64748B">This activation link expires in 24 hours and can only be used once.</p>
+      </td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`;
+    try {
+      await this.transporter.sendMail({
+        from: `"${fromName}" <${fromAddr}>`,
+        to: params.to,
+        subject: `${brandName} — ${workspaceName} ${roleLabel} Invitation`,
+        html,
+      });
+      return { sent: true };
+    } catch (err: any) {
+      this.logger.error(`Failed to send Organisation invite to ${params.to}: ${err?.message}`);
       return { sent: false, error: err?.message || 'SMTP delivery failed' };
     }
   }

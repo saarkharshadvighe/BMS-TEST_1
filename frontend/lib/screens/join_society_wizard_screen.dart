@@ -39,7 +39,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   bool _awaitingVerification = false;
   bool _submitted = false;
   final _otpCtrl = TextEditingController();
-  String? _devCode;
+  String? _membershipId;
 
   Future<void> _lookupSociety() async {
     setState(() {
@@ -120,7 +120,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       if (!mounted) return;
       setState(() {
         _awaitingVerification = true;
-        _devCode = (res as Map)['devVerificationCode']?.toString();
+        _membershipId = (res as Map)['membershipId']?.toString();
         _loading = false;
       });
     } catch (e) {
@@ -141,6 +141,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       await context.read<AuthProvider>().api.post('/residential/verify-email', {
         'email': _emailCtrl.text.trim(),
         'code': _otpCtrl.text.trim(),
+        'membershipId': _membershipId,
       });
       if (!mounted) return;
       setState(() {
@@ -226,13 +227,6 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                             fontSize: 20, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     Text('Enter the 6-digit code sent to ${_emailCtrl.text}'),
-                    if (_devCode != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text('Dev Code: $_devCode',
-                            style: const TextStyle(
-                                color: teal, fontWeight: FontWeight.bold)),
-                      ),
                     const SizedBox(height: 14),
                     TextField(
                       controller: _otpCtrl,

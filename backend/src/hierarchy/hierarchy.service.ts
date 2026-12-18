@@ -8,6 +8,9 @@ import { Tower } from '../towers/entities/tower.entity';
 import { Device } from '../devices/entities/device.entity';
 import { User } from '../users/entities/user.entity';
 import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
+import { Builder } from '../builders/entities/builder.entity';
+import { Project } from '../projects/entities/project.entity';
+import { RoleName } from '../common/enums/role.enum';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 
@@ -22,6 +25,8 @@ export class HierarchyService {
     @InjectRepository(User) private readonly userRepo: Repository<User>,
     @InjectRepository(UserRoleAssignment)
     private readonly assignmentRepo: Repository<UserRoleAssignment>,
+    @InjectRepository(Builder) private readonly builderRepo: Repository<Builder>,
+    @InjectRepository(Project) private readonly projectRepo: Repository<Project>,
   ) {}
 
   async getTree(user: AuthUser) {
@@ -176,5 +181,44 @@ export class HierarchyService {
       note: 'Sensitive credentials and password hashes are excluded.',
       hierarchy: tree,
     };
+  }
+
+  async search(user: AuthUser, query: string) {
+    const q = (query ?? '').trim().toLowerCase();
+    if (q.length < 2) return [];
+    const tree = await this.getTree(user);
+    const results: Array<{ type: string; id: string; name: string; parentName?: string }> = [];
+    const walk = (node: any, parentName?: string) => {
+      const name = String(node.name ?? node.serialNumber ?? node.code ?? '');
+      if (name.toLowerCase().includes(q)) results.push({ type: node.type ?? 'entity', id: node.id, name, parentName });
+      for (const child of node.children ?? []) walk(child, name || parentName);
+    };
+    tree.forEach((root: any) => walk(root));
+    const assignment = user.activeAssignment;
+    const builders = await this.builderRepo.find({ where: { deletedAt: IsNull() }, order: { createdAt: 'ASC' } });
+    const visibleBuilders = builders.filter((b) => {
+      if (ScopeHelper.isSuperAdmin(user)) return true;
+      if (assignment.role === RoleName.DISTRIBUTOR_ADMIN) return b.distributorId === assignment.distributorId;
+      if (assignment.role === RoleName.ORGANISATION_ADMIN) return b.organisationId === assignment.organisationId;
+      if (assignment.role === RoleName.BUILDER_ADMIN || assignment.role === RoleName.SUBBUILDER_ADMIN) {
+        return b.id === assignment.builderId || b.parentBuilderId === assignment.builderId;
+      }
+      return false;
+    });
+    visibleBuilders.forEach((b) => {
+      if (b.name.toLowerCase().includes(q)) {
+        results.push({ type: b.parentBuilderId ? 'sub-builder' : 'builder', id: b.id, name: b.name });
+      }
+    });
+    const visibleBuilderIds = new Set(visibleBuilders.map((b) => b.id));
+    const projects = await this.projectRepo.find({ where: { deletedAt: IsNull() }, order: { createdAt: 'ASC' } });
+    projects.forEach((p) => {
+      const visible = ScopeHelper.isSuperAdmin(user) ||
+        (assignment.role === RoleName.DISTRIBUTOR_ADMIN && visibleBuilders.some((b) => b.id === p.builderId)) ||
+        (assignment.role === RoleName.ORGANISATION_ADMIN && (p.organisationId === assignment.organisationId || (!!p.builderId && visibleBuilderIds.has(p.builderId)))) ||
+        ((assignment.role === RoleName.BUILDER_ADMIN || assignment.role === RoleName.SUBBUILDER_ADMIN) && !!p.builderId && visibleBuilderIds.has(p.builderId));
+      if (visible && p.name.toLowerCase().includes(q)) results.push({ type: 'project', id: p.id, name: p.name });
+    });
+    return results.slice(0, 100);
   }
 }

@@ -46,14 +46,23 @@ export class ProjectsService {
           scopeDist: a.distributorId,
         });
       } else if (a.role === RoleName.ORGANISATION_ADMIN && a.organisationId) {
-        qb.andWhere('(p.organisationId = :scopeOrg OR b.organisationId = :scopeOrg)', {
+        qb.andWhere('(p.organisationId = :scopeOrg OR p.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id = :scopeOrg AND deleted_at IS NULL) OR b.organisationId = :scopeOrg OR b.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id = :scopeOrg AND deleted_at IS NULL))', {
           scopeOrg: a.organisationId,
         });
+      } else if ((a.role === RoleName.BUILDER_ADMIN || a.role === RoleName.SUBBUILDER_ADMIN) && a.builderId) {
+        qb.andWhere(a.role === RoleName.BUILDER_ADMIN
+          ? '(p.builderId = :scopeBuilder OR p.builderId IN (SELECT id FROM builders WHERE parent_builder_id = :scopeBuilder AND deleted_at IS NULL))'
+          : 'p.builderId = :scopeBuilder', { scopeBuilder: a.builderId });
       } else {
         throw new ForbiddenException('Access denied to projects');
       }
     }
-    if (organisationId) qb.andWhere('p.organisationId = :organisationId', { organisationId });
+    if (organisationId) {
+      qb.andWhere(
+        '(p.organisationId = :organisationId OR p.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id = :organisationId AND deleted_at IS NULL))',
+        { organisationId },
+      );
+    }
     if (builderId) qb.andWhere('p.builderId = :builderId', { builderId });
     return qb.getMany();
   }
@@ -78,13 +87,14 @@ export class ProjectsService {
 
     if (!ScopeHelper.isSuperAdmin(user)) {
       const a = user.activeAssignment;
-      const inScope = (distId?: string | null, orgId?: string | null) =>
+      const inScope = (distId?: string | null, orgId?: string | null, targetBuilderId?: string | null, parentBuilderId?: string | null) =>
         (a.role === RoleName.DISTRIBUTOR_ADMIN && !!distId && distId === a.distributorId) ||
-        (a.role === RoleName.ORGANISATION_ADMIN && !!orgId && orgId === a.organisationId);
+        (a.role === RoleName.ORGANISATION_ADMIN && !!orgId && orgId === a.organisationId) ||
+        ((a.role === RoleName.BUILDER_ADMIN || a.role === RoleName.SUBBUILDER_ADMIN) && (targetBuilderId === a.builderId || (a.role === RoleName.BUILDER_ADMIN && parentBuilderId === a.builderId)));
       if (org && !inScope(org.distributorId, org.id)) {
         throw new ForbiddenException('Organisation is outside your network');
       }
-      if (builder && !inScope(builder.distributorId, builder.organisationId)) {
+      if (builder && !inScope(builder.distributorId, builder.organisationId, builder.id, builder.parentBuilderId)) {
         throw new ForbiddenException('Builder is outside your network');
       }
     }
@@ -111,5 +121,24 @@ export class ProjectsService {
       updatedValues: saved,
     });
     return saved;
+  }
+
+  async update(user: AuthUser, id: string, dto: Partial<Project>) {
+    const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!existing) throw new NotFoundException('Project not found');
+    const ownerChanged = dto.organisationId !== undefined && dto.organisationId !== existing.organisationId || dto.builderId !== undefined && dto.builderId !== existing.builderId;
+    if (ownerChanged) throw new ForbiddenException('Project ownership cannot be changed after creation');
+    const org = existing.organisationId ? await this.orgRepo?.findOne({ where: { id: existing.organisationId, deletedAt: IsNull() } }) : null;
+    const builder = existing.builderId ? await this.builderRepo?.findOne({ where: { id: existing.builderId, deletedAt: IsNull() } }) : null;
+    if (!ScopeHelper.isSuperAdmin(user)) {
+      const a = user.activeAssignment;
+      const allowed = a.role === RoleName.DISTRIBUTOR_ADMIN && ((org?.distributorId ?? builder?.distributorId) === a.distributorId) ||
+        a.role === RoleName.ORGANISATION_ADMIN && org?.id === a.organisationId ||
+        (a.role === RoleName.BUILDER_ADMIN || a.role === RoleName.SUBBUILDER_ADMIN) && (builder?.id === a.builderId || (a.role === RoleName.BUILDER_ADMIN && builder?.parentBuilderId === a.builderId));
+      if (!allowed) throw new ForbiddenException('Project is outside your active workspace');
+    }
+    for (const field of EDITABLE_FIELDS) if (dto[field] !== undefined) (existing as any)[field] = dto[field];
+    existing.updatedBy = user.username;
+    return this.repo.save(existing);
   }
 }

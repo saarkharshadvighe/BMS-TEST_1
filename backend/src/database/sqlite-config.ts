@@ -1,4 +1,5 @@
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
+import { Builder } from '../builders/entities/builder.entity';
 import { AddDesiredRegisters1700000000001 } from './migrations/1700000000001-AddDesiredRegisters';
 import { AddCommitBoundaryColumns1700000000002 } from './migrations/1700000000002-AddCommitBoundaryColumns';
 
@@ -29,10 +30,16 @@ export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOp
     ? false
     : isTest || process.env.DB_ALLOW_DEV_SYNC === 'true';
 
+  const resolvedEntities =
+    entities.some((e) => e?.name === 'Society') &&
+    !entities.some((e) => e?.name === 'Builder')
+      ? [...entities, Builder]
+      : entities;
+
   return {
     type: 'sqlite',
     database: dbPath,
-    entities,
+    entities: resolvedEntities,
     synchronize,
     dropSchema: false,
     migrations: [AddDesiredRegisters1700000000001, AddCommitBoundaryColumns1700000000002],

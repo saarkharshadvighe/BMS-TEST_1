@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/status_badge.dart';
@@ -47,6 +48,7 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
     required String distributorId,
     required String email,
     required String invitationStatus,
+    String? devActivationToken,
   }) {
     showDialog(
       context: context,
@@ -69,6 +71,44 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
               Text('Registered Email: $email'),
               const Text('Account Status: Pending Activation'),
               Text('Invitation Status: $invitationStatus'),
+              if (devActivationToken != null && devActivationToken.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Activation Token (use in Activate Invitation to set password & create Firebase login):',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SelectableText(
+                          devActivationToken,
+                          style: const TextStyle(
+                              fontFamily: 'monospace', fontSize: 12),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Copy Token',
+                        icon: const Icon(Icons.copy, size: 16),
+                        onPressed: () {
+                          Clipboard.setData(
+                              ClipboardData(text: devActivationToken));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                content: Text('Activation token copied!')),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               const Text(
                 'Test Inbox URL: http://localhost:8025',
@@ -148,6 +188,8 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
                       invitationStatus:
                           (res['invitationStatus'] ?? 'Captured in Test Inbox')
                               .toString(),
+                      devActivationToken:
+                          res['devActivationToken']?.toString(),
                     );
                   }
                 } catch (e) {
@@ -228,6 +270,8 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
                     distributorId: distId.toString(),
                     email: app['contactEmail'] ?? '-',
                     invitationStatus: invStatus.toString(),
+                    devActivationToken:
+                        res['devActivationToken']?.toString(),
                   );
                 }
                 } catch (e) {

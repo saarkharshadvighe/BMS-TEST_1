@@ -28,9 +28,11 @@ export class TowersController {
   findAll(
     @CurrentUser() user: AuthUser,
     @Query('societyId') societyId?: string,
+    @Query('builderId') builderId?: string,
+    @Query('organisationId') organisationId?: string,
     @Query('search') search?: string,
   ) {
-    return this.service.findAll(user, societyId, search);
+    return this.service.findAll(user, societyId, search, builderId, organisationId);
   }
 
   @Get(':id')
@@ -47,6 +49,8 @@ export class TowersController {
     RoleName.SUPER_ADMIN,
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
+    RoleName.BUILDER_ADMIN,
+    RoleName.SUBBUILDER_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.SOCIETY_HEAD,
   )
@@ -59,6 +63,8 @@ export class TowersController {
     RoleName.SUPER_ADMIN,
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
+    RoleName.BUILDER_ADMIN,
+    RoleName.SUBBUILDER_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.SOCIETY_HEAD,
   )
@@ -71,6 +77,8 @@ export class TowersController {
     RoleName.SUPER_ADMIN,
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
+    RoleName.BUILDER_ADMIN,
+    RoleName.SUBBUILDER_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.SOCIETY_HEAD,
   )

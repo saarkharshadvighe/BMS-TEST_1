@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/branding_provider.dart';
+import '../widgets/workspace_brand.dart';
 import '../widgets/status_badge.dart';
 
 class ResidentialDashboardScreen extends StatefulWidget {
@@ -85,7 +87,7 @@ class _ResidentialDashboardScreenState
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
-    const navy = Color(0xFF0D2432);
+    final navy = context.watch<BrandingProvider>().primaryColor ?? const Color(0xFF0D2432);
     const teal = Color(0xFF0D9488);
     final name = auth.user?['fullName'] ?? auth.user?['username'] ?? 'Resident';
 
@@ -94,7 +96,7 @@ class _ResidentialDashboardScreenState
       appBar: AppBar(
         backgroundColor: navy,
         foregroundColor: Colors.white,
-        title: const Text('SAARK BMS • Resident Portal'),
+        title: const Row(children: [Flexible(child: WorkspaceBrand()), SizedBox(width: 10), Text('• Resident Portal')]),
         actions: [
           IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
           IconButton(icon: const Icon(Icons.logout), onPressed: auth.logout),
@@ -111,7 +113,7 @@ class _ResidentialDashboardScreenState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('Welcome, $name',
-                          style: const TextStyle(
+                          style: TextStyle(
                               fontSize: 22,
                               fontWeight: FontWeight.bold,
                               color: navy)),

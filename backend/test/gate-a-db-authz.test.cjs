@@ -22,6 +22,7 @@ const { MasterController } = require('../dist/devices/entities/master-controller
 const { SlaveController } = require('../dist/devices/entities/slave-controller.entity');
 const { DeviceReading } = require('../dist/devices/entities/device-reading.entity');
 const { BrokerSettings } = require('../dist/communication/entities/broker-settings.entity');
+const { Builder } = require('../dist/builders/entities/builder.entity');
 const { CommunicationService } = require('../dist/communication/communication.service');
 const { DevicesService } = require('../dist/devices/devices.service');
 const { MockMqttBroker, PassiveModbusSlave } = require('./fixtures/passive-modbus-broker.cjs');
@@ -32,7 +33,7 @@ async function setupDbAndServices() {
     database: ':memory:',
     entities: [
       User, Role, Permission, UserRoleAssignment, ResidentMembership,
-      Distributor, Organisation, Society, Tower, Flat,
+      Distributor, Organisation, Builder, Society, Tower, Flat,
       Device, MasterController, SlaveController, DeviceReading, BrokerSettings,
     ],
     synchronize: true,

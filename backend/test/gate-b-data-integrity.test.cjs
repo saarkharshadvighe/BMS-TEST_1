@@ -21,6 +21,7 @@ const { ResidentMembership } = require('../dist/residential/entities/resident-me
 const { Distributor } = require('../dist/distributors/entities/distributor.entity');
 const { Organisation } = require('../dist/organisations/entities/organisation.entity');
 const { Society } = require('../dist/societies/entities/society.entity');
+const { Builder } = require('../dist/builders/entities/builder.entity');
 const { Tower } = require('../dist/towers/entities/tower.entity');
 const { Flat } = require('../dist/flats/entities/flat.entity');
 const { Device } = require('../dist/devices/entities/device.entity');
@@ -38,7 +39,7 @@ const { MockMqttBroker, PassiveModbusSlave } = require('./fixtures/passive-modbu
 
 const ALL_ENTITIES = [
   User, Role, Permission, UserRoleAssignment, ResidentMembership,
-  Distributor, Organisation, Society, Tower, Flat,
+  Distributor, Organisation, Builder, Society, Tower, Flat,
   Device, MasterController, SlaveController, DeviceReading, BrokerSettings,
 ];
 

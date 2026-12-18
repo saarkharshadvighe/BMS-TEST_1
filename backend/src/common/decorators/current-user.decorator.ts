@@ -17,13 +17,14 @@ export interface AuthAssignment {
   role: string;
   distributorId: string | null;
   organisationId: string | null;
+  builderId: string | null;
   societyId: string | null;
   towerId: string | null;
   flatId: string | null;
 }
 
 export interface AuthWorkspace extends AuthAssignment {
-  portal: 'platform_admin' | 'distributor' | 'society_head' | 'residential';
+  portal: 'platform_admin' | 'distributor' | 'organisation' | 'builder' | 'society_head' | 'residential' | 'staff';
   assignmentId: string;
 }
 

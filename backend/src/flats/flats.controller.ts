@@ -39,12 +39,19 @@ export class FlatsController {
     );
   }
 
+  @Get(':id')
+  findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.findOne(user, id);
+  }
+
   @Roles(
     RoleName.SUPER_ADMIN,
     RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.SOCIETY_HEAD,
+    RoleName.BUILDER_ADMIN,
+    RoleName.SUBBUILDER_ADMIN,
   )
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: any) {
@@ -57,6 +64,8 @@ export class FlatsController {
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.SOCIETY_HEAD,
+    RoleName.BUILDER_ADMIN,
+    RoleName.SUBBUILDER_ADMIN,
   )
   @Post('bulk')
   bulkGenerate(@CurrentUser() user: AuthUser, @Body() dto: any) {
@@ -69,6 +78,8 @@ export class FlatsController {
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.SOCIETY_HEAD,
+    RoleName.BUILDER_ADMIN,
+    RoleName.SUBBUILDER_ADMIN,
   )
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
@@ -81,6 +92,8 @@ export class FlatsController {
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.SOCIETY_HEAD,
+    RoleName.BUILDER_ADMIN,
+    RoleName.SUBBUILDER_ADMIN,
   )
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {

@@ -12,6 +12,11 @@ import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorat
 export class ResidentialController {
   constructor(private readonly service: ResidentialService) {}
 
+  @Get('societies')
+  listPublicSocieties() {
+    return this.service.listPublicSocieties();
+  }
+
   @Get('society-lookup')
   lookupSociety(@Query('code') code: string) {
     return this.service.lookupSociety(code);
@@ -32,9 +37,14 @@ export class ResidentialController {
     return this.service.register(dto);
   }
 
+  @Post('google-register')
+  registerWithGoogle(@Body() dto: any) {
+    return this.service.registerWithGoogle(dto);
+  }
+
   @Post('verify-email')
-  verifyEmail(@Body() body: { email: string; code: string }) {
-    return this.service.verifyEmail(body.email, body.code);
+  verifyEmail(@Body() body: { email: string; code: string; membershipId?: string }) {
+    return this.service.verifyEmail(body.email, body.code, body.membershipId);
   }
 
   @ApiBearerAuth()
@@ -78,6 +88,14 @@ export class ResidentialController {
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
   )
+  @Post('memberships/:id/revoke')
+  revoke(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.revokeMembership(user, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.SOCIETY_ADMIN)
   @Post('approvals/:id/reject')
   reject(
     @CurrentUser() user: AuthUser,

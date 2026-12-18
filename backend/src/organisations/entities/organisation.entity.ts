@@ -5,8 +5,8 @@ import { Society } from '../../societies/entities/society.entity';
 
 @Entity('organisations')
 export class Organisation extends BaseAuditEntity {
-  @Column({ name: 'distributor_id' })
-  distributorId: string;
+  @Column({ name: 'distributor_id', nullable: true })
+  distributorId: string | null;
 
   @Column({ name: 'parent_organisation_id', nullable: true })
   parentOrganisationId: string | null;
@@ -14,6 +14,15 @@ export class Organisation extends BaseAuditEntity {
   @ManyToOne(() => Distributor, (dist) => dist.organisations)
   @JoinColumn({ name: 'distributor_id' })
   distributor: Distributor;
+
+  @ManyToOne(() => Organisation, (organisation) => organisation.subOrganisations, {
+    nullable: true,
+  })
+  @JoinColumn({ name: 'parent_organisation_id' })
+  parentOrganisation: Organisation | null;
+
+  @OneToMany(() => Organisation, (organisation) => organisation.parentOrganisation)
+  subOrganisations: Organisation[];
 
   @Column()
   name: string;

@@ -16,7 +16,7 @@ class LoginDto {
   @IsNotEmpty()
   password: string;
 
-  @ApiProperty({ enum: ['platform_admin', 'distributor', 'society_head', 'residential'] })
+  @ApiProperty({ enum: ['platform_admin', 'distributor', 'organisation', 'builder', 'society_head', 'residential', 'staff'] })
   @IsString()
   @IsNotEmpty()
   portal: string;
@@ -34,7 +34,7 @@ class FirebaseLoginDto {
   @IsNotEmpty()
   idToken: string;
 
-  @ApiProperty({ enum: ['platform_admin', 'distributor', 'society_head', 'residential'] })
+  @ApiProperty({ enum: ['platform_admin', 'distributor', 'organisation', 'builder', 'society_head', 'residential', 'staff'] })
   @IsString()
   @IsNotEmpty()
   portal: string;
@@ -44,6 +44,13 @@ class FirebaseLoginDto {
   @IsString()
   @IsNotEmpty()
   assignmentId?: string;
+}
+
+class FirebaseWorkspacesDto {
+  @ApiProperty({ description: 'Firebase ID token from client sign-in' })
+  @IsString()
+  @IsNotEmpty()
+  idToken: string;
 }
 
 @ApiTags('Auth')
@@ -68,6 +75,11 @@ export class AuthController {
       dto.portal,
       dto.assignmentId,
     );
+  }
+
+  @Post('firebase-workspaces')
+  firebaseWorkspaces(@Body() dto: FirebaseWorkspacesDto) {
+    return this.authService.resolveFirebaseWorkspaces(dto.idToken);
   }
 
   @ApiBearerAuth()

@@ -1,7 +1,9 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
+import 'package:http/http.dart' show ClientException;
 import '../core/api_client.dart';
 import '../services/realtime_service.dart';
 
@@ -11,6 +13,58 @@ class WorkspaceSelectionRequired implements Exception {
 
   @override
   String toString() => 'Choose an authorised workspace';
+}
+
+class GoogleOnboardingRequired implements Exception {
+  final String idToken;
+  final String email;
+  final String displayName;
+  final String status;
+  final String selectedCategory;
+  final List<Map<String, dynamic>> eligibleWorkspaces;
+  final List<Map<String, dynamic>> pendingMemberships;
+  final List<Map<String, dynamic>> pendingInvitations;
+
+  GoogleOnboardingRequired({
+    required this.idToken,
+    required this.email,
+    required this.displayName,
+    required this.status,
+    required this.selectedCategory,
+    required this.eligibleWorkspaces,
+    required this.pendingMemberships,
+    required this.pendingInvitations,
+  });
+
+  factory GoogleOnboardingRequired.fromResolution(
+    Map<String, dynamic> res, {
+    required String idToken,
+    required String selectedCategory,
+  }) {
+    List<Map<String, dynamic>> toList(dynamic raw) {
+      if (raw is! List) return const [];
+      return raw
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+
+    return GoogleOnboardingRequired(
+      idToken: idToken,
+      email: (res['email'] ?? '').toString(),
+      displayName: (res['displayName'] ?? res['email'] ?? '').toString(),
+      status: (res['status'] ?? 'unregistered').toString(),
+      selectedCategory: selectedCategory,
+      eligibleWorkspaces: toList(res['eligibleWorkspaces']),
+      pendingMemberships: toList(res['pendingMemberships']),
+      pendingInvitations: toList(res['pendingInvitations']),
+    );
+  }
+
+  @override
+  String toString() => status == 'unregistered'
+      ? 'No BMS workspace is linked to $email yet.'
+      : 'Choose a workspace or review your pending account status.';
 }
 
 class AuthProvider extends ChangeNotifier {
@@ -119,14 +173,124 @@ class AuthProvider extends ChangeNotifier {
     switch (portal) {
       case 'platform_admin': return role == 'super_admin';
       case 'distributor': return role == 'distributor_admin';
+      case 'organisation': return role == 'organisation_admin';
+      case 'builder': return role == 'builder_admin' || role == 'subbuilder_admin';
       case 'society_head': return role == 'society_admin';
       case 'residential': return role == 'viewer';
+      case 'staff': return role == 'staff' || role == 'technician';
       default: return false;
+    }
+  }
+
+  Future<void> _completeSessionLogin(Map<String, dynamic> res) async {
+    _token = res['accessToken'];
+    _user = Map<String, dynamic>.from(res['user']);
+    _workspace = Map<String, dynamic>.from(res['user']['workspace'] as Map);
+    api.setToken(_token);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('saark_token', _token!);
+    await prefs.setString('saark_workspace', jsonEncode(_workspace));
+  }
+
+  Future<Never> _handleLoginFailure(Object e) async {
+    _token = null;
+    _user = null;
+    _workspace = null;
+    api.setToken(null);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('saark_token');
+    await prefs.remove('saark_workspace');
+    if (e is ClientException) {
+      throw ApiException(0, 'Cannot reach the sign-in server. Check your connection and try again.');
+    }
+    if (e is ApiException &&
+        e.statusCode == 409 &&
+        e.details is Map &&
+        e.details['eligibleAssignments'] is List) {
+      throw WorkspaceSelectionRequired(e.details['eligibleAssignments'] as List);
+    }
+    throw e;
+  }
+
+  Future<String> _obtainFreshIdToken({
+    User? user,
+    String? fallback,
+    bool forceRefresh = false,
+  }) async {
+    User? current = user;
+    if (current == null) {
+      try {
+        current = FirebaseAuth.instance.currentUser;
+      } catch (_) {}
+    }
+    if (current != null) {
+      final token = await current.getIdToken(forceRefresh);
+      if (token != null && token.isNotEmpty) return token;
+    }
+    if (fallback != null && fallback.isNotEmpty) return fallback;
+    throw Exception('Unable to obtain Firebase token');
+  }
+
+  Future<T> _withFreshFirebaseToken<T>({
+    User? user,
+    String? fallback,
+    bool forceRefreshFirst = true,
+    required Future<T> Function(String idToken) action,
+  }) async {
+    var token = await _obtainFreshIdToken(
+      user: user,
+      fallback: fallback,
+      forceRefresh: forceRefreshFirst,
+    );
+    try {
+      return await action(token);
+    } on ApiException catch (e) {
+      final msg = e.message.toLowerCase();
+      if (e.statusCode == 401 && msg.contains('expir')) {
+        token = await _obtainFreshIdToken(
+          user: user,
+          fallback: fallback,
+          forceRefresh: true,
+        );
+        return await action(token);
+      }
+      rethrow;
     }
   }
 
   Future<void> login(String usernameOrEmail, String password,
       {required String portal, String? assignmentId}) async {
+    return _performLogin(
+      usernameOrEmail,
+      password,
+      portal: portal,
+      assignmentId: assignmentId,
+    );
+  }
+
+  Future<void> loginWithCategory(
+    String usernameOrEmail,
+    String password, {
+    required String portal,
+    required String category,
+    String? assignmentId,
+  }) async {
+    return _performLogin(
+      usernameOrEmail,
+      password,
+      portal: portal,
+      category: category,
+      assignmentId: assignmentId,
+    );
+  }
+
+  Future<void> _performLogin(
+    String usernameOrEmail,
+    String password, {
+    required String portal,
+    String? category,
+    String? assignmentId,
+  }) async {
     _loading = true;
     _workspace = null;
     notifyListeners();
@@ -138,45 +302,255 @@ class AuthProvider extends ChangeNotifier {
           email: trimmed,
           password: password,
         );
-        final idToken = await cred.user?.getIdToken();
-        if (idToken == null) {
-          throw Exception('Unable to obtain Firebase token');
-        }
-        res = await api.post('/auth/firebase-login', {
-          'idToken': idToken,
-          'portal': portal,
-          if (assignmentId != null) 'assignmentId': assignmentId,
-        });
+        res = await _withFreshFirebaseToken(
+          user: cred.user,
+          forceRefreshFirst: true,
+          action: (idToken) async {
+            if (category != null && assignmentId == null) {
+              return _resolveAndExchangeToken(
+                idToken: idToken,
+                category: category,
+              );
+            }
+            final raw = await api.post('/auth/firebase-login', {
+              'idToken': idToken,
+              'portal': portal,
+              if (assignmentId != null) 'assignmentId': assignmentId,
+            });
+            return Map<String, dynamic>.from(raw as Map);
+          },
+        );
       } else {
-        res = await api.post('/auth/login', {
+        final raw = await api.post('/auth/login', {
           'usernameOrEmail': trimmed,
           'password': password,
           'portal': portal,
           if (assignmentId != null) 'assignmentId': assignmentId,
         });
+        res = Map<String, dynamic>.from(raw as Map);
       }
-      _token = res['accessToken'];
-      _user = Map<String, dynamic>.from(res['user']);
-      _workspace = Map<String, dynamic>.from(res['user']['workspace'] as Map);
-      api.setToken(_token);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('saark_token', _token!);
-      await prefs.setString('saark_workspace', jsonEncode(_workspace));
+      await _completeSessionLogin(res);
     } catch (e) {
-      _token = null;
-      _user = null;
-      _workspace = null;
-      api.setToken(null);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove('saark_token');
-      await prefs.remove('saark_workspace');
-      if (e is ApiException &&
-          e.statusCode == 409 &&
-          e.details is Map &&
-          e.details['eligibleAssignments'] is List) {
-        throw WorkspaceSelectionRequired(e.details['eligibleAssignments'] as List);
+      if (e is GoogleOnboardingRequired) {
+        rethrow;
+      }
+      await _handleLoginFailure(e);
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>> _resolveAndExchangeToken({
+    required String idToken,
+    required String category,
+  }) async {
+    final resolution = await api.post('/auth/firebase-workspaces', {
+      'idToken': idToken,
+    });
+    final status = resolution['status']?.toString() ?? 'unregistered';
+    if (status == 'disabled') {
+      throw ApiException(
+        401,
+        resolution['message']?.toString() ??
+            'Your BMS account is disabled. Contact your administrator.',
+      );
+    }
+    final allWorkspaces = (resolution['eligibleWorkspaces'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((w) => Map<String, dynamic>.from(w))
+        .toList();
+    final matching = allWorkspaces
+        .where((w) => w['category']?.toString() == category)
+        .toList();
+
+    if (matching.length == 1) {
+      final ws = matching.first;
+      final res = await api.post('/auth/firebase-login', {
+        'idToken': idToken,
+        'portal': ws['portal'],
+        if (ws['assignmentId'] != null) 'assignmentId': ws['assignmentId'],
+      });
+      return Map<String, dynamic>.from(res as Map);
+    }
+
+    throw GoogleOnboardingRequired.fromResolution(
+      Map<String, dynamic>.from(resolution),
+      idToken: idToken,
+      selectedCategory: category,
+    );
+  }
+
+  Future<void> enterFirebaseWorkspace({
+    required String idToken,
+    required String portal,
+    String? assignmentId,
+  }) async {
+    _loading = true;
+    _workspace = null;
+    notifyListeners();
+    try {
+      final res = await _withFreshFirebaseToken(
+        fallback: idToken,
+        forceRefreshFirst: true,
+        action: (freshToken) async {
+          final raw = await api.post('/auth/firebase-login', {
+            'idToken': freshToken,
+            'portal': portal,
+            if (assignmentId != null) 'assignmentId': assignmentId,
+          });
+          return Map<String, dynamic>.from(raw as Map);
+        },
+      );
+      await _completeSessionLogin(res);
+    } catch (e) {
+      await _handleLoginFailure(e);
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> activateInvitationWithGoogle({
+    required String idToken,
+    required String token,
+  }) async {
+    _loading = true;
+    _workspace = null;
+    notifyListeners();
+    try {
+      final res = await _withFreshFirebaseToken(
+        fallback: idToken,
+        forceRefreshFirst: true,
+        action: (freshToken) async {
+          final activated = await api.post('/invitations/activate-firebase', {
+            'idToken': freshToken,
+            'token': token.trim(),
+          });
+          final resolution = await api.post('/auth/firebase-workspaces', {
+            'idToken': freshToken,
+          });
+          final workspaces =
+              (resolution['eligibleWorkspaces'] as List<dynamic>? ?? [])
+                  .whereType<Map>()
+                  .map((w) => Map<String, dynamic>.from(w))
+                  .toList();
+          final activatedRole = activated['role']?.toString();
+          final target = workspaces.firstWhere(
+            (w) => w['role']?.toString() == activatedRole,
+            orElse: () =>
+                workspaces.isNotEmpty ? workspaces.first : <String, dynamic>{},
+          );
+          if (target['portal'] == null) {
+            throw Exception(
+                'Account activated cleanly. Please sign in to continue.');
+          }
+          final loginRaw = await api.post('/auth/firebase-login', {
+            'idToken': freshToken,
+            'portal': target['portal'],
+            if (target['assignmentId'] != null)
+              'assignmentId': target['assignmentId'],
+          });
+          return Map<String, dynamic>.from(loginRaw as Map);
+        },
+      );
+      await _completeSessionLogin(res);
+    } catch (e) {
+      if (e is ClientException) {
+        throw ApiException(
+            0, 'Cannot reach the server. Check your connection and try again.');
       }
       rethrow;
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<Map<String, dynamic>> registerResidentWithGoogle({
+    required String idToken,
+    required String societyId,
+    required String towerId,
+    required String flatId,
+    required String residentType,
+    required String fullName,
+    required String mobile,
+  }) async {
+    return _withFreshFirebaseToken(
+      fallback: idToken,
+      forceRefreshFirst: true,
+      action: (freshToken) async {
+        final res = await api.post('/residential/google-register', {
+          'idToken': freshToken,
+          'societyId': societyId,
+          'towerId': towerId,
+          'flatId': flatId,
+          'residentType': residentType,
+          'fullName': fullName.trim(),
+          'mobile': mobile.trim(),
+        });
+        return Map<String, dynamic>.from(res as Map);
+      },
+    );
+  }
+
+  Future<void> cancelPendingFirebaseSession() async {
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (_) {}
+  }
+
+  Future<void> signInWithGoogle({
+    String? category,
+    String? portal,
+    String? assignmentId,
+  }) async {
+    _loading = true;
+    _workspace = null;
+    notifyListeners();
+    try {
+      User? firebaseUser;
+      if (assignmentId != null) {
+        firebaseUser = FirebaseAuth.instance.currentUser;
+      }
+      if (firebaseUser == null) {
+        final provider = GoogleAuthProvider()
+          ..addScope('email')
+          ..setCustomParameters({'prompt': 'select_account'});
+        final cred = kIsWeb
+            ? await FirebaseAuth.instance.signInWithPopup(provider)
+            : await FirebaseAuth.instance.signInWithProvider(provider);
+        firebaseUser = cred.user;
+      }
+      final res = await _withFreshFirebaseToken(
+        user: firebaseUser,
+        forceRefreshFirst: true,
+        action: (idToken) async {
+          if (portal != null) {
+            final raw = await api.post('/auth/firebase-login', {
+              'idToken': idToken,
+              'portal': portal,
+              if (assignmentId != null) 'assignmentId': assignmentId,
+            });
+            return Map<String, dynamic>.from(raw as Map);
+          }
+          return _resolveAndExchangeToken(
+            idToken: idToken,
+            category: category ?? 'business',
+          );
+        },
+      );
+      await _completeSessionLogin(res);
+    } catch (e) {
+      if (e is GoogleOnboardingRequired) {
+        rethrow;
+      }
+      if (e is! ApiException || e.statusCode != 409) {
+        try {
+          await FirebaseAuth.instance.signOut();
+        } catch (_) {}
+      }
+      await _handleLoginFailure(e);
     } finally {
       _loading = false;
       notifyListeners();

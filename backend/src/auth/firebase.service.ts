@@ -1,4 +1,4 @@
-import { Injectable, ConflictException, BadRequestException } from '@nestjs/common';
+import { Injectable, ConflictException, BadRequestException, Logger } from '@nestjs/common';
 import {
   initializeApp,
   getApps,
@@ -8,6 +8,7 @@ import { getAuth } from 'firebase-admin/auth';
 
 @Injectable()
 export class FirebaseService {
+  private readonly logger = new Logger(FirebaseService.name);
   constructor() {
     const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
     if (
@@ -27,7 +28,14 @@ export class FirebaseService {
   }
 
   async verifyToken(idToken: string) {
-    return getAuth().verifyIdToken(idToken, true);
+    try {
+      return await getAuth().verifyIdToken(idToken, true);
+    } catch (err: any) {
+      this.logger.warn(
+        `verifyIdToken failed (${err?.code || 'unknown'}): ${err?.message || err}`,
+      );
+      throw err;
+    }
   }
 
   async createUser(

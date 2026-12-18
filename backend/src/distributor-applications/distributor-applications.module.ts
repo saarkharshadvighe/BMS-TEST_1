@@ -7,10 +7,21 @@ import { DistributorApplicationsController } from './distributor-applications.co
 import { MailService } from '../mail/mail.service';
 import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
 import { AuthModule } from '../auth/auth.module';
+import { Organisation } from '../organisations/entities/organisation.entity';
+import { Builder } from '../builders/entities/builder.entity';
+import { Society } from '../societies/entities/society.entity';
+import { SocietyHeadAppointment } from '../societies/entities/society-head-appointment.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([DistributorApplication, Invitation]),
+    TypeOrmModule.forFeature([
+      DistributorApplication,
+      Invitation,
+      Organisation,
+      Builder,
+      Society,
+      SocietyHeadAppointment,
+    ]),
     AuthModule,
   ],
   controllers: [DistributorApplicationsController],

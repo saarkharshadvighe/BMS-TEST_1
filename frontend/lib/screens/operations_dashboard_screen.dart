@@ -4,7 +4,8 @@ import '../providers/auth_provider.dart';
 import '../widgets/status_badge.dart';
 
 class OperationsDashboardScreen extends StatefulWidget {
-  const OperationsDashboardScreen({super.key});
+  final String? societyId;
+  const OperationsDashboardScreen({super.key, this.societyId});
 
   @override
   State<OperationsDashboardScreen> createState() =>
@@ -22,9 +23,13 @@ class _OperationsDashboardScreenState extends State<OperationsDashboardScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
     setState(() => _loading = true);
     try {
-      final res = await context.read<AuthProvider>().api.get('/complaints');
+      final res = await context.read<AuthProvider>().api.get(
+          widget.societyId == null
+              ? '/complaints'
+              : '/complaints?societyId=${widget.societyId}');
       if (!mounted) return;
       setState(() {
         _tasks = res as List<dynamic>;

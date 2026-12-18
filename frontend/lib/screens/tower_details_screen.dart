@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/contextual_users_sheet.dart';
 import '../widgets/status_badge.dart';
+import 'flat_details_screen.dart';
 
 class TowerDetailsScreen extends StatefulWidget {
   final Map<String, dynamic> tower;
@@ -46,6 +47,7 @@ class _TowerDetailsScreenState extends State<TowerDetailsScreen>
   }
 
   Future<void> _loadAll() async {
+    if (!mounted) return;
     setState(() => _loading = true);
     final api = context.read<AuthProvider>().api;
     final towerId = widget.tower['id'];
@@ -368,7 +370,9 @@ class _TowerDetailsScreenState extends State<TowerDetailsScreen>
                                           .withValues(alpha: 0.08)
                                       : Colors.transparent,
                                 ),
-                                child: Column(
+                                child: InkWell(
+                                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => FlatDetailsScreen(flat: flat))),
+                                  child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(flat['flatNumber'] ?? '',
@@ -384,6 +388,7 @@ class _TowerDetailsScreenState extends State<TowerDetailsScreen>
                                     ),
                                   ],
                                 ),
+                              ),
                               );
                             }).toList(),
                           ),

@@ -15,6 +15,9 @@ import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { RoleName } from '../common/enums/role.enum';
+import { ResidentMembership } from '../residential/entities/resident-membership.entity';
+import { User } from '../users/entities/user.entity';
+import { toSafeMembership } from '../residential/membership-response';
 
 @Injectable()
 export class FlatsService {
@@ -29,6 +32,10 @@ export class FlatsService {
     private readonly deviceRepo: Repository<Device>,
     @InjectRepository(UserRoleAssignment)
     private readonly assignRepo: Repository<UserRoleAssignment>,
+    @InjectRepository(ResidentMembership)
+    private readonly membershipRepo: Repository<ResidentMembership>,
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
     private readonly auditLogsService: AuditLogsService,
   ) {}
 
@@ -41,7 +48,7 @@ export class FlatsService {
       where: { id: tower.societyId, deletedAt: IsNull() },
     });
     if (!soc) throw new NotFoundException('Parent society not found');
-    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId);
+    ScopeHelper.assertSocietyAccess(user, soc.id, soc.organisationId, soc.distributorId, soc.builderId);
     return { tower, soc };
   }
 
@@ -76,16 +83,48 @@ export class FlatsService {
       const devicesCount = await this.deviceRepo.count({
         where: { flatId: f.id, deletedAt: IsNull() },
       });
-      const residentsCount = await this.assignRepo.count({
-        where: { flatId: f.id, role: RoleName.VIEWER, deletedAt: IsNull() },
+      // Same approved + verified definition as before; also expose stored relationship types (no personal data).
+      const approved = await this.membershipRepo.find({
+        where: { flatId: f.id, status: 'Approved', emailVerified: true, deletedAt: IsNull() },
+        select: { id: true, residentType: true },
       });
+      const residentsCount = approved.length;
+      const residentTypes = [...new Set(approved.map((m) => m.residentType).filter((t) => !!t))];
       results.push({
         ...f,
         devicesCount,
         residentsCount,
+        residentTypes,
       });
     }
     return results;
+  }
+
+  async findOne(user: AuthUser, id: string) {
+    const flat = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!flat) throw new NotFoundException('Flat not found');
+    const { tower, soc } = await this.assertTowerAccess(user, flat.towerId);
+    const residents = await this.membershipRepo.find({ where: { flatId: flat.id, status: 'Approved', emailVerified: true, deletedAt: IsNull() } });
+    const users = residents.length === 0
+      ? []
+      : await this.userRepo.find({ where: residents.map((resident) => ({ id: resident.userId, deletedAt: IsNull() })) });
+    const userById = new Map(users.map((user) => [user.id, user]));
+    const devices = await this.deviceRepo.find({ where: { flatId: flat.id, deletedAt: IsNull() } });
+    return {
+      ...flat,
+      towerName: tower.name,
+      societyId: soc.id,
+      societyName: soc.name,
+      residents: residents.map((resident) => ({
+        ...toSafeMembership(resident),
+        fullName: userById.get(resident.userId)?.fullName ?? '-',
+        email: userById.get(resident.userId)?.email ?? '-',
+        contactNumber: userById.get(resident.userId)?.contactNumber ?? '-',
+      })),
+      devices,
+      residentsCount: residents.length,
+      devicesCount: devices.length,
+    };
   }
 
   async create(user: AuthUser, dto: Partial<Flat>) {

@@ -30,9 +30,12 @@ export class DevicesController {
   findAll(
     @CurrentUser() user: AuthUser,
     @Query('towerId') towerId?: string,
+    @Query('societyId') societyId?: string,
+    @Query('organisationId') organisationId?: string,
+    @Query('builderId') builderId?: string,
     @Query('search') search?: string,
   ) {
-    return this.service.findAll(user, towerId, search);
+    return this.service.findAll(user, towerId, search, societyId, organisationId, builderId);
   }
 
   @Get(':id')

@@ -8,6 +8,7 @@ import { UserRoleAssignment } from '../users/entities/user-role-assignment.entit
 import { AuditLog } from '../audit-logs/entities/audit-log.entity';
 import { TowersService } from './towers.service';
 import { TowersController } from './towers.controller';
+import { ResidentMembership } from '../residential/entities/resident-membership.entity';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { TowersController } from './towers.controller';
       Flat,
       UserRoleAssignment,
       AuditLog,
+      ResidentMembership,
     ]),
   ],
   controllers: [TowersController],

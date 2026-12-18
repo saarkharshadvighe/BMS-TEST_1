@@ -11,6 +11,7 @@ const { DataSource } = require('typeorm');
 const { Distributor } = require('../dist/distributors/entities/distributor.entity');
 const { Organisation } = require('../dist/organisations/entities/organisation.entity');
 const { Society } = require('../dist/societies/entities/society.entity');
+const { Builder } = require('../dist/builders/entities/builder.entity');
 const { Tower } = require('../dist/towers/entities/tower.entity');
 const { Device } = require('../dist/devices/entities/device.entity');
 const { BrokerSettings } = require('../dist/communication/entities/broker-settings.entity');
@@ -21,7 +22,7 @@ test('Phase 3 Real SQLite: targeted register persistence, hydration, shutdown fl
   const ds = new DataSource({
     type: 'sqlite',
     database: ':memory:',
-    entities: [Distributor, Organisation, Society, Tower, Device, BrokerSettings],
+    entities: [Distributor, Organisation, Builder, Society, Tower, Device, BrokerSettings],
     synchronize: true,
   });
   await ds.initialize();

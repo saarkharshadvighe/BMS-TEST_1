@@ -1,13 +1,14 @@
 require('reflect-metadata');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { ForbiddenException } = require('@nestjs/common');
+const { ForbiddenException, BadRequestException } = require('@nestjs/common');
 const { Reflector } = require('@nestjs/core');
 const { RolesGuard } = require('../dist/common/guards/roles.guard');
 const { BuildersController } = require('../dist/builders/builders.controller');
 const { ProjectsController } = require('../dist/projects/projects.controller');
 const { BuildersService } = require('../dist/builders/builders.service');
 const { ProjectsService } = require('../dist/projects/projects.service');
+const { UsersService } = require('../dist/users/users.service');
 
 const session = (role, portal, scope = {}) => ({
   userId: 'u', username: 'tester',
@@ -34,7 +35,7 @@ function guardAllows(controller, user) {
 function qb() {
   const calls = [];
   const q = {};
-  for (const m of ['where', 'andWhere', 'orderBy', 'leftJoin']) q[m] = (...a) => { calls.push([m, ...a]); return q; };
+  for (const m of ['where', 'andWhere', 'orderBy', 'leftJoin', 'leftJoinAndSelect']) q[m] = (...a) => { calls.push([m, ...a]); return q; };
   q.getMany = async () => [];
   q.calls = calls;
   return q;
@@ -62,6 +63,15 @@ test('builder list is constrained to the active distributor or organisation', as
   assert.ok(!q3.calls.some(([m, , p]) => m === 'andWhere' && (p?.scopeDist || p?.scopeOrg)));
 });
 
+test('selected organisation scope includes only its direct child network', async () => {
+  const q = qb();
+  await new BuildersService({ createQueryBuilder: () => q }, audit).findAll(distributor, undefined, 'o1');
+  assert.ok(q.calls.some(([m, sql, params]) => m === 'andWhere' && String(sql).includes('parent_organisation_id') && params?.organisationId === 'o1'));
+  const p = qb();
+  await new ProjectsService({ createQueryBuilder: () => p }, audit).findAll(distributor, 'o1');
+  assert.ok(p.calls.some(([m, sql, params]) => m === 'andWhere' && String(sql).includes('parent_organisation_id') && params?.organisationId === 'o1'));
+});
+
 test('distributor cannot create a builder in another network; own distributor is forced', async () => {
   const saved = [];
   const repo = { create: (x) => x, save: async (x) => { saved.push(x); return { id: 'b1', ...x }; } };
@@ -76,7 +86,13 @@ test('distributor cannot create a builder in another network; own distributor is
 test('sub-builder parent outside the network is rejected', async () => {
   const repo = { findOne: async () => ({ id: 'pb', distributorId: 'd2', organisationId: null }), count: async () => 0 };
   const svc = new BuildersService(repo, audit, {});
-  await assert.rejects(svc.create(distributor, { name: 'Sub', parentBuilderId: 'pb' }), ForbiddenException);
+  await assert.rejects(svc.create(distributor, { name: 'Sub', parentBuilderId: 'pb', isSubBuilder: true }), ForbiddenException);
+});
+
+test('nested sub-builder parent is rejected even for an authorized network administrator', async () => {
+  const repo = { findOne: async () => ({ id: 'sub', distributorId: 'd1', organisationId: null, parentBuilderId: 'lead' }), count: async () => 0 };
+  const svc = new BuildersService(repo, audit, {});
+  await assert.rejects(svc.create(distributor, { name: 'Nested', parentBuilderId: 'sub' }), BadRequestException);
 });
 
 test('project creation rejects a foreign organisation and requires an owner', async () => {
@@ -91,4 +107,10 @@ test('project list is scoped for a distributor', async () => {
   const q = qb();
   await new ProjectsService({ createQueryBuilder: () => q }, audit).findAll(distributor);
   assert.ok(q.calls.some(([m, , p]) => m === 'andWhere' && p?.scopeDist === 'd1'));
+});
+
+test('administrator directory can explicitly exclude resident assignments', async () => {
+  const q = qb();
+  await new UsersService({ createQueryBuilder: () => q }, {}, {}, {}, {}, {}, {}).findAll(distributor, undefined, undefined, undefined, true);
+  assert.ok(q.calls.some(([m, sql, params]) => m === 'andWhere' && String(sql).includes('a.role <>') && params?.residentRole === 'viewer'));
 });

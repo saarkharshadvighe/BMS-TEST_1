@@ -5,9 +5,13 @@ import {
   Injectable,
   NotFoundException,
   OnModuleInit,
+  ServiceUnavailableException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { MailService } from '../mail/mail.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, IsNull, Repository } from 'typeorm';
+import { toSafeMembership } from './membership-response';
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { ResidentMembership } from './entities/resident-membership.entity';
@@ -39,6 +43,7 @@ export class ResidentialService implements OnModuleInit {
     private readonly dataSource: DataSource,
     private readonly auditLogsService: AuditLogsService,
     private readonly firebaseService: FirebaseService,
+    private readonly mail: MailService,
   ) {}
 
   async onModuleInit() {
@@ -53,6 +58,14 @@ export class ResidentialService implements OnModuleInit {
 
   private hashCode(code: string): string {
     return crypto.createHash('sha256').update(code.trim()).digest('hex');
+  }
+
+  async listPublicSocieties() {
+    return this.socRepo.find({
+      where: { deletedAt: IsNull(), isEnabled: true },
+      order: { name: 'ASC' },
+      select: ['id', 'societyCode', 'name', 'city'],
+    });
   }
 
   async lookupSociety(code: string) {
@@ -100,6 +113,157 @@ export class ResidentialService implements OnModuleInit {
     });
   }
 
+  private async validateFlatInSociety(societyId: string, towerId: string, flatId: string) {
+    const flat = await this.flatRepo.findOne({
+      where: { id: flatId, towerId, deletedAt: IsNull() },
+    });
+    if (!flat) throw new NotFoundException('Selected flat not found in tower');
+
+    const tower = await this.towerRepo.findOne({
+      where: { id: towerId, societyId, deletedAt: IsNull() },
+    });
+    if (!tower) throw new NotFoundException('Selected tower not found in society');
+
+    return { flat, tower };
+  }
+
+  private async ensureNoActiveMembership(manager: any, userId: string, flatId: string) {
+    const existingMem = await manager.findOne(ResidentMembership, {
+      where: { userId, flatId, deletedAt: IsNull() },
+      order: { createdAt: 'DESC' },
+    });
+    if (
+      existingMem &&
+      !['Rejected', 'Revoked'].includes(existingMem.status) &&
+      !(
+        existingMem.status === 'Pending Verification' &&
+        existingMem.verificationExpiresAt &&
+        existingMem.verificationExpiresAt <= new Date()
+      )
+    ) {
+      throw new ConflictException(
+        'A membership request already exists for this flat',
+      );
+    }
+  }
+
+  async registerWithGoogle(dto: {
+    idToken: string;
+    societyId: string;
+    towerId: string;
+    flatId: string;
+    residentType?: string;
+    fullName: string;
+    mobile: string;
+  }) {
+    if (!dto.idToken || !dto.societyId || !dto.towerId || !dto.flatId || !dto.fullName?.trim() || !dto.mobile?.trim()) {
+      throw new BadRequestException('Google identity, society, tower, flat, full name, and mobile are required');
+    }
+    let decoded: any;
+    try {
+      decoded = await this.firebaseService.verifyToken(dto.idToken);
+    } catch {
+      throw new UnauthorizedException('Invalid or expired Firebase token');
+    }
+    const email = decoded.email ? String(decoded.email).trim().toLowerCase() : '';
+    if (!email || decoded.email_verified !== true) {
+      throw new UnauthorizedException('A verified Google email address is required');
+    }
+
+    const { flat, tower } = await this.validateFlatInSociety(
+      dto.societyId,
+      dto.towerId,
+      dto.flatId,
+    );
+    const society = await this.socRepo.findOne({
+      where: { id: tower.societyId, deletedAt: IsNull(), isEnabled: true },
+    });
+    if (!society) throw new NotFoundException('Society not found or inactive');
+
+    return this.dataSource.transaction(async (manager) => {
+      let user = await manager.findOne(User, {
+        where: [
+          { firebaseUid: decoded.uid, deletedAt: IsNull() },
+          { email, deletedAt: IsNull() },
+        ],
+      });
+      if (!user) {
+        const passwordHash = await bcrypt.hash(
+          crypto.randomBytes(24).toString('hex'),
+          10,
+        );
+        user = await manager.save(
+          manager.create(User, {
+            fullName: dto.fullName.trim(),
+            email,
+            contactNumber: dto.mobile.trim(),
+            username: email,
+            passwordHash,
+            firebaseUid: decoded.uid,
+            isEnabled: true,
+          }),
+        );
+      } else {
+        if (!user.isEnabled) {
+          throw new UnauthorizedException('Account is disabled');
+        }
+        if (user.firebaseUid && user.firebaseUid !== decoded.uid) {
+          throw new ConflictException(
+            'This email is already linked to a different Firebase account.',
+          );
+        }
+        if (!user.firebaseUid) {
+          const assignments = await manager.find(UserRoleAssignment, {
+            where: { userId: user.id, deletedAt: IsNull() },
+          });
+          if (assignments.some((a) => a.role !== RoleName.VIEWER)) {
+            throw new ConflictException(
+              'An existing operational account uses this email. Contact your administrator.',
+            );
+          }
+          user.firebaseUid = decoded.uid;
+          user = await manager.save(user);
+        }
+      }
+
+      await this.ensureNoActiveMembership(manager, user.id, flat.id);
+
+      const mem = await manager.save(
+        manager.create(ResidentMembership, {
+          userId: user.id,
+          societyId: tower.societyId,
+          towerId: tower.id,
+          flatId: flat.id,
+          floorNumber: flat.floorNumber,
+          flatNumber: flat.flatNumber,
+          residentType: dto.residentType || 'Owner',
+          emailVerified: true,
+          verificationCodeHash: null,
+          verificationExpiresAt: null,
+          status: 'Pending Approval',
+        }),
+      );
+
+      await this.auditLogsService.log({
+        userId: user.id,
+        userName: user.username,
+        actionType: 'REGISTER_GOOGLE_RESIDENT',
+        entityType: 'resident_membership',
+        entityId: mem.id,
+        societyId: tower.societyId,
+        updatedValues: { flatNumber: flat.flatNumber, status: mem.status },
+      });
+
+      return {
+        membershipId: mem.id,
+        email: user.email,
+        status: mem.status,
+        societyName: society.name,
+        flatNumber: flat.flatNumber,
+      };
+    });
+  }
+
   async register(dto: {
     societyId: string;
     towerId: string;
@@ -117,15 +281,11 @@ export class ResidentialService implements OnModuleInit {
       throw new BadRequestException('Password must be at least 8 characters');
     }
 
-    const flat = await this.flatRepo.findOne({
-      where: { id: dto.flatId, towerId: dto.towerId, deletedAt: IsNull() },
-    });
-    if (!flat) throw new NotFoundException('Selected flat not found in tower');
-
-    const tower = await this.towerRepo.findOne({
-      where: { id: dto.towerId, societyId: dto.societyId, deletedAt: IsNull() },
-    });
-    if (!tower) throw new NotFoundException('Selected tower not found in society');
+    const { flat, tower } = await this.validateFlatInSociety(
+      dto.societyId,
+      dto.towerId,
+      dto.flatId,
+    );
 
     const normalizedEmail = dto.email.trim().toLowerCase();
     const existingUser = await this.userRepo.findOne({
@@ -170,16 +330,9 @@ export class ResidentialService implements OnModuleInit {
           );
         }
 
-        const existingMem = await manager.findOne(ResidentMembership, {
-          where: { userId: user.id, flatId: flat.id, deletedAt: IsNull() },
-        });
-        if (existingMem && existingMem.status !== 'Rejected') {
-          throw new ConflictException(
-            'A membership request already exists for this flat',
-          );
-        }
+        await this.ensureNoActiveMembership(manager, user.id, flat.id);
 
-        const code = Math.floor(100000 + Math.random() * 900000).toString();
+        const code = crypto.randomInt(100000, 1000000).toString();
         const mem = await manager.save(
           manager.create(ResidentMembership, {
             userId: user.id,
@@ -196,11 +349,18 @@ export class ResidentialService implements OnModuleInit {
           }),
         );
 
+        try {
+          await this.mail.sendResidentCode(user.email, code);
+        } catch {
+          throw new ServiceUnavailableException(
+            'Verification email could not be delivered. Please try again later.',
+          );
+        }
+
         return {
           membershipId: mem.id,
           email: user.email,
           status: mem.status,
-          devVerificationCode: code, // Dev-only for local testing
         };
       });
     } catch (err) {
@@ -211,14 +371,14 @@ export class ResidentialService implements OnModuleInit {
     }
   }
 
-  async verifyEmail(email: string, code: string) {
+  async verifyEmail(email: string, code: string, membershipId?: string) {
     const user = await this.userRepo.findOne({
       where: { email: email.trim().toLowerCase(), deletedAt: IsNull() },
     });
     if (!user) throw new NotFoundException('Account not found');
 
     const mem = await this.memRepo.findOne({
-      where: { userId: user.id, status: 'Pending Verification', deletedAt: IsNull() },
+      where: { ...(membershipId ? { id: membershipId } : {}), userId: user.id, status: 'Pending Verification', deletedAt: IsNull() },
       order: { createdAt: 'DESC' },
     });
     if (!mem) throw new NotFoundException('No pending verification found');
@@ -252,7 +412,7 @@ export class ResidentialService implements OnModuleInit {
     const soc = await this.socRepo.findOne({ where: { id: mem.societyId } });
     const tower = await this.towerRepo.findOne({ where: { id: mem.towerId } });
     return {
-      ...mem,
+      ...toSafeMembership(mem),
       societyName: soc?.name ?? '-',
       towerName: tower?.name ?? '-',
     };
@@ -285,7 +445,7 @@ export class ResidentialService implements OnModuleInit {
         }
       }
       results.push({
-        ...m,
+        ...toSafeMembership(m),
         fullName: u?.fullName ?? '-',
         email: u?.email ?? '-',
         contactNumber: u?.contactNumber ?? '-',
@@ -334,7 +494,7 @@ export class ResidentialService implements OnModuleInit {
       await manager.update(Flat, { id: flat.id }, { occupancyStatus: 'Occupied' });
 
       const existingAssign = await manager.findOne(UserRoleAssignment, {
-        where: { userId: mem.userId, flatId: mem.flatId, deletedAt: IsNull() },
+        where: { userId: mem.userId, flatId: mem.flatId, role: RoleName.VIEWER, deletedAt: IsNull() },
       });
       if (!existingAssign) {
         await manager.save(
@@ -362,7 +522,40 @@ export class ResidentialService implements OnModuleInit {
         updatedValues: { status: 'Approved', flatNumber: mem.flatNumber },
       });
 
-      return mem;
+      return toSafeMembership(mem);
+    });
+  }
+
+  async revokeMembership(user: AuthUser, id: string) {
+    return this.dataSource.transaction(async manager => {
+      const mem = await manager.findOne(ResidentMembership, { where: { id, deletedAt: IsNull() } });
+      if (!mem) throw new NotFoundException('Membership not found');
+      const society = await manager.findOne(Society, { where: { id: mem.societyId, deletedAt: IsNull() } });
+      if (!society) throw new NotFoundException('Society not found');
+      ScopeHelper.assertSocietyAccess(user, society.id, society.organisationId, society.distributorId);
+      if (mem.userId === user.userId) throw new ForbiddenException('Cannot revoke your own membership');
+      if (mem.status !== 'Approved' || !mem.emailVerified) throw new ConflictException('Membership is not approved');
+      const tower = await manager.findOne(Tower, { where: { id: mem.towerId, societyId: society.id, deletedAt: IsNull() } });
+      const flat = await manager.findOne(Flat, { where: { id: mem.flatId, towerId: mem.towerId, deletedAt: IsNull() } });
+      if (!tower || !flat) throw new BadRequestException('Invalid property relationship');
+      mem.status = 'Revoked';
+      mem.updatedBy = user.username;
+      await manager.save(mem);
+      const active = { flatId: flat.id, societyId: society.id, status: 'Approved', emailVerified: true, deletedAt: IsNull() };
+      if (!await manager.count(ResidentMembership, { where: { ...active, userId: mem.userId } })) {
+        await manager.update(UserRoleAssignment, {
+          userId: mem.userId, flatId: flat.id, societyId: society.id, role: RoleName.VIEWER, deletedAt: IsNull(),
+        }, { isEnabled: false, deletedAt: new Date(), updatedBy: user.username });
+      }
+      if (!await manager.count(ResidentMembership, { where: active })) {
+        await manager.update(Flat, { id: flat.id }, { occupancyStatus: 'Vacant' });
+      }
+      await this.auditLogsService.log({
+        userId: user.userId, userName: user.username, actionType: 'REVOKE',
+        entityType: 'resident_membership', entityId: mem.id, societyId: society.id,
+        updatedValues: { status: mem.status, flatId: flat.id },
+      });
+      return toSafeMembership(mem);
     });
   }
 
@@ -400,6 +593,6 @@ export class ResidentialService implements OnModuleInit {
       societyId: saved.societyId,
       updatedValues: { status: saved.status, rejectionReason: saved.rejectionReason },
     });
-    return saved;
+    return toSafeMembership(saved);
   }
 }

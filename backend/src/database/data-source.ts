@@ -26,6 +26,16 @@ import { StaffMember } from '../society-ops/entities/staff-member.entity';
 import { SocietyProblem } from '../society-ops/entities/society-problem.entity';
 import { ChatMessage } from '../society-ops/entities/chat-message.entity';
 import { ResidentRegistration } from '../society-ops/entities/resident-registration.entity';
+import { StaffAssignment } from '../staff/entities/staff-assignment.entity';
+import { ProjectHandoverRequest } from '../projects/entities/project-handover-request.entity';
+import { ProjectHandoverHistory } from '../projects/entities/project-handover-history.entity';
+import { MaintenanceTask } from '../maintenance/entities/maintenance-task.entity';
+import { MaintenanceTaskAssignment } from '../maintenance/entities/maintenance-task-assignment.entity';
+import { MaintenanceTaskProgress } from '../maintenance/entities/maintenance-task-progress.entity';
+import { MaintenanceTaskCompletion } from '../maintenance/entities/maintenance-task-completion.entity';
+import { SocietyHeadAppointment } from '../societies/entities/society-head-appointment.entity';
+import { SocietyNotice } from '../notices/entities/society-notice.entity';
+import { EquipmentLifecycleHistory } from '../equipment-history/entities/equipment-lifecycle-history.entity';
 
 export const APP_ENTITIES = [
   Distributor,
@@ -53,6 +63,16 @@ export const APP_ENTITIES = [
   SocietyProblem,
   ChatMessage,
   ResidentRegistration,
+  StaffAssignment,
+  ProjectHandoverRequest,
+  ProjectHandoverHistory,
+  MaintenanceTask,
+  MaintenanceTaskAssignment,
+  MaintenanceTaskProgress,
+  MaintenanceTaskCompletion,
+  SocietyHeadAppointment,
+  SocietyNotice,
+  EquipmentLifecycleHistory,
 ];
 
 const opts = buildSqliteTypeOrmOptions(APP_ENTITIES) as DataSourceOptions;

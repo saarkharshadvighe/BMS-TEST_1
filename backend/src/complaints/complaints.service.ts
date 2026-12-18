@@ -10,6 +10,8 @@ import { Flat } from '../flats/entities/flat.entity';
 import { ResidentMembership } from '../residential/entities/resident-membership.entity';
 import { RoleName } from '../common/enums/role.enum';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
+import { StaffAssignment } from '../staff/entities/staff-assignment.entity';
 
 @Injectable()
 export class ComplaintsService {
@@ -25,6 +27,10 @@ export class ComplaintsService {
     @InjectRepository(ResidentMembership)
     private readonly membershipRepo: Repository<ResidentMembership>,
     private readonly auditLogsService: AuditLogsService,
+    @InjectRepository(UserRoleAssignment)
+    private readonly assignmentRepo?: Repository<UserRoleAssignment>,
+    @InjectRepository(StaffAssignment)
+    private readonly staffRepo?: Repository<StaffAssignment>,
   ) {}
 
   async findAll(user: AuthUser, societyId?: string, status?: string) {
@@ -40,6 +46,8 @@ export class ComplaintsService {
         throw new ForbiddenException('Access denied to this society');
       }
       qb.andWhere('c.societyId = :societyId', { societyId: activeSocietyId });
+    } else if (user.activeAssignment.role === RoleName.STAFF || user.activeAssignment.role === RoleName.TECHNICIAN) {
+      qb.andWhere('c.societyId = :staffSocietyId', { staffSocietyId: user.activeAssignment.societyId });
     } else if (societyId) {
       const society = await this.societyRepo.findOne({ where: { id: societyId, deletedAt: IsNull() } });
       if (!society) throw new NotFoundException('Society not found');
@@ -113,9 +121,23 @@ export class ComplaintsService {
     if (user.activeAssignment.role === RoleName.VIEWER) {
       throw new ForbiddenException('Residents cannot change complaint status');
     }
+    const allowedStatuses = ['Submitted', 'Under review', 'Assigned', 'In Progress', 'In progress', 'Escalated', 'Resolved', 'Verified', 'Rejected', 'Closed'];
+    if (!allowedStatuses.includes(status)) throw new BadRequestException(`Unsupported complaint status: ${status}`);
     const c = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!c) throw new NotFoundException('Complaint not found');
     await this.assertComplaintAccess(user, c);
+    if (status === 'Verified') {
+      if (c.status !== 'Resolved') throw new BadRequestException('Only resolved complaints can be verified');
+      if (![RoleName.SOCIETY_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.SUPER_ADMIN].includes(user.activeAssignment.role as RoleName)) {
+        throw new ForbiddenException('Only an authorized administrator may verify a resolution');
+      }
+    }
+    if (assignedToUserId !== undefined && assignedToUserId !== null) {
+      if (!this.assignmentRepo) throw new ForbiddenException('Staff assignment repository is unavailable');
+      const target = await this.assignmentRepo.findOne({ where: { userId: assignedToUserId, societyId: c.societyId ?? undefined, deletedAt: IsNull(), isEnabled: true, role: RoleName.STAFF } });
+      const technician = await this.assignmentRepo.findOne({ where: { userId: assignedToUserId, societyId: c.societyId ?? undefined, deletedAt: IsNull(), isEnabled: true, role: RoleName.TECHNICIAN } });
+      if (!target && !technician) throw new ForbiddenException('Assigned user is not authorized for this Society');
+    }
     const prev = c.status;
     c.status = status;
     if (resolutionNotes !== undefined) c.resolutionNotes = resolutionNotes;
@@ -188,6 +210,15 @@ export class ComplaintsService {
       return;
     }
     if (!complaint.societyId) throw new ForbiddenException('Complaint has no society scope');
+    if ((user.activeAssignment.role === RoleName.STAFF || user.activeAssignment.role === RoleName.TECHNICIAN) && user.activeAssignment.societyId !== complaint.societyId) {
+      throw new ForbiddenException('Access denied to this Society complaint');
+    }
+    if (user.activeAssignment.role === RoleName.STAFF || user.activeAssignment.role === RoleName.TECHNICIAN) {
+      if (!this.staffRepo) throw new ForbiddenException('Staff assignment repository is unavailable');
+      const assignment = await this.staffRepo.findOne({ where: { userId: user.userId, societyId: complaint.societyId, role: user.activeAssignment.role, isEnabled: true, deletedAt: IsNull() } });
+      if (!assignment) throw new ForbiddenException('Staff assignment is inactive');
+      return;
+    }
     const society = await this.societyRepo.findOne({ where: { id: complaint.societyId, deletedAt: IsNull() } });
     if (!society) throw new NotFoundException('Complaint society not found');
     ScopeHelper.assertSocietyAccess(user, society.id, society.organisationId, society.distributorId);

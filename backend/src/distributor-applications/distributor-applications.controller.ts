@@ -27,6 +27,21 @@ export class DistributorApplicationsController {
     return this.service.submit(dto);
   }
 
+  @Get('public/distributors/:id/business-application-profile')
+  publicDistributorProfile(@Param('id') id: string) {
+    return this.service.publicDistributorProfile(id);
+  }
+
+  @Post('public/business-applications')
+  submitBusinessApplication(@Body() dto: any) {
+    return this.service.submitBusinessApplication(dto);
+  }
+
+  @Post('builder-applications')
+  submitBuilder(@Body() dto: any) {
+    return this.service.submit({ ...dto, businessType: 'builder' });
+  }
+
   @Get('distributor-applications/status')
   checkStatus(
     @Query('referenceNumber') referenceNumber: string,
@@ -39,8 +54,8 @@ export class DistributorApplicationsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(RoleName.SUPER_ADMIN)
   @Get('admin/distributor-applications')
-  findAllAdmin() {
-    return this.service.findAllAdmin();
+  findAllAdmin(@CurrentUser() user: AuthUser) {
+    return this.service.findAllAdmin(user);
   }
 
   @ApiBearerAuth()
@@ -99,5 +114,46 @@ export class DistributorApplicationsController {
     @CurrentUser() user: AuthUser | null,
   ) {
     return this.service.activateInvitation(body.token, body.password, user);
+  }
+
+  @Post('invitations/activate-firebase')
+  activateInvitationWithFirebase(
+    @Body() body: { token: string; idToken: string },
+  ) {
+    return this.service.activateInvitationWithFirebase(body.token, body.idToken);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN)
+  @Get('admin/invitations')
+  listInvitations(
+    @CurrentUser() user: AuthUser,
+    @Query('organisationId') organisationId?: string,
+    @Query('builderId') builderId?: string,
+  ) {
+    return this.service.listInvitations(user, organisationId, builderId);
+  }
+
+  @Post('admin/invitations')
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN, RoleName.SOCIETY_ADMIN)
+  createManagedInvitation(@CurrentUser() user: AuthUser, @Body() body: any) {
+    return this.service.createManagedInvitation(user, body);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN)
+  @Post('admin/invitations/:id/revoke')
+  revokeInvitation(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.revokeInvitation(user, id);
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN)
+  @Post('admin/invitations/:id/resend')
+  resendManagedInvitation(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.resendManagedInvitation(user, id);
   }
 }
