@@ -89,7 +89,7 @@ export class DistributorsService {
       .orderBy('d.createdAt', 'ASC');
 
     if (search) {
-      qb.andWhere('(d.name LIKE :s OR d.city LIKE :s OR d.ownerName LIKE :s)', {
+      qb.andWhere('(LOWER(d.name) LIKE LOWER(:s) OR LOWER(d.city) LIKE LOWER(:s) OR LOWER(d.ownerName) LIKE LOWER(:s))', {
         s: `%${search}%`,
       });
     }

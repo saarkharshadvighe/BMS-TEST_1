@@ -11,6 +11,9 @@ import { OperationsAndInvitationScopeFoundation1710000004000 } from '../src/data
 import { User } from '../src/users/entities/user.entity';
 import { UserRoleAssignment } from '../src/users/entities/user-role-assignment.entity';
 import { RoleName } from '../src/common/enums/role.enum';
+import { assertSqliteOnlyScript } from '../src/database/database-config';
+
+assertSqliteOnlyScript('npm run db:init');
 
 /**
  * Fresh local development database initialiser.

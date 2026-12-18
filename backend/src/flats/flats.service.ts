@@ -74,7 +74,7 @@ export class FlatsService {
       qb.andWhere('f.floorNumber = :floorNumber', { floorNumber });
     }
     if (search) {
-      qb.andWhere('f.flatNumber LIKE :q', { q: `%${search}%` });
+      qb.andWhere('LOWER(f.flatNumber) LIKE LOWER(:q)', { q: `%${search}%` });
     }
 
     const list = await qb.getMany();

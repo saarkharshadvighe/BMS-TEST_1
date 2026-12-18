@@ -58,7 +58,7 @@ export class TowersService {
       );
     }
     if (search) {
-      qb.andWhere('(t.name LIKE :q OR t.code LIKE :q)', { q: `%${search}%` });
+      qb.andWhere('(LOWER(t.name) LIKE LOWER(:q) OR LOWER(t.code) LIKE LOWER(:q))', { q: `%${search}%` });
     }
 
     if (!ScopeHelper.isSuperAdmin(user)) {

@@ -216,7 +216,7 @@ export class DevicesService {
     }
     if (search) {
       qb.andWhere(
-        '(dev.name LIKE :q OR dev.macAddress LIKE :q OR dev.masterAddress LIKE :q OR dev.slaveAddress LIKE :q)',
+        '(LOWER(dev.name) LIKE LOWER(:q) OR LOWER(dev.macAddress) LIKE LOWER(:q) OR LOWER(dev.masterAddress) LIKE LOWER(:q) OR LOWER(dev.slaveAddress) LIKE LOWER(:q))',
         { q: `%${search}%` },
       );
     }

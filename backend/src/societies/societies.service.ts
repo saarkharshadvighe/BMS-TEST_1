@@ -82,7 +82,7 @@ export class SocietiesService {
     }
     if (builderId) qb.andWhere('(s.builderId = :builderId OR s.builderId IN (SELECT id FROM builders WHERE parent_builder_id = :builderId AND deleted_at IS NULL))', { builderId });
     if (search) {
-      qb.andWhere('(s.name LIKE :q OR s.city LIKE :q)', { q: `%${search}%` });
+      qb.andWhere('(LOWER(s.name) LIKE LOWER(:q) OR LOWER(s.city) LIKE LOWER(:q))', { q: `%${search}%` });
     }
 
     if (!ScopeHelper.isSuperAdmin(user)) {

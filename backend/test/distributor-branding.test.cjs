@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const { ForbiddenException, BadRequestException } = require('@nestjs/common');
 const { DistributorsService } = require('../dist/distributors/distributors.service');
 const { DataSource } = require('typeorm');
-const fs = require('fs');
 
 function fixture() {
   const rows = new Map([
@@ -41,8 +40,7 @@ test('settings persist for own distributor, reject foreign IDs and invalid value
 });
 
 test('branding settings persist in an isolated SQLite fixture', async () => {
-  const source=fs.readFileSync('src/app.module.ts','utf8');
-  const entities=[...source.matchAll(/import \{ (\w+) \} from '(\.\/[^']*entities\/[^']+)'/g)].map(m=>require('../dist/'+m[2].slice(2))[m[1]]);
+  const { APP_ENTITIES: entities }=require('../dist/database/entities');
   const { Distributor }=require('../dist/distributors/entities/distributor.entity');
   const { Organisation }=require('../dist/organisations/entities/organisation.entity');
   const { Society }=require('../dist/societies/entities/society.entity');

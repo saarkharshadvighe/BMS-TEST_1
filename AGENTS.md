@@ -1,7 +1,7 @@
 # SAARK BMS project guidance
 
 - SAARK's primary product is equipment-centric monitoring and product provenance across distribution, ownership and installation; residential and society administration support that goal.
-- Preserve the existing Flutter Web/Android frontend, NestJS/TypeScript backend, TypeORM/SQLite development database, shared JWT authentication and scoped role assignments. Future PostgreSQL/TimescaleDB, IoT and deployment work is not authorization to implement them now.
+- Preserve the existing Flutter Web/Android frontend, NestJS/TypeScript backend, TypeORM database layer (SQLite by default; PostgreSQL when `DATABASE_URL` is a `postgres://` URL, approved 2026-12-18, schema only through `backend/src/database/migrations-postgres/`), shared JWT authentication and scoped role assignments. Future TimescaleDB, IoT and deployment work is not authorization to implement them now.
 - The business hierarchy is flexible: distributor, organisation, builder and project levels can be absent; preserve real relationships and history, never invent parent entities. Authorised administrators may access only their own scope and permitted descendants.
 - Society Heads are appointed by authorised administrators and limited to assigned societies. Residents join an existing flat through society code, email verification and pending Society Head approval; multiple occupants may have separate memberships. Do not overwrite existing passwords or roles.
 - Preserve equipment manufacturer identity, installation and transfer history. Never fabricate telemetry or enable real controls without implemented authorisation, communication and safety. Distinguish unassigned equipment from equipment awaiting data.

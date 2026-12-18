@@ -6,6 +6,9 @@ import { InvitationState1710000002000 } from '../src/database/migrations/1710000
 import { StaffAndProjectHandoverFoundation1710000003000 } from '../src/database/migrations/1710000003000-StaffAndProjectHandoverFoundation';
 import { OperationsAndInvitationScopeFoundation1710000004000 } from '../src/database/migrations/1710000004000-OperationsAndInvitationScopeFoundation';
 import { AddUserFirebaseUid1710000005000 } from '../src/database/migrations/1710000005000-AddUserFirebaseUid';
+import { assertSqliteOnlyScript } from '../src/database/database-config';
+
+assertSqliteOnlyScript('npm run migration:foundation');
 
 const database = process.env.SQLITE_DB_PATH || 'saark_bms.sqlite';
 const dataSource = new DataSource({ type: 'sqlite', database, migrations: [BuilderSocietyFoundation1710000000000, InvitationBuilderScope1710000001000, InvitationState1710000002000, StaffAndProjectHandoverFoundation1710000003000, OperationsAndInvitationScopeFoundation1710000004000, AddUserFirebaseUid1710000005000], synchronize: false });

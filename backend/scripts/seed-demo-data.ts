@@ -33,6 +33,9 @@ import { SocietyNotice } from '../src/notices/entities/society-notice.entity';
 import { EquipmentLifecycleHistory } from '../src/equipment-history/entities/equipment-lifecycle-history.entity';
 import { ProjectHandoverRequest } from '../src/projects/entities/project-handover-request.entity';
 import { ProjectHandoverHistory } from '../src/projects/entities/project-handover-history.entity';
+import { assertSqliteOnlyScript } from '../src/database/database-config';
+
+assertSqliteOnlyScript('npm run seed:demo');
 
 const MARKER = 'demo-seed-task0-v1';
 const DB_PATH = process.env.SQLITE_DB_PATH || path.resolve(__dirname, '..', 'saark_bms.sqlite');

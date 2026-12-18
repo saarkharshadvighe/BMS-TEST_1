@@ -69,7 +69,7 @@ export class UsersService {
       .orderBy('u.createdAt', 'DESC');
 
     if (search) {
-      qb.andWhere('(u.fullName LIKE :q OR u.email LIKE :q OR u.username LIKE :q)', {
+      qb.andWhere('(LOWER(u.fullName) LIKE LOWER(:q) OR LOWER(u.email) LIKE LOWER(:q) OR LOWER(u.username) LIKE LOWER(:q))', {
         q: `%${search}%`,
       });
     }

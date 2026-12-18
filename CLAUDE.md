@@ -29,11 +29,11 @@ SAARK Exploration manufactures and distributes equipment. The main product is eq
 
 ## Architecture
 
-- **Backend:** NestJS/TypeScript REST API in `backend/`, using TypeORM with SQLite for development (`SQLITE_DB_PATH`, default `saark_bms.sqlite`, `synchronize: false`). Schema changes go through explicit migrations in `backend/src/database/migrations/` (`npm run migration:foundation`) and only after approval. Swagger is at `/api/docs`. Modules: auth, users, distributors, distributor-applications, organisations, builders, projects, societies, towers, flats, residential, hierarchy, devices, equipment-history, communication, complaints, maintenance, notices, staff, audit-logs, mail.
+- **Backend:** NestJS/TypeScript REST API in `backend/`, using TypeORM. A `postgres://` `DATABASE_URL` selects PostgreSQL (schema only from `backend/src/database/migrations-postgres/` via `npm run pg:migration:run`, never `synchronize`); otherwise SQLite (`SQLITE_DB_PATH`, default `saark_bms.sqlite`, `synchronize: false`, migrations in `backend/src/database/migrations/` via `npm run migration:foundation`). Tests always use SQLite. Database selection lives in `backend/src/database/database-config.ts`. Schema changes go through explicit migrations and only after approval. Swagger is at `/api/docs`. Modules: auth, users, distributors, distributor-applications, organisations, builders, projects, societies, towers, flats, residential, hierarchy, devices, equipment-history, communication, complaints, maintenance, notices, staff, audit-logs, mail.
 - **Auth:** shared JWT with scoped role assignments and an active-workspace `assignmentId`. Authorization is enforced in backend services and guards (`backend/src/common/`), never only by portal selection.
 - **Frontend:** a single Flutter Web/Android app in `frontend/lib/` (`core/`, `providers/`, `screens/`, `widgets/`). Distributor, Organisation and Builder workspaces share `BusinessWorkspaceShell` and the business dashboard kit. Branding is resolved dynamically from the root network.
 - **Local mail:** Mailpit (SMTP 1025, UI 8025).
-- **Out of scope until explicitly approved:** PostgreSQL/TimescaleDB, IoT ingestion, real controls and deployment.
+- **Out of scope until explicitly approved:** TimescaleDB, IoT ingestion, real controls and deployment. (PostgreSQL support was approved by the owner on 2026-12-18; see DEVELOPER_SETUP.md "Using PostgreSQL".)
 
 ## Business hierarchy (owner-approved 2026-12-10)
 

@@ -1,5 +1,21 @@
 # SAARK BMS — Development Progress
 
+## PostgreSQL support (2026-12-18)
+- Added database selection (`database-config.ts`), Postgres options with central metadata adjustments (`postgres-config.ts`), a shared entity list, a generated Postgres baseline migration, the `pg:*` npm scripts, and the SQLite-to-Postgres copy script. Search is now case-insensitive on both databases, and SQLite-only scripts are guarded. Added the `pg` dependency.
+- Verification:
+  - `npm run build`: passed. `tsc` over `src` and `scripts`: 0 errors.
+  - Throwaway Postgres (PGlite, temp folder):
+    - Baseline migration generated and applied. A second `migration:generate` found no changes. The CLI refuses without a Postgres `DATABASE_URL`.
+    - Copy dry run on a read-only snapshot of the dev SQLite: passed (no drift, no orphans).
+    - `--execute`: 179 rows across 35 tables, counts verified. A re-run refused a non-empty target. A cell-by-cell comparison of 2,528 cells found 0 mismatches.
+    - Runtime checks 8/8: IDs generated via save, insert and query-builder insert; case-insensitive search; `COUNT(DISTINCT)` raw select; non-UUID ID lookup returns null; legacy non-UUID role IDs preserved; timestamp round-trip.
+    - Backend booted on Postgres. `/api/docs` returned 200, a public query endpoint returned the copied data, and a protected route without a token returned 401. No query errors in the log.
+  - `node --test --test-concurrency=1 test/*.test.cjs` (SQLite):
+    - First run: 119 passed, 1 failed. `distributor-branding` regex-parsed `app.module.ts` imports, and the fix makes it use `APP_ENTITIES`.
+    - Rerun: 124 tests, 120 passed, 0 failed, 4 skipped (297 s).
+  - `git diff --check`: passed.
+  - Not performed: anything against the owner's real Postgres. Flutter checks were not rerun (no frontend change). No authenticated browser or Mailpit checks. No commit or push.
+
 ## Push-readiness fixes (2026-12-18)
 - Fixed `frontend/test/widget_test.dart` (missing `BrandingProvider`) and `frontend/test/business_login_flow_test.dart` (taps the new "Explore … Portals" link before choosing Distributor).
 - `SocietiesService.create` now assigns a unique `SOC-XXXXXX` Society code. `POST /admin/invitations` now has `JwtAuthGuard` + `RolesGuard`.
