@@ -215,8 +215,12 @@ export class DeviceStateStore {
   }
 
   initializeDeviceState(dev: Device, configGeneration = 1): AuthoritativeDeviceState {
+    const effectiveGen = Math.max(Number((dev as any).configGeneration) || 1, configGeneration);
     const existing = this.states.get(dev.id);
     if (existing && !existing.deleted) {
+      if (effectiveGen > existing.configGeneration) {
+        existing.configGeneration = effectiveGen;
+      }
       return existing;
     }
 
@@ -263,7 +267,7 @@ export class DeviceStateStore {
       stateRevision: 1,
       metadataRevision: 1,
       sessionEpoch: this.sessionEpoch,
-      configGeneration,
+      configGeneration: effectiveGen,
       lastObservationSeq: 0,
       dirty: false,
       dirtyDesired: false,

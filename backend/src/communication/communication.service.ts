@@ -906,13 +906,15 @@ export class CommunicationService
 
   getAuthoritativeSnapshot(dev: Device): DeviceStateSnapshot {
     const rt = this.deviceStates.get(dev.id);
-    this.stateStore.initializeDeviceState(dev, rt?.configGeneration ?? 1);
+    const gen = rt?.configGeneration ?? (Number((dev as any).configGeneration) || 1);
+    this.stateStore.initializeDeviceState(dev, gen);
     return this.stateStore.getDeviceSnapshot(dev.id)!;
   }
 
   applyLocalRegisterPatch(dev: Device, patches: Record<number, number>) {
     const rt = this.deviceStates.get(dev.id);
-    this.stateStore.initializeDeviceState(dev, rt?.configGeneration ?? 1);
+    const gen = rt?.configGeneration ?? (Number((dev as any).configGeneration) || 1);
+    this.stateStore.initializeDeviceState(dev, gen);
     return this.stateStore.applyLocalRegisterPatch(dev.id, patches);
   }
 
