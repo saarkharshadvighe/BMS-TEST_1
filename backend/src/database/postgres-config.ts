@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
@@ -95,10 +96,29 @@ export class AppGeneratedUuidSubscriber implements EntitySubscriberInterface {
   }
 }
 
-function resolveSsl(): boolean | { rejectUnauthorized: boolean } | undefined {
+/**
+ * Optional CA certificate (for example Supabase's `prod-ca-2021.crt`) so the server
+ * certificate can be fully verified. `DB_SSL_CA_PATH` may be absolute or relative to
+ * the working directory (normally `backend/`).
+ */
+function readSslCa(): string | undefined {
+  const caPath = (process.env.DB_SSL_CA_PATH || '').trim();
+  if (!caPath) return undefined;
+  const resolved = path.isAbsolute(caPath) ? caPath : path.resolve(process.cwd(), caPath);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`DB_SSL_CA_PATH points to a missing file: ${resolved}`);
+  }
+  return fs.readFileSync(resolved, 'utf8');
+}
+
+export function resolveSsl(): boolean | { rejectUnauthorized: boolean; ca?: string } | undefined {
   const mode = (process.env.DB_SSL || '').trim().toLowerCase();
   if (mode === 'true' || mode === 'require') {
-    return { rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false' };
+    const ca = readSslCa();
+    return {
+      rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED !== 'false',
+      ...(ca ? { ca } : {}),
+    };
   }
   if (mode === 'false' || mode === 'disable') return false;
   return undefined; // Let `sslmode` in DATABASE_URL decide.
