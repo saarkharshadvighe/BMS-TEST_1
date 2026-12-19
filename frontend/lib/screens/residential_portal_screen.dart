@@ -14,9 +14,18 @@ class ResidentialPortalScreen extends StatefulWidget {
 class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
+  final _passFocus = FocusNode();
   bool _obscure = true;
   bool _loading = false;
   String? _error;
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    _passCtrl.dispose();
+    _passFocus.dispose();
+    super.dispose();
+  }
 
   Future<void> _signIn() async {
     setState(() {
@@ -100,21 +109,21 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
                     const Text('Stay connected to your home.',
                         style: TextStyle(color: Color(0xFF64748B))),
                     const SizedBox(height: 20),
-                    TextField(
+                    TextFormField(
                       controller: _emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
                         labelText: 'Registered email address',
                         border: OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 14),
-                    TextField(
+                    TextFormField(
                       controller: _passCtrl,
+                      focusNode: _passFocus,
                       obscureText: _obscure,
-                      enableSuggestions: false,
-                      autocorrect: false,
-                      autofillHints: const <String>[],
-                      onSubmitted: (_) => _loading ? null : _signIn(),
+                      onFieldSubmitted: (_) => _loading ? null : _signIn(),
                       decoration: InputDecoration(
                         labelText: 'Password',
                         border: const OutlineInputBorder(),
@@ -124,14 +133,19 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
                             IconButton(
                               tooltip: 'Clear password',
                               icon: const Icon(Icons.clear, size: 18),
-                              onPressed: () => _passCtrl.clear(),
+                              onPressed: () {
+                                _passCtrl.clear();
+                                _passFocus.requestFocus();
+                              },
                             ),
                             IconButton(
                               icon: Icon(_obscure
                                   ? Icons.visibility_off
                                   : Icons.visibility),
-                              onPressed: () =>
-                                  setState(() => _obscure = !_obscure),
+                              onPressed: () {
+                                setState(() => _obscure = !_obscure);
+                                _passFocus.requestFocus();
+                              },
                             ),
                           ],
                         ),

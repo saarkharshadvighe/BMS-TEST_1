@@ -12,7 +12,6 @@ class JoinSocietyWizardScreen extends StatefulWidget {
 }
 
 class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
-  int _step = 0;
   bool _loading = false;
   String? _error;
 
@@ -30,21 +29,27 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   Map<String, dynamic>? _selFlat;
   String _residentType = 'Owner';
 
-  // Step 3
+  // Account fields
   final _nameCtrl = TextEditingController();
   final _flatNumCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
-  final _confirmCtrl = TextEditingController();
-  bool _confirmedResident = true;
+  final _passFocus = FocusNode();
   bool _obscurePass = true;
 
-  // Verification
-  bool _awaitingVerification = false;
   bool _submitted = false;
-  final _otpCtrl = TextEditingController();
-  String? _devCode;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _flatNumCtrl.dispose();
+    _emailCtrl.dispose();
+    _mobileCtrl.dispose();
+    _passCtrl.dispose();
+    _passFocus.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -125,12 +130,22 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   }
 
   Future<void> _register() async {
-    if (_passCtrl.text != _confirmCtrl.text) {
-      setState(() => _error = 'Passwords do not match');
+    if (_society == null) {
+      setState(() => _error = 'Please select your Society');
       return;
     }
-    if (!_confirmedResident) {
-      setState(() => _error = 'Please confirm that you reside in this flat');
+    if (_selTower == null) {
+      setState(() => _error = 'Please select your Tower / Wing');
+      return;
+    }
+    if (_nameCtrl.text.trim().isEmpty ||
+        _emailCtrl.text.trim().isEmpty ||
+        _mobileCtrl.text.trim().isEmpty) {
+      setState(() => _error = 'Please fill Full Name, Email and Mobile');
+      return;
+    }
+    if (_passCtrl.text.length < 8) {
+      setState(() => _error = 'Password must be at least 8 characters');
       return;
     }
     setState(() {
@@ -138,7 +153,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       _error = null;
     });
     try {
-      final res = await context.read<AuthProvider>().api.post(
+      await context.read<AuthProvider>().api.post(
         '/residential/register',
         {
           'societyId': _society!['id'],
@@ -153,30 +168,6 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
           'password': _passCtrl.text,
         },
       );
-      if (!mounted) return;
-      setState(() {
-        _submitted = true;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
-    }
-  }
-
-  Future<void> _verifyEmail() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      await context.read<AuthProvider>().api.post('/residential/verify-email', {
-        'email': _emailCtrl.text.trim(),
-        'code': _otpCtrl.text.trim(),
-      });
       if (!mounted) return;
       setState(() {
         _submitted = true;
@@ -247,71 +238,6 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       );
     }
 
-    if (_awaitingVerification) {
-      return Scaffold(
-        backgroundColor: const Color(0xFFEFF3F7),
-        appBar: AppBar(
-          backgroundColor: navy,
-          foregroundColor: Colors.white,
-          title: const Text('Verify Your Email'),
-        ),
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Card(
-              child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'Verify your email',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text('Enter the 6-digit code sent to ${_emailCtrl.text}'),
-                    if (_devCode != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          'Dev Code: $_devCode',
-                          style: const TextStyle(
-                            color: teal,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: _otpCtrl,
-                      decoration: const InputDecoration(
-                        labelText: '6-digit verification code',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    if (_error != null) ...[
-                      const SizedBox(height: 8),
-                      Text(_error!, style: const TextStyle(color: Colors.red)),
-                    ],
-                    const SizedBox(height: 16),
-                    FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: teal),
-                      onPressed: _loading ? null : _verifyEmail,
-                      child: const Text('Verify Email'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
     final floors =
         _flats.map((f) => (f['floorNumber'] as num).toInt()).toSet().toList()
           ..sort();
@@ -327,82 +253,59 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
         title: const Text('Join Your Society'),
       ),
       body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
-          child: Card(
-            margin: const EdgeInsets.all(20),
-            child: Stepper(
-              currentStep: _step,
-              onStepContinue: () {
-                if (_step == 0 && _society != null) {
-                  setState(() => _step = 1);
-                } else if (_step == 1 &&
-                    _selTower != null &&
-                    (_flats.isEmpty || _selFlat != null)) {
-                  setState(() => _step = 2);
-                } else if (_step == 2) {
-                  _register();
-                }
-              },
-              onStepCancel: () {
-                if (_step > 0) setState(() => _step--);
-              },
-              steps: [
-                Step(
-                  title: const Text('Society'),
-                  isActive: _step >= 0,
-                  content: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (_loadingSocieties)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 8),
-                          child: LinearProgressIndicator(),
-                        )
-                      else
-                        DropdownButtonFormField<String>(
-                          value: _selectedSocietyId,
-                          decoration: const InputDecoration(
-                            labelText: 'Select Society Name',
-                            border: OutlineInputBorder(),
-                          ),
-                          items: _societies
-                              .map(
-                                (s) => DropdownMenuItem<String>(
-                                  value: s['id']?.toString(),
-                                  child: Text((s['name'] ?? '').toString()),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: _loading ? null : _selectSociety,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Create Resident Account',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: navy,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Select your society, tower, and enter your login details.',
+                      style: TextStyle(color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 18),
+                    if (_loadingSocieties)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: LinearProgressIndicator(),
+                      )
+                    else
+                      DropdownButtonFormField<String>(
+                        value: _selectedSocietyId,
+                        decoration: const InputDecoration(
+                          labelText: '1. Select Society Name *',
+                          border: OutlineInputBorder(),
                         ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          _error!,
-                          style: const TextStyle(color: Colors.red),
-                        ),
-                      ],
-                      if (_society != null) ...[
-                        const SizedBox(height: 12),
-                        ListTile(
-                          tileColor: teal.withValues(alpha: 0.08),
-                          leading: const Icon(Icons.verified, color: teal),
-                          title: Text(_society!['name']),
-                          subtitle: Text(
-                            '${_society!['city'] ?? ''} • ${_society!['towersCount'] ?? _towers.length} towers',
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                Step(
-                  title: const Text('Your Flat'),
-                  isActive: _step >= 1,
-                  content: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                        items: _societies
+                            .map(
+                              (s) => DropdownMenuItem<String>(
+                                value: s['id']?.toString(),
+                                child: Text((s['name'] ?? '').toString()),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: _loading ? null : _selectSociety,
+                      ),
+                    if (_society != null) ...[
+                      const SizedBox(height: 14),
+                      const Text(
+                        '2. Select Tower / Wing *',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
                         runSpacing: 8,
@@ -421,7 +324,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                       ),
                       if (_selTower != null && _flats.isEmpty) ...[
                         const SizedBox(height: 12),
-                        TextField(
+                        TextFormField(
                           controller: _flatNumCtrl,
                           decoration: const InputDecoration(
                             labelText: 'Flat / Unit Number (optional)',
@@ -468,111 +371,115 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                           }).toList(),
                         ),
                       ],
+                    ],
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      value: _residentType,
+                      decoration: const InputDecoration(
+                        labelText: 'Resident Type',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'Owner', child: Text('Owner')),
+                        DropdownMenuItem(value: 'Tenant', child: Text('Tenant')),
+                        DropdownMenuItem(
+                          value: 'Family Member',
+                          child: Text('Family Member'),
+                        ),
+                      ],
+                      onChanged: (v) =>
+                          setState(() => _residentType = v ?? 'Owner'),
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _nameCtrl,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Full Name *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Email Address *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _mobileCtrl,
+                      keyboardType: TextInputType.phone,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: 'Mobile Number *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _passCtrl,
+                      focusNode: _passFocus,
+                      obscureText: _obscurePass,
+                      onFieldSubmitted: (_) => _loading ? null : _register(),
+                      decoration: InputDecoration(
+                        labelText: 'Password (min 8 chars) *',
+                        border: const OutlineInputBorder(),
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Clear password',
+                              icon: const Icon(Icons.clear, size: 18),
+                              onPressed: () {
+                                _passCtrl.clear();
+                                _passFocus.requestFocus();
+                              },
+                            ),
+                            IconButton(
+                              icon: Icon(_obscurePass
+                                  ? Icons.visibility_off
+                                  : Icons.visibility),
+                              onPressed: () {
+                                setState(() => _obscurePass = !_obscurePass);
+                                _passFocus.requestFocus();
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_error != null) ...[
                       const SizedBox(height: 12),
-                      DropdownButtonFormField<String>(
-                        value: _residentType,
-                        decoration: const InputDecoration(
-                          labelText: 'Resident Type',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'Owner',
-                            child: Text('Owner'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'Tenant',
-                            child: Text('Tenant'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'Family Member',
-                            child: Text('Family Member'),
-                          ),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _residentType = v ?? 'Owner'),
+                      Text(
+                        _error!,
+                        style: const TextStyle(color: Colors.red, fontSize: 13),
                       ),
                     ],
-                  ),
-                ),
-                Step(
-                  title: const Text('Your Account'),
-                  isActive: _step >= 2,
-                  content: Column(
-                    children: [
-                      TextField(
-                        controller: _nameCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Full Name *',
-                        ),
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: teal,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
-                      TextField(
-                        controller: _emailCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Email Address *',
-                        ),
-                      ),
-                      TextField(
-                        controller: _mobileCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Mobile Number *',
-                        ),
-                      ),
-                      TextField(
-                        controller: _passCtrl,
-                        obscureText: _obscurePass,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        autofillHints: const <String>[],
-                        decoration: InputDecoration(
-                          labelText: 'Password (min 8 chars) *',
-                          suffixIcon: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: 'Clear password',
-                                icon: const Icon(Icons.clear, size: 18),
-                                onPressed: () => _passCtrl.clear(),
+                      onPressed: _loading ? null : _register,
+                      child: _loading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
                               ),
-                              IconButton(
-                                icon: Icon(_obscurePass
-                                    ? Icons.visibility_off
-                                    : Icons.visibility),
-                                onPressed: () => setState(
-                                    () => _obscurePass = !_obscurePass),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      TextField(
-                        controller: _confirmCtrl,
-                        obscureText: _obscurePass,
-                        enableSuggestions: false,
-                        autocorrect: false,
-                        autofillHints: const <String>[],
-                        decoration: InputDecoration(
-                          labelText: 'Confirm Password *',
-                          suffixIcon: IconButton(
-                            tooltip: 'Clear confirm password',
-                            icon: const Icon(Icons.clear, size: 18),
-                            onPressed: () => _confirmCtrl.clear(),
-                          ),
-                        ),
-                      ),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: _confirmedResident,
-                        onChanged: (v) =>
-                            setState(() => _confirmedResident = v ?? false),
-                        title: const Text(
-                          'I confirm that I am a resident of the selected flat.',
-                        ),
-                      ),
-                    ],
-                  ),
+                            )
+                          : const Text('Create Account'),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),

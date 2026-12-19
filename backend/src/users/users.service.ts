@@ -65,7 +65,64 @@ export class UsersService {
     }
 
     const list = await qb.getMany();
-    return list.map((u) => this.sanitizeUser(u));
+    const societyIds = Array.from(
+      new Set(
+        list.flatMap((u) => (u.assignments ?? []).map((a) => a.societyId).filter(Boolean) as string[]),
+      ),
+    );
+    const towerIds = Array.from(
+      new Set(
+        list.flatMap((u) => (u.assignments ?? []).map((a) => a.towerId).filter(Boolean) as string[]),
+      ),
+    );
+    const flatIds = Array.from(
+      new Set(
+        list.flatMap((u) => (u.assignments ?? []).map((a) => a.flatId).filter(Boolean) as string[]),
+      ),
+    );
+
+    const societyNames = new Map<string, string>();
+    if (societyIds.length > 0) {
+      const placeholders = societyIds.map(() => '?').join(',');
+      const rows = await this.dataSource.query(
+        `SELECT id, name FROM societies WHERE id IN (${placeholders})`,
+        societyIds,
+      );
+      for (const r of rows) societyNames.set(r.id, r.name);
+    }
+
+    const towerNames = new Map<string, string>();
+    if (towerIds.length > 0) {
+      const placeholders = towerIds.map(() => '?').join(',');
+      const rows = await this.dataSource.query(
+        `SELECT id, name FROM towers WHERE id IN (${placeholders})`,
+        towerIds,
+      );
+      for (const r of rows) towerNames.set(r.id, r.name);
+    }
+
+    const flatNumbers = new Map<string, string>();
+    if (flatIds.length > 0) {
+      const placeholders = flatIds.map(() => '?').join(',');
+      const rows = await this.dataSource.query(
+        `SELECT id, flat_number AS flatNumber FROM flats WHERE id IN (${placeholders})`,
+        flatIds,
+      );
+      for (const r of rows) flatNumbers.set(r.id, r.flatNumber);
+    }
+
+    return list.map((u) => {
+      const sanitized = this.sanitizeUser(u);
+      return {
+        ...sanitized,
+        assignments: (sanitized.assignments ?? []).map((a) => ({
+          ...a,
+          societyName: a.societyId ? (societyNames.get(a.societyId) ?? null) : null,
+          towerName: a.towerId ? (towerNames.get(a.towerId) ?? null) : null,
+          flatNumber: a.flatNumber ?? (a.flatId ? (flatNumbers.get(a.flatId) ?? null) : null),
+        })),
+      };
+    });
   }
 
   async findResidentCount(user: AuthUser): Promise<{ count: number }> {
@@ -169,7 +226,7 @@ export class UsersService {
     return this.sanitizeUser(saved);
   }
 
-  async updateStatus(user: AuthUser, id: string, isEnabled: boolean) {
+  private async assertCanManageUser(user: AuthUser, id: string): Promise<User> {
     if (user.activeAssignment.role === RoleName.VIEWER) {
       throw new ForbiddenException('Residents cannot manage user accounts');
     }
@@ -178,16 +235,24 @@ export class UsersService {
     const targetAssignments = await this.assignmentRepo.find({
       where: { userId: id, deletedAt: IsNull() },
     });
-    if (!ScopeHelper.isSuperAdmin(user) && !targetAssignments.some((a) => {
-      try {
-        ScopeHelper.assertSocietyAccess(user, a.societyId || '', a.organisationId, a.distributorId);
-        return true;
-      } catch (_) {
-        return false;
-      }
-    })) {
+    if (
+      !ScopeHelper.isSuperAdmin(user) &&
+      !targetAssignments.some((a) => {
+        try {
+          ScopeHelper.assertSocietyAccess(user, a.societyId || '', a.organisationId, a.distributorId);
+          return true;
+        } catch (_) {
+          return false;
+        }
+      })
+    ) {
       throw new ForbiddenException('Access denied to this user');
     }
+    return existing;
+  }
+
+  async updateStatus(user: AuthUser, id: string, isEnabled: boolean) {
+    const existing = await this.assertCanManageUser(user, id);
 
     const prev = { isEnabled: existing.isEnabled };
     existing.isEnabled = isEnabled;
@@ -208,5 +273,142 @@ export class UsersService {
     });
 
     return this.sanitizeUser(saved);
+  }
+
+  async updateMe(
+    user: AuthUser,
+    dto: {
+      fullName?: string;
+      username?: string;
+      currentPassword?: string;
+      newPassword?: string;
+    },
+  ) {
+    const existing = await this.repo.findOne({
+      where: { id: user.userId, deletedAt: IsNull() },
+    });
+    if (!existing) throw new NotFoundException('User not found');
+
+    const prev = { fullName: existing.fullName, username: existing.username };
+
+    if (typeof dto.fullName === 'string') {
+      const trimmedName = dto.fullName.trim();
+      if (!trimmedName) {
+        throw new BadRequestException('Full name cannot be empty');
+      }
+      existing.fullName = trimmedName;
+    }
+
+    if (typeof dto.username === 'string') {
+      const trimmedUsername = dto.username.trim();
+      if (!trimmedUsername || trimmedUsername.length < 3) {
+        throw new BadRequestException('Username must be at least 3 characters');
+      }
+      if (trimmedUsername !== existing.username) {
+        const conflict = await this.repo.findOne({
+          where: { username: trimmedUsername, deletedAt: IsNull() },
+        });
+        if (conflict && conflict.id !== existing.id) {
+          throw new ConflictException('Username is already taken');
+        }
+        existing.username = trimmedUsername;
+      }
+    }
+
+    let passwordChanged = false;
+    if (typeof dto.newPassword === 'string' && dto.newPassword.length > 0) {
+      if (dto.newPassword.length < 8) {
+        throw new BadRequestException('New password must be at least 8 characters');
+      }
+      if (!dto.currentPassword) {
+        throw new BadRequestException('Current password is required to set a new password');
+      }
+      const valid = await bcrypt.compare(dto.currentPassword, existing.passwordHash);
+      if (!valid) {
+        throw new BadRequestException('Current password is incorrect');
+      }
+      existing.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+      passwordChanged = true;
+    }
+
+    existing.updatedBy = existing.username;
+    const saved = await this.repo.save(existing);
+
+    await this.auditLogsService.log({
+      userId: saved.id,
+      userName: saved.username,
+      actionType: 'UPDATE_SELF_CREDENTIALS',
+      entityType: 'user',
+      entityId: saved.id,
+      previousValues: prev,
+      updatedValues: {
+        fullName: saved.fullName,
+        username: saved.username,
+        passwordChanged,
+      },
+    });
+
+    return this.sanitizeUser(saved);
+  }
+
+  async resetPassword(user: AuthUser, id: string, newPassword: string) {
+    const existing = await this.assertCanManageUser(user, id);
+    if (typeof newPassword !== 'string' || newPassword.length < 8) {
+      throw new BadRequestException('Password must be at least 8 characters');
+    }
+    existing.passwordHash = await bcrypt.hash(newPassword, 10);
+    existing.updatedBy = user.username;
+    const saved = await this.repo.save(existing);
+    if (saved.id !== user.userId) {
+      await RealtimeInvalidationBus.invalidateUser(saved.id);
+    }
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'RESET_PASSWORD',
+      entityType: 'user',
+      entityId: saved.id,
+      updatedValues: { passwordReset: true },
+    });
+
+    return { ok: true, id: saved.id };
+  }
+
+  async remove(user: AuthUser, id: string) {
+    if (id === user.userId) {
+      throw new BadRequestException('Cannot delete your own active account');
+    }
+    const existing = await this.assertCanManageUser(user, id);
+    const now = new Date();
+
+    await this.dataSource.transaction(async (manager) => {
+      await manager.update(
+        UserRoleAssignment,
+        { userId: existing.id, deletedAt: IsNull() },
+        { deletedAt: now, isEnabled: false, updatedBy: user.username },
+      );
+      await manager.update(
+        User,
+        { id: existing.id, deletedAt: IsNull() },
+        { deletedAt: now, isEnabled: false, updatedBy: user.username },
+      );
+    });
+
+    await RealtimeInvalidationBus.invalidateUser(existing.id);
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'DELETE',
+      entityType: 'user',
+      entityId: existing.id,
+      previousValues: {
+        username: existing.username,
+        email: existing.email,
+      },
+    });
+
+    return { ok: true, id: existing.id };
   }
 }

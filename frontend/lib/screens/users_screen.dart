@@ -200,8 +200,140 @@ class _UsersScreenState extends State<UsersScreen> {
     );
   }
 
+  Future<void> _openResetPassword(Map<String, dynamic> u) async {
+    final passCtrl = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+    bool obscure = true;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text('Reset Password • ${u['fullName'] ?? u['username']}'),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Passwords are stored encrypted (bcrypt) and cannot be viewed in plain text. Set a new password below:',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: passCtrl,
+                  obscureText: obscure,
+                  decoration: InputDecoration(
+                    labelText: 'New Password (min 8 chars) *',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                          obscure ? Icons.visibility_off : Icons.visibility),
+                      onPressed: () =>
+                          setDlgState(() => obscure = !obscure),
+                    ),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.length < 8) ? 'Min 8 characters' : null,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
+                try {
+                  await context.read<AuthProvider>().api.patch(
+                    '/users/${u['id']}/password',
+                    {'newPassword': passCtrl.text},
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                            'Password updated for ${u['fullName'] ?? u['email']}'),
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(ctx)
+                        .showSnackBar(SnackBar(content: Text(e.toString())));
+                  }
+                }
+              },
+              child: const Text('Save Password'),
+            ),
+          ],
+        ),
+      ),
+    );
+    passCtrl.dispose();
+  }
+
+  Future<void> _confirmDeleteUser(Map<String, dynamic> u) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete User'),
+        content: Text(
+          'Delete ${u['fullName'] ?? u['email']} (${u['email']})? They will no longer be able to sign in.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await context.read<AuthProvider>().api.delete('/users/${u['id']}');
+      _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Deleted ${u['fullName'] ?? u['email']}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
+  String _formatAssignment(dynamic raw) {
+    if (raw is! Map) return '';
+    final parts = <String>[];
+    final role = raw['role']?.toString();
+    if (role != null && role.isNotEmpty) parts.add(role);
+    final soc = raw['societyName']?.toString();
+    if (soc != null && soc.isNotEmpty) parts.add('Society: $soc');
+    final tower = raw['towerName']?.toString();
+    if (tower != null && tower.isNotEmpty) parts.add('Tower: $tower');
+    final flat = raw['flatNumber']?.toString();
+    if (flat != null && flat.isNotEmpty) parts.add('Flat: $flat');
+    final resType = raw['residentType']?.toString();
+    if (resType != null && resType.isNotEmpty) parts.add(resType);
+    return parts.join(' • ');
+  }
+
   @override
   Widget build(BuildContext context) {
+    final currentUserId = context.read<AuthProvider>().user?['id']?.toString();
     return Column(
       children: [
         Padding(
@@ -227,17 +359,61 @@ class _UsersScreenState extends State<UsersScreen> {
                   itemCount: _users.length,
                   itemBuilder: (ctx, i) {
                     final u = Map<String, dynamic>.from(_users[i]);
-                    final roles = ((u['assignments'] as List?) ?? [])
-                        .map((a) => a['role'])
-                        .join(', ');
+                    final assignments = (u['assignments'] as List?) ?? [];
+                    final assignmentLines = assignments
+                        .map(_formatAssignment)
+                        .where((s) => s.isNotEmpty)
+                        .toList();
+                    final isSelf = currentUserId != null &&
+                        u['id']?.toString() == currentUserId;
                     return Card(
                       margin: const EdgeInsets.only(bottom: 10),
                       child: ListTile(
                         leading: const CircleAvatar(child: Icon(Icons.person)),
-                        title: Text(u['fullName'] ?? '',
-                            style: const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text('${u['email']} • Role: $roles'),
-                        trailing: StatusBadge.enabled(u['isEnabled'] == true),
+                        title: Text(
+                          '${u['fullName'] ?? ''} (${u['username'] ?? ''})',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${u['email'] ?? ''}${(u['contactNumber'] ?? '').toString().isNotEmpty ? ' • ${u['contactNumber']}' : ''}',
+                            ),
+                            if (assignmentLines.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  assignmentLines.join('\n'),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Theme.of(ctx).colorScheme.primary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        isThreeLine: assignmentLines.isNotEmpty,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            StatusBadge.enabled(u['isEnabled'] == true),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              tooltip: 'Reset Password',
+                              icon: const Icon(Icons.lock_reset),
+                              onPressed: () => _openResetPassword(u),
+                            ),
+                            if (!isSelf)
+                              IconButton(
+                                tooltip: 'Delete User',
+                                icon: const Icon(Icons.delete_outline,
+                                    color: Colors.red),
+                                onPressed: () => _confirmDeleteUser(u),
+                              ),
+                          ],
+                        ),
                       ),
                     );
                   },

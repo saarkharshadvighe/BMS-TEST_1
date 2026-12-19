@@ -164,6 +164,13 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  void updateLocalUserProfile({String? fullName, String? username}) {
+    if (_user == null) return;
+    if (fullName != null) _user!['fullName'] = fullName;
+    if (username != null) _user!['username'] = username;
+    notifyListeners();
+  }
+
   Future<void> logout() async {
     RealtimeService.instance.disconnect();
     _token = null;

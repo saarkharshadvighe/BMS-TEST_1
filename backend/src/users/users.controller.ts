@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -45,6 +46,20 @@ export class UsersController {
     return this.service.create(user, dto);
   }
 
+  @Patch('me')
+  updateMe(
+    @CurrentUser() user: AuthUser,
+    @Body()
+    dto: {
+      fullName?: string;
+      username?: string;
+      currentPassword?: string;
+      newPassword?: string;
+    },
+  ) {
+    return this.service.updateMe(user, dto);
+  }
+
   @Roles(
     RoleName.SUPER_ADMIN,
     RoleName.DISTRIBUTOR_ADMIN,
@@ -59,5 +74,33 @@ export class UsersController {
     @Body('isEnabled') isEnabled: boolean,
   ) {
     return this.service.updateStatus(user, id, isEnabled);
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
+  )
+  @Patch(':id/password')
+  resetPassword(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body('newPassword') newPassword: string,
+  ) {
+    return this.service.resetPassword(user, id, newPassword);
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
+  )
+  @Delete(':id')
+  remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.remove(user, id);
   }
 }
