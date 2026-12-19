@@ -101,24 +101,20 @@ export class ResidentialService implements OnModuleInit {
   async register(dto: {
     societyId: string;
     towerId: string;
-    flatId: string;
+    flatId?: string;
+    flatNumber?: string;
     residentType: string;
     fullName: string;
     email: string;
     mobile: string;
     password: string;
   }) {
-    if (!dto.fullName || !dto.email || !dto.mobile || !dto.password || !dto.flatId) {
+    if (!dto.fullName || !dto.email || !dto.mobile || !dto.password || !dto.towerId) {
       throw new BadRequestException('All registration fields are required');
     }
     if (dto.password.length < 8) {
       throw new BadRequestException('Password must be at least 8 characters');
     }
-
-    const flat = await this.flatRepo.findOne({
-      where: { id: dto.flatId, towerId: dto.towerId, deletedAt: IsNull() },
-    });
-    if (!flat) throw new NotFoundException('Selected flat not found in tower');
 
     const tower = await this.towerRepo.findOne({
       where: { id: dto.towerId, societyId: dto.societyId, deletedAt: IsNull() },
@@ -126,6 +122,31 @@ export class ResidentialService implements OnModuleInit {
     if (!tower) throw new NotFoundException('Selected tower not found in society');
 
     return this.dataSource.transaction(async (manager) => {
+      let flat: Flat | null = null;
+      if (dto.flatId) {
+        flat = await manager.findOne(Flat, {
+          where: { id: dto.flatId, towerId: dto.towerId, deletedAt: IsNull() },
+        });
+        if (!flat) throw new NotFoundException('Selected flat not found in tower');
+      } else {
+        const requestedNum = (dto.flatNumber || '').trim() || 'Unit-1';
+        flat = await manager.findOne(Flat, {
+          where: { towerId: tower.id, flatNumber: requestedNum, deletedAt: IsNull() },
+        });
+        if (!flat) {
+          flat = await manager.save(
+            manager.create(Flat, {
+              towerId: tower.id,
+              floorNumber: 1,
+              flatNumber: requestedNum,
+              flatType: 'Residential',
+              occupancyStatus: 'Occupied',
+              isEnabled: true,
+              createdBy: dto.email.trim().toLowerCase(),
+            }),
+          );
+        }
+      }
       let user = await manager.findOne(User, {
         where: { email: dto.email.trim().toLowerCase(), deletedAt: IsNull() },
       });

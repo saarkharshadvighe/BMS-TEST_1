@@ -31,6 +31,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
 
   // Step 3
   final _nameCtrl = TextEditingController();
+  final _flatNumCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
@@ -142,7 +143,9 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
         {
           'societyId': _society!['id'],
           'towerId': _selTower!['id'],
-          'flatId': _selFlat!['id'],
+          if (_selFlat?['id'] != null) 'flatId': _selFlat!['id'],
+          if (_flatNumCtrl.text.trim().isNotEmpty)
+            'flatNumber': _flatNumCtrl.text.trim(),
           'residentType': _residentType,
           'fullName': _nameCtrl.text.trim(),
           'email': _emailCtrl.text.trim(),
@@ -220,7 +223,8 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                         'Your request has been sent to your Society Head.'),
                     const SizedBox(height: 12),
                     Text('Society: ${_society?['name']}'),
-                    Text('Tower: ${_selTower?['name']} • Flat: ${_selFlat?['flatNumber']}'),
+                    Text(
+                        'Tower: ${_selTower?['name']} • Flat: ${_selFlat?['flatNumber'] ?? (_flatNumCtrl.text.trim().isNotEmpty ? _flatNumCtrl.text.trim() : 'Unit-1')}'),
                     Text('Resident Type: $_residentType'),
                     const SizedBox(height: 18),
                     FilledButton(
@@ -319,7 +323,9 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
               onStepContinue: () {
                 if (_step == 0 && _society != null) {
                   setState(() => _step = 1);
-                } else if (_step == 1 && _selFlat != null) {
+                } else if (_step == 1 &&
+                    _selTower != null &&
+                    (_flats.isEmpty || _selFlat != null)) {
                   setState(() => _step = 2);
                 } else if (_step == 2) {
                   _register();
@@ -382,16 +388,30 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                     children: [
                       Wrap(
                         spacing: 8,
+                        runSpacing: 8,
                         children: _towers.map((t) {
                           final sel = _selTower?['id'] == t['id'];
+                          final floorsLabel =
+                              t['floors'] != null ? ' (${t['floors']}F)' : '';
                           return ChoiceChip(
-                            label: Text('${t['name']} (${t['floors']}F)'),
+                            label: Text('${t['name']}$floorsLabel'),
                             selected: sel,
                             onSelected: (_) =>
                                 _selectTower(Map<String, dynamic>.from(t)),
                           );
                         }).toList(),
                       ),
+                      if (_selTower != null && _flats.isEmpty) ...[
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _flatNumCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Flat / Unit Number (optional)',
+                            hintText: 'e.g. 101',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ],
                       if (floors.isNotEmpty) ...[
                         const SizedBox(height: 12),
                         DropdownButtonFormField<int>(
