@@ -173,7 +173,6 @@ export class ResidentialService implements OnModuleInit {
         );
       }
 
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
       const mem = await manager.save(
         manager.create(ResidentMembership, {
           userId: user.id,
@@ -183,18 +182,38 @@ export class ResidentialService implements OnModuleInit {
           floorNumber: flat.floorNumber,
           flatNumber: flat.flatNumber,
           residentType: dto.residentType || 'Owner',
-          emailVerified: false,
-          verificationCodeHash: this.hashCode(code),
-          verificationExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
-          status: 'Pending Verification',
+          emailVerified: true,
+          verificationCodeHash: null,
+          verificationExpiresAt: null,
+          status: 'Approved',
+          reviewedAt: new Date(),
         }),
       );
+
+      const existingAssign = await manager.findOne(UserRoleAssignment, {
+        where: { userId: user.id, flatId: flat.id, deletedAt: IsNull() },
+      });
+      if (!existingAssign) {
+        await manager.save(
+          manager.create(UserRoleAssignment, {
+            userId: user.id,
+            role: RoleName.VIEWER,
+            societyId: tower.societyId,
+            towerId: tower.id,
+            flatId: flat.id,
+            floorNumber: flat.floorNumber,
+            flatNumber: flat.flatNumber,
+            isEnabled: true,
+            createdBy: user.username,
+          }),
+        );
+      }
 
       return {
         membershipId: mem.id,
         email: user.email,
         status: mem.status,
-        devVerificationCode: code, // Dev-only for local testing
+        readyToLogin: true,
       };
     });
   }

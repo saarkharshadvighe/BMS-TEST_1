@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import '../providers/auth_provider.dart';
 
 class JoinSocietyWizardScreen extends StatefulWidget {
@@ -36,7 +37,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   final _mobileCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
-  bool _confirmedResident = false;
+  bool _confirmedResident = true;
 
   // Verification
   bool _awaitingVerification = false;
@@ -54,7 +55,8 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
     try {
       final api = context.read<AuthProvider>().api;
       final list = List<dynamic>.from(
-          await api.get('/society-ops/public/societies'));
+        await api.get('/society-ops/public/societies'),
+      );
       if (!mounted) return;
       final parsed = list.map((e) => Map<String, dynamic>.from(e)).toList();
       setState(() {
@@ -73,9 +75,9 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   Future<void> _selectSociety(String? societyId) async {
     if (societyId == null) return;
     final picked = _societies.cast<Map<String, dynamic>?>().firstWhere(
-          (s) => s?['id']?.toString() == societyId,
-          orElse: () => null,
-        );
+      (s) => s?['id']?.toString() == societyId,
+      orElse: () => null,
+    );
     if (picked == null) return;
     setState(() {
       _selectedSocietyId = societyId;
@@ -84,15 +86,13 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
     });
     try {
       final api = context.read<AuthProvider>().api;
-      final towers = await api
-          .get('/residential/towers?societyId=${picked['id']}');
+      final towers = await api.get(
+        '/residential/towers?societyId=${picked['id']}',
+      );
       final towerList = towers as List<dynamic>;
       if (!mounted) return;
       setState(() {
-        _society = {
-          ...picked,
-          'towersCount': towerList.length,
-        };
+        _society = {...picked, 'towersCount': towerList.length};
         _towers = towerList;
         _selTower = null;
         _flats = [];
@@ -116,10 +116,9 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       _selFlat = null;
       _flats = [];
     });
-    final res = await context
-        .read<AuthProvider>()
-        .api
-        .get('/residential/flats?towerId=${t['id']}');
+    final res = await context.read<AuthProvider>().api.get(
+      '/residential/flats?towerId=${t['id']}',
+    );
     if (!mounted) return;
     setState(() => _flats = res as List<dynamic>);
   }
@@ -155,8 +154,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _awaitingVerification = true;
-        _devCode = (res as Map)['devVerificationCode']?.toString();
+        _submitted = true;
         _loading = false;
       });
     } catch (e) {
@@ -201,9 +199,10 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       return Scaffold(
         backgroundColor: const Color(0xFFEFF3F7),
         appBar: AppBar(
-            backgroundColor: navy,
-            foregroundColor: Colors.white,
-            title: const Text('Registration Submitted')),
+          backgroundColor: navy,
+          foregroundColor: Colors.white,
+          title: const Text('Registration Submitted'),
+        ),
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
@@ -216,15 +215,21 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                   children: [
                     const Icon(Icons.check_circle, color: teal, size: 44),
                     const SizedBox(height: 12),
-                    const Text('Registration submitted!',
-                        style: TextStyle(
-                            fontSize: 22, fontWeight: FontWeight.bold)),
                     const Text(
-                        'Your request has been sent to your Society Head.'),
+                      'Account created!',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const Text(
+                      'Your resident account is active. You can Sign In now using your email and password.',
+                    ),
                     const SizedBox(height: 12),
                     Text('Society: ${_society?['name']}'),
                     Text(
-                        'Tower: ${_selTower?['name']} • Flat: ${_selFlat?['flatNumber'] ?? (_flatNumCtrl.text.trim().isNotEmpty ? _flatNumCtrl.text.trim() : 'Unit-1')}'),
+                      'Tower: ${_selTower?['name']} • Flat: ${_selFlat?['flatNumber'] ?? (_flatNumCtrl.text.trim().isNotEmpty ? _flatNumCtrl.text.trim() : 'Unit-1')}',
+                    ),
                     Text('Resident Type: $_residentType'),
                     const SizedBox(height: 18),
                     FilledButton(
@@ -245,9 +250,10 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       return Scaffold(
         backgroundColor: const Color(0xFFEFF3F7),
         appBar: AppBar(
-            backgroundColor: navy,
-            foregroundColor: Colors.white,
-            title: const Text('Verify Your Email')),
+          backgroundColor: navy,
+          foregroundColor: Colors.white,
+          title: const Text('Verify Your Email'),
+        ),
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440),
@@ -258,17 +264,25 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text('Verify your email',
-                        style: TextStyle(
-                            fontSize: 20, fontWeight: FontWeight.bold)),
+                    const Text(
+                      'Verify your email',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                     const SizedBox(height: 8),
                     Text('Enter the 6-digit code sent to ${_emailCtrl.text}'),
                     if (_devCode != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
-                        child: Text('Dev Code: $_devCode',
-                            style: const TextStyle(
-                                color: teal, fontWeight: FontWeight.bold)),
+                        child: Text(
+                          'Dev Code: $_devCode',
+                          style: const TextStyle(
+                            color: teal,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     const SizedBox(height: 14),
                     TextField(
@@ -297,11 +311,9 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       );
     }
 
-    final floors = _flats
-        .map((f) => (f['floorNumber'] as num).toInt())
-        .toSet()
-        .toList()
-      ..sort();
+    final floors =
+        _flats.map((f) => (f['floorNumber'] as num).toInt()).toSet().toList()
+          ..sort();
     final floorFlats = _selFloor == null
         ? []
         : _flats.where((f) => f['floorNumber'] == _selFloor).toList();
@@ -354,27 +366,31 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                             border: OutlineInputBorder(),
                           ),
                           items: _societies
-                              .map((s) => DropdownMenuItem<String>(
-                                    value: s['id']?.toString(),
-                                    child: Text((s['name'] ?? '').toString()),
-                                  ))
+                              .map(
+                                (s) => DropdownMenuItem<String>(
+                                  value: s['id']?.toString(),
+                                  child: Text((s['name'] ?? '').toString()),
+                                ),
+                              )
                               .toList(),
                           onChanged: _loading ? null : _selectSociety,
                         ),
                       if (_error != null) ...[
                         const SizedBox(height: 8),
-                        Text(_error!,
-                            style: const TextStyle(color: Colors.red)),
+                        Text(
+                          _error!,
+                          style: const TextStyle(color: Colors.red),
+                        ),
                       ],
                       if (_society != null) ...[
                         const SizedBox(height: 12),
                         ListTile(
                           tileColor: teal.withValues(alpha: 0.08),
-                          leading:
-                              const Icon(Icons.verified, color: teal),
+                          leading: const Icon(Icons.verified, color: teal),
                           title: Text(_society!['name']),
                           subtitle: Text(
-                              '${_society!['city'] ?? ''} • ${_society!['towersCount'] ?? _towers.length} towers'),
+                            '${_society!['city'] ?? ''} • ${_society!['towersCount'] ?? _towers.length} towers',
+                          ),
                         ),
                       ],
                     ],
@@ -391,8 +407,9 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                         runSpacing: 8,
                         children: _towers.map((t) {
                           final sel = _selTower?['id'] == t['id'];
-                          final floorsLabel =
-                              t['floors'] != null ? ' (${t['floors']}F)' : '';
+                          final floorsLabel = t['floors'] != null
+                              ? ' (${t['floors']}F)'
+                              : '';
                           return ChoiceChip(
                             label: Text('${t['name']}$floorsLabel'),
                             selected: sel,
@@ -417,11 +434,16 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                         DropdownButtonFormField<int>(
                           value: _selFloor,
                           decoration: const InputDecoration(
-                              labelText: 'Select Floor',
-                              border: OutlineInputBorder()),
+                            labelText: 'Select Floor',
+                            border: OutlineInputBorder(),
+                          ),
                           items: floors
-                              .map((fl) => DropdownMenuItem(
-                                  value: fl, child: Text('Floor $fl')))
+                              .map(
+                                (fl) => DropdownMenuItem(
+                                  value: fl,
+                                  child: Text('Floor $fl'),
+                                ),
+                              )
                               .toList(),
                           onChanged: (v) => setState(() {
                             _selFloor = v;
@@ -438,8 +460,9 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                             return ChoiceChip(
                               label: Text('Flat ${f['flatNumber']}'),
                               selected: sel,
-                              onSelected: (_) => setState(() =>
-                                  _selFlat = Map<String, dynamic>.from(f)),
+                              onSelected: (_) => setState(
+                                () => _selFlat = Map<String, dynamic>.from(f),
+                              ),
                             );
                           }).toList(),
                         ),
@@ -448,15 +471,22 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                       DropdownButtonFormField<String>(
                         value: _residentType,
                         decoration: const InputDecoration(
-                            labelText: 'Resident Type',
-                            border: OutlineInputBorder()),
+                          labelText: 'Resident Type',
+                          border: OutlineInputBorder(),
+                        ),
                         items: const [
-                          DropdownMenuItem(value: 'Owner', child: Text('Owner')),
                           DropdownMenuItem(
-                              value: 'Tenant', child: Text('Tenant')),
+                            value: 'Owner',
+                            child: Text('Owner'),
+                          ),
                           DropdownMenuItem(
-                              value: 'Family Member',
-                              child: Text('Family Member')),
+                            value: 'Tenant',
+                            child: Text('Tenant'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'Family Member',
+                            child: Text('Family Member'),
+                          ),
                         ],
                         onChanged: (v) =>
                             setState(() => _residentType = v ?? 'Owner'),
@@ -470,34 +500,45 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                   content: Column(
                     children: [
                       TextField(
-                          controller: _nameCtrl,
-                          decoration:
-                              const InputDecoration(labelText: 'Full Name *')),
+                        controller: _nameCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Full Name *',
+                        ),
+                      ),
                       TextField(
-                          controller: _emailCtrl,
-                          decoration: const InputDecoration(
-                              labelText: 'Email Address *')),
+                        controller: _emailCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Email Address *',
+                        ),
+                      ),
                       TextField(
-                          controller: _mobileCtrl,
-                          decoration: const InputDecoration(
-                              labelText: 'Mobile Number *')),
+                        controller: _mobileCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Mobile Number *',
+                        ),
+                      ),
                       TextField(
-                          controller: _passCtrl,
-                          obscureText: true,
-                          decoration: const InputDecoration(
-                              labelText: 'Password (min 8 chars) *')),
+                        controller: _passCtrl,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Password (min 8 chars) *',
+                        ),
+                      ),
                       TextField(
-                          controller: _confirmCtrl,
-                          obscureText: true,
-                          decoration: const InputDecoration(
-                              labelText: 'Confirm Password *')),
+                        controller: _confirmCtrl,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Confirm Password *',
+                        ),
+                      ),
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
                         value: _confirmedResident,
                         onChanged: (v) =>
                             setState(() => _confirmedResident = v ?? false),
                         title: const Text(
-                            'I confirm that I am a resident of the selected flat.'),
+                          'I confirm that I am a resident of the selected flat.',
+                        ),
                       ),
                     ],
                   ),
