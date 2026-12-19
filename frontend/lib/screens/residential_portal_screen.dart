@@ -111,15 +111,29 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
                     TextField(
                       controller: _passCtrl,
                       obscureText: _obscure,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      autofillHints: const <String>[],
+                      onSubmitted: (_) => _loading ? null : _signIn(),
                       decoration: InputDecoration(
                         labelText: 'Password',
                         border: const OutlineInputBorder(),
-                        suffixIcon: IconButton(
-                          icon: Icon(_obscure
-                              ? Icons.visibility_off
-                              : Icons.visibility),
-                          onPressed: () =>
-                              setState(() => _obscure = !_obscure),
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Clear password',
+                              icon: const Icon(Icons.clear, size: 18),
+                              onPressed: () => _passCtrl.clear(),
+                            ),
+                            IconButton(
+                              icon: Icon(_obscure
+                                  ? Icons.visibility_off
+                                  : Icons.visibility),
+                              onPressed: () =>
+                                  setState(() => _obscure = !_obscure),
+                            ),
+                          ],
                         ),
                       ),
                     ),

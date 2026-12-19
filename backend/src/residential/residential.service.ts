@@ -162,6 +162,13 @@ export class ResidentialService implements OnModuleInit {
             isEnabled: true,
           }),
         );
+      } else {
+        const samePassword = await bcrypt.compare(dto.password, user.passwordHash);
+        if (!samePassword) {
+          throw new ConflictException(
+            'An account with this email already exists. Please sign in with your existing password, or use a new email address.',
+          );
+        }
       }
 
       const existingMem = await manager.findOne(ResidentMembership, {

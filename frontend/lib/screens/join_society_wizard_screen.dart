@@ -38,6 +38,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   final _passCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
   bool _confirmedResident = true;
+  bool _obscurePass = true;
 
   // Verification
   bool _awaitingVerification = false;
@@ -519,16 +520,44 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                       ),
                       TextField(
                         controller: _passCtrl,
-                        obscureText: true,
-                        decoration: const InputDecoration(
+                        obscureText: _obscurePass,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        autofillHints: const <String>[],
+                        decoration: InputDecoration(
                           labelText: 'Password (min 8 chars) *',
+                          suffixIcon: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Clear password',
+                                icon: const Icon(Icons.clear, size: 18),
+                                onPressed: () => _passCtrl.clear(),
+                              ),
+                              IconButton(
+                                icon: Icon(_obscurePass
+                                    ? Icons.visibility_off
+                                    : Icons.visibility),
+                                onPressed: () => setState(
+                                    () => _obscurePass = !_obscurePass),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                       TextField(
                         controller: _confirmCtrl,
-                        obscureText: true,
-                        decoration: const InputDecoration(
+                        obscureText: _obscurePass,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        autofillHints: const <String>[],
+                        decoration: InputDecoration(
                           labelText: 'Confirm Password *',
+                          suffixIcon: IconButton(
+                            tooltip: 'Clear confirm password',
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () => _confirmCtrl.clear(),
+                          ),
                         ),
                       ),
                       CheckboxListTile(
