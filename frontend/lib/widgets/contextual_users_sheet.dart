@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import 'responsive_form_page.dart';
 import 'status_badge.dart';
+import 'user_assignment_helper.dart';
 
 class ContextualUsersSheet extends StatefulWidget {
   final String entityTitle;
@@ -123,9 +124,7 @@ class _ContextualUsersSheetState extends State<ContextualUsersSheet> {
                         itemCount: _users.length,
                         itemBuilder: (ctx, i) {
                           final u = Map<String, dynamic>.from(_users[i]);
-                          final roles = ((u['assignments'] as List?) ?? [])
-                              .map((a) => a['role'])
-                              .join(', ');
+                          final assignmentLines = formatAllUserAssignments(u);
                           final enabled = u['isEnabled'] == true;
                           return Card(
                             margin: const EdgeInsets.only(bottom: 10),
@@ -134,7 +133,7 @@ class _ContextualUsersSheetState extends State<ContextualUsersSheet> {
                               title: Text(u['fullName'] ?? '',
                                   style: const TextStyle(fontWeight: FontWeight.w600)),
                               subtitle: Text(
-                                  '${u['email']}\n${u['contactNumber'] ?? '-'} • $roles'),
+                                  '${u['email']}\n${u['contactNumber'] ?? '-'}${assignmentLines.isNotEmpty ? '\n${assignmentLines.join(' | ')}' : ''}'),
                               isThreeLine: true,
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -146,6 +145,22 @@ class _ContextualUsersSheetState extends State<ContextualUsersSheet> {
                                         : Icons.check_circle_outline),
                                     tooltip: enabled ? 'Deactivate' : 'Activate',
                                     onPressed: () => _toggleStatus(u),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.lock_reset, size: 18),
+                                    tooltip: 'Reset Password',
+                                    onPressed: () =>
+                                        showResetUserPasswordDialog(context, u),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline,
+                                        size: 18, color: Colors.red),
+                                    tooltip: 'Delete User',
+                                    onPressed: () async {
+                                      final deleted =
+                                          await confirmAndDeleteUser(context, u);
+                                      if (deleted) _load();
+                                    },
                                   ),
                                 ],
                               ),

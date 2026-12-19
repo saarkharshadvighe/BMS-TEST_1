@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/contextual_users_sheet.dart';
 import '../widgets/status_badge.dart';
+import '../widgets/user_assignment_helper.dart';
 
 class ResidentsScreen extends StatefulWidget {
   const ResidentsScreen({super.key});
@@ -287,6 +288,7 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
                         separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (_, i) {
                           final r = filtered[i];
+                          final assignmentLines = formatAllUserAssignments(r);
                           return ListTile(
                             onTap: () => _openProfile(r),
                             leading: CircleAvatar(
@@ -302,13 +304,44 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
                             title: Text(r['fullName'] ?? '',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.w600)),
-                            subtitle: Text(
-                                '${r['email'] ?? ''} • ${r['contactNumber'] ?? '-'}'),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                    '${r['email'] ?? ''} • ${r['contactNumber'] ?? '-'}'),
+                                if (assignmentLines.isNotEmpty)
+                                  Text(
+                                    assignmentLines.join(' | '),
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF0D9488),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            isThreeLine: assignmentLines.isNotEmpty,
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 StatusBadge.enabled(r['isEnabled'] == true),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  icon: const Icon(Icons.lock_reset, size: 18),
+                                  onPressed: () =>
+                                      showResetUserPasswordDialog(context, r),
+                                  tooltip: 'Reset Password',
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outline,
+                                      size: 18, color: Colors.red),
+                                  onPressed: () async {
+                                    final deleted =
+                                        await confirmAndDeleteUser(context, r);
+                                    if (deleted) _load();
+                                  },
+                                  tooltip: 'Delete Resident',
+                                ),
                                 IconButton(
                                   icon: const Icon(Icons.visibility_outlined,
                                       size: 18),
