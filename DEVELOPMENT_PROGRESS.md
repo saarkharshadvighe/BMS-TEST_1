@@ -1,5 +1,11 @@
 # SAARK BMS — Development Progress
 
+## Flutter and documentation reorganization (2026-12-19)
+
+- Moved 102 library files, 16 Flutter tests and 8 documents. Added the [repository guide](docs/FOLDER_STRUCTURE.md) and [file map](docs/FOLDER_STRUCTURE.csv). Root tracking documents stay in place.
+- Compared 120 Dart files to commit `1beddaf`. Only 364 local import and export paths changed. All mapped destinations were checked.
+- `flutter test --no-pub` passed 64/64 before and after. `dart analyze lib test` showed no errors or warnings. Informational diagnostics fell from 113 to 105 as eight relative test imports were corrected. `flutter build web --no-pub --no-wasm-dry-run` passed. Backend and IoT sources were unchanged and their suites were not run.
+
 ## Devices / Device & Broker aligned with colleague branch @1b1ecda (2026-12-19)
 
 - Took his `devices_screen.dart` (plus workspace-scope params, overflow fix, "—" for missing MAC, workspace-role read-only check) and `controller_tank_dashboard.dart`; 3-way merged his viewer-scope changes into `devices.service.ts` and `towers.service.ts`. Updated `society-residential-isolation.test.cjs` (society-wide resident rule, cross-society still rejected, +1 test) and replaced the Distributor equipment widget test with a drill-down test.
@@ -46,7 +52,7 @@
   - Not performed: anything against the owner's real Postgres. Flutter checks were not rerun (no frontend change). No authenticated browser or Mailpit checks. No commit or push.
 
 ## Push-readiness fixes (2026-12-18)
-- Fixed `frontend/test/widget_test.dart` (missing `BrandingProvider`) and `frontend/test/business_login_flow_test.dart` (taps the new "Explore … Portals" link before choosing Distributor).
+- Fixed `frontend/test/app/widget_test.dart` (missing `BrandingProvider`) and `frontend/test/features/auth/business_login_flow_test.dart` (taps the new "Explore … Portals" link before choosing Distributor).
 - `SocietiesService.create` now assigns a unique `SOC-XXXXXX` Society code. `POST /admin/invitations` now has `JwtAuthGuard` + `RolesGuard`.
 - Verification:
   - `npm run build`: passed.
@@ -129,7 +135,7 @@
 
 ## Dashboard rendering root-cause investigation (2026-12-16)
 - Evidence: the running `flutter run` dev server on :8080 served a partially reloaded snapshot (it held the 09:29:34 `distributor_shell` change but not the 09:29:46 `societies_screen` or 09:30:26 `residents_screen` changes). The dev server, not the browser cache, determines what :8080 shows. Navigation also never pointed the Distributor-wide menus at the per-Society redesigned screens, and a Society-selection pop-up had been added.
-- Fixed navigation in `distributor_shell.dart`, `societies_screen.dart`, `towers_screen.dart`, `residents_screen.dart` and `society_workspace_shell.dart`, and added `test/distributor_navigation_routing_test.dart` (3 tests).
+- Fixed navigation in `distributor_shell.dart`, `societies_screen.dart`, `towers_screen.dart`, `residents_screen.dart` and `society_workspace_shell.dart`, and added `test/features/distribution/distributor_navigation_routing_test.dart` (3 tests).
 - Results: backend 58 passed/1 skipped; Flutter 39/39; analyze 0 errors; web build and `git diff --check` passed. The fresh build is served at http://127.0.0.1:8090 and its content was verified over HTTP. Live click-through and screenshots were not performed (no browser automation).
 
 ## 2026-12-15 - Shared Society workspace and lifecycle verification
@@ -150,7 +156,7 @@
 - Fixed the Societies directory Society Head button, which returned a closure instead of opening the dialog. Added role-gated Appoint/Replace/Resend/Revoke actions, disabled pending states, confirmations and a status refresh.
 - Added the `toSafeMembership` allow-list serializer and applied it to flat detail, pending approvals, my-membership, approve and reject responses.
 - Rebuilt `/users/resident-count` on approved, verified memberships with active-workspace scope plus optional society/tower access checks. Tower resident counts are now distinct. The Operations Centre uses the society-wide distinct metric.
-- Tests: new `backend/test/resident-data-hardening.test.cjs` (9) and `frontend/test/societies_head_actions_test.dart` (4); the old resident-count test was updated to the new contract. Results: backend 56 passed/1 skipped; Flutter 25/25; analyze 0 errors; web build and `git diff --check` passed. Real SQL was validated on a disposable database copy only.
+- Tests: new `backend/test/resident-data-hardening.test.cjs` (9) and `frontend/test/features/society/societies_head_actions_test.dart` (4); the old resident-count test was updated to the new contract. Results: backend 56 passed/1 skipped; Flutter 25/25; analyze 0 errors; web build and `git diff --check` passed. Real SQL was validated on a disposable database copy only.
 
 ## Distributor Society workspace — four-screen UI (2026-12-15)
 - Added `SocietyWorkspaceShell` and four high-fidelity screens (Operations Centre, Towers & Flats, Flat Details, Head & Resident Approvals) built from the approved Stitch references and the specified colour system. They are opened from the Distributor Societies directory and Global Search. Existing Equipment/Staff/Maintenance/Complaints/Notices/Activity screens and the Tower form are reused.
@@ -230,7 +236,7 @@
 - Verification: Flutter analysis has no errors; Flutter tests pass 7/7; Flutter web build output exists; backend build passes; backend CommonJS tests pass 36/36 with one intentional migration-check skip. The first backend test attempt was run concurrently with the build and failed due to a transient missing generated module; the sequential rerun passed.
 
 ## Phase 2C business network functionality (2026-12-14)
-- Replaced the remaining Organisation Add/Edit modal with the dedicated [OrganisationFormScreen](./frontend/lib/screens/organisation_form_screen.dart). Distributor-directory parent selection remains available; Organisation workspaces pass a locked parent ID and display the parent name read-only. Existing Builder/Sub-builder forms now display inherited parent Builder and Organisation context and retain duplicate-submit protection.
+- Replaced the remaining Organisation Add/Edit modal with the dedicated [OrganisationFormScreen](./frontend/lib/features/hierarchy/presentation/organisation_form_screen.dart). Distributor-directory parent selection remains available; Organisation workspaces pass a locked parent ID and display the parent name read-only. Existing Builder/Sub-builder forms now display inherited parent Builder and Organisation context and retain duplicate-submit protection.
 - Child workspace navigation now passes selected organisation/builder IDs to projects, societies, towers, equipment and maintenance screens. Maintenance loads an authorized society selector before listing or creating tasks, removing the `societyId is required` failure. Tower society/sort dropdowns are expanded to avoid narrow-layout overflow.
 - Backend selected-scope filters now include direct child organisation networks, builder-owned descendants, audit records and device ownership metadata resolved through Tower → Society → Organisation/Builder. Equipment aggregation distinguishes flat/location-assigned devices from merely registered devices.
 - Network Hierarchy now includes a Builders/Sub-builders drill-down and can initialize from a selected Organisation or Builder workspace without requiring a second login. Added focused form and selected-scope regression coverage.
@@ -301,7 +307,7 @@
 - **Distributor Onboarding & Approval**: Application submission, Super Admin `Approve & Invite`, Mailpit email delivery, `/#/activate-account?token=...` hash-route activation, and `distributor_admin` login → `DistributorShell` → `DistributorDashboardScreen`.
 
 ## Implemented But Untested
-- **Organisation & Builder Portals / Dashboards**: `BuildersModule`, `ProjectsModule`, `OrganisationDashboardScreen` (`frontend/lib/screens/organisation_dashboard_screen.dart`).
+- **Organisation & Builder Portals / Dashboards**: `BuildersModule`, `ProjectsModule`, `OrganisationDashboardScreen` (`frontend/lib/features/hierarchy/presentation/organisation_dashboard_screen.dart`).
 - **Residential & Operations Workspaces**: `ComplaintsModule`, `ResidentialDashboardScreen`, `OperationsDashboardScreen`, and `AppShell` role routing (`viewer` / `staff` / `technician`).
 
 ## Incomplete
@@ -324,14 +330,14 @@
 
 ## High-Fidelity Business Dashboard Implementation — 2026-12-12
 
-- Implemented the three approved business dashboard designs (Distributor Network Control Centre, Organisation Business Management Centre, Builder Property & Infrastructure Management) using shared `BusinessWorkspaceShell` and `BmsColors` in `frontend/lib/widgets/business_dashboard_kit.dart`.
+- Implemented the three approved business dashboard designs (Distributor Network Control Centre, Organisation Business Management Centre, Builder Property & Infrastructure Management) using shared `BusinessWorkspaceShell` and `BmsColors` in `frontend/lib/shared/ui/business_dashboard_kit.dart`.
 - Connected all three dashboards to existing functional screens (`OrganisationsScreen`, `BuildersScreen`, `ProjectsScreen`, `SocietiesScreen`, `TowersScreen`, `DevicesScreen`, `EquipmentHistoryScreen`, `ResidentsScreen`, `MaintenanceScreen`, `InvitationsScreen`, `StaffScreen`, `ProjectHandoverScreen`, `HierarchyExplorerScreen`, `ReportsScreen`, `AuditLogsScreen`, `GlobalSearchScreen`, `SettingsScreen`) and honest awaiting-telemetry states.
 - Flutter CLI checks and browser verification remain pending in an environment with Flutter in `PATH` and browser automation available.
 
 
 ## Phase 1 — Distributor Foundation, Navigation and Dynamic Data Accuracy (2026-12-14)
 
-- **Root causes fixed in `frontend/lib/screens/distributor_dashboard_screen.dart`:**
+- **Root causes fixed in `frontend/lib/features/distribution/presentation/distributor_dashboard_screen.dart`:**
   1. `assigned()` previously checked only `societyId` and `assignedTo`, omitting `organisationId`, `builderId`, `towerId`, and `flatId` allocations (causing `0 assigned · 12 unassigned` while portfolio cards showed assigned equipment).
   2. `Organisations Portfolio` and `Builders Portfolio` summed `societiesCount`/`devicesCount` from list items instead of aggregating from the scoped `societies` and `devices` lists, causing `0 properties` on both cards.
   3. `load()` used a single `Future.wait` that aborted all sections on any single endpoint failure (e.g., unauthenticated HTTP 400/401 in layout tests); replaced with per-endpoint `safeGet` so partial failures do not blank out available sections.
@@ -342,18 +348,18 @@
 
 - **Permanent business rule:** Only authorised SAARK platform administrators (`super_admin`) may register, configure, edit, assign, transfer, commission, or decommission equipment. Distributors and downstream business/operational roles have read-only equipment access and may only report issues.
 - **Backend (`backend/src/devices/devices.controller.ts`):** Restricted `POST /devices` and `PATCH /devices/:id` to `@Roles(RoleName.SUPER_ADMIN)` only; preserved scoped `GET` read access.
-- **Distributor Dashboard (`frontend/lib/screens/distributor_dashboard_screen.dart`):** Replaced `Register Equipment` and `Assign Equipment` Quick Actions with `View Equipment` and `Report Equipment Issue` (honest unavailable state), and replaced welcome banner `Assign Equipment` with `View Installed Equipment`.
-- **Equipment Inventory (`frontend/lib/screens/devices_screen.dart`):** Hid `Add Device` and `Edit` controls for non-`super_admin` workspaces, providing read-only access to scoped equipment.
+- **Distributor Dashboard (`frontend/lib/features/distribution/presentation/distributor_dashboard_screen.dart`):** Replaced `Register Equipment` and `Assign Equipment` Quick Actions with `View Equipment` and `Report Equipment Issue` (honest unavailable state), and replaced welcome banner `Assign Equipment` with `View Installed Equipment`.
+- **Equipment Inventory (`frontend/lib/features/equipment/presentation/devices_screen.dart`):** Hid `Add Device` and `Edit` controls for non-`super_admin` workspaces, providing read-only access to scoped equipment.
 - **Verification status:** Implemented; `npm.cmd run build`, `node --test`, `flutter analyze`, `flutter test`, and `flutter build web` remain pending in an environment with Node and Flutter in `PATH`.
 
 
 ## Phase 2 — Distributor Business Network Management (2026-12-14)
 
-- **Organisations Directory (`frontend/lib/screens/organisations_screen.dart`):**
+- **Organisations Directory (`frontend/lib/features/hierarchy/presentation/organisations_screen.dart`):**
   - Default `All` view groups Sub-organisations under their lead Organisations without duplicate child cards.
   - Added optional `Parent Organisation` selector in `_openForm()` for Distributor/SuperAdmin creation of Sub-organisations (while preventing re-parenting on Edit).
   - Added `_invite(org)` action (`POST /organisations/:id/invite-administrator`) on `BusinessPortfolioCard`.
-- **Builders Directory (`frontend/lib/screens/builders_screen.dart`):**
+- **Builders Directory (`frontend/lib/features/hierarchy/presentation/builders_screen.dart`):**
   - Extended `_openForm([existing])` to support editing existing Builders (`PATCH /builders/:id`) and creating direct Distributor-managed Builders, Organisation-managed Builders, or Sub-builders under an eligible parent Builder.
   - Wired `onEdit` on `BusinessPortfolioCard`.
 - **Verification status:** Implemented; `flutter analyze`, `flutter test`, `flutter build web`, `npm.cmd run build`, and browser verification remain pending in an environment with Flutter/Node in `PATH` and browser automation available.
@@ -362,7 +368,7 @@
 ## Phase 2B — Workspace Scoping and Business Network Functional Corrections (2026-12-14)
 
 - **Selected-workspace scoping:** Updated `OrganisationShell` and `BuilderShell` to pass `organisationId`/`parentOrganisationId` and `builderId`/`parentBuilderId` to child directories; updated `OrganisationsScreen._load()` to filter to `parentOrganisationId` when opened inside an Organisation workspace; updated `BuilderDashboardScreen` to pass `builderId` to `/societies`, `/towers`, and `/devices`.
-- **Dedicated full-page forms:** Created `frontend/lib/screens/organisation_form_screen.dart` and `frontend/lib/screens/builder_form_screen.dart` (replacing popup dialogs in `BuildersScreen`; `OrganisationsScreen` import added).
+- **Dedicated full-page forms:** Created `frontend/lib/features/hierarchy/presentation/organisation_form_screen.dart` and `frontend/lib/features/hierarchy/presentation/builder_form_screen.dart` (replacing popup dialogs in `BuildersScreen`; `OrganisationsScreen` import added).
 - **SAARK equipment authority:** Replaced `Assign Equipment` Quick Actions in `OrganisationDashboardScreen` and `BuilderDashboardScreen` with `View Equipment` / `View Installed Equipment`.
 - **Portfolio card overflow:** Increased `BusinessPortfolioCard` `mainAxisExtent` to `332` in `OrganisationsScreen` and `BuildersScreen` to resolve the 31px bottom overflow.
 - **Verification status:** `flutter`, `node`, and `chrome_devtools` MCP are unavailable in this sandboxed session; local `flutter analyze`, `flutter test`, `flutter build web`, and browser verification remain required.

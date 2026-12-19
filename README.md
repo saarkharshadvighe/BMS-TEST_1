@@ -2,7 +2,7 @@
 
 Developed for **Saark Exploration Private Limited**.
 
-For full architecture, ERD, RBAC matrix, and screen structure, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See the [repository layout](docs/FOLDER_STRUCTURE.md) for current file locations and the [architecture guide](docs/ARCHITECTURE.md) for the ERD and RBAC matrix.
 
 ---
 

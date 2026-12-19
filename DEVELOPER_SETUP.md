@@ -217,8 +217,8 @@ Backend tests run against temporary databases. Only `creation-workflow-e2e.test.
 - **Integration:** merge back through pull requests with review. Rebase or merge `bms-development-v2` into your branch often.
 - **Separate local state:** each developer keeps their own `backend/saark_bms.sqlite`, `.env` and Mailpit. Never share database files through Git.
 - **Coordinate before editing these shared files**, which are used by both modules:
-  - Authentication and scope: `backend/src/auth/*`, `backend/src/common/**`, `frontend/lib/providers/auth_provider.dart`.
+  - Authentication and scope: `backend/src/auth/*`, `backend/src/common/**`, `frontend/lib/features/auth/state/auth_provider.dart`.
   - Roles and entities: `backend/src/common/enums/role.enum.ts`, `backend/src/**/entities/*`, `backend/src/app.module.ts`, `backend/src/database/**`. Schema changes need an explicit, approved migration.
   - Invitations and mail: `backend/src/distributor-applications/*`, `backend/src/mail/mail.service.ts`.
-  - Routing and shells: `frontend/lib/main.dart`, `frontend/lib/widgets/app_shell.dart`, `frontend/lib/widgets/business_dashboard_kit.dart`, `frontend/lib/core/*`.
+  - Routing and shells: `frontend/lib/main.dart`, `frontend/lib/app/app_shell.dart`, `frontend/lib/shared/ui/business_dashboard_kit.dart`, `frontend/lib/core/*`.
   - Project rules and tracking: `CLAUDE.md`, `AGENTS.md`, `PROJECT_HANDOVER.md`, `MASTER_CHECKLIST.md`, `DEVELOPMENT_PROGRESS.md`. Add new checkpoints at the top; expect merge conflicts there and resolve them by keeping both entries.

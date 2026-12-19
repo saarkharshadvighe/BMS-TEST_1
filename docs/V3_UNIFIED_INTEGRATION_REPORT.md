@@ -25,12 +25,12 @@
 11. **`backend/src/users/users.service.ts`**: Combined `FirebaseService.withIdentity` + `firebaseUid` sanitization with V3's `builderId`/`societyId` resolution; added constructor adapter supporting both V3's 6/7-arg tests and Gate D's legacy 4-arg positional tests.
 
 ### Frontend (6)
-1. **`frontend/lib/screens/devices_screen.dart`**: Adopted V3's `DirectoryPageKit` equipment UI (`_items`, tower/type/installation filters, `dpShowDetails`, equipment complaint reporting) while keeping `ModbusControllerDialog`, `ControllerTankDashboard`, and `RegisterDebugScreen` wired into details/edit flows.
-2. **`frontend/lib/screens/hierarchy_explorer_screen.dart`**: Adopted V3's `clamp(0, 5)` mobile breadcrumb depth for the 6-level hierarchy including Builders.
-3. **`frontend/lib/screens/login_screen.dart`**: Retained V3's portal-routed login UI (Business / Residential / Operations + Platform Admin form) without prefilled default credentials.
-4. **`frontend/lib/screens/users_screen.dart`**: Adopted V3's read-only `DirectoryPageKit` directory + `InvitationsScreen` workflow (excluding residents, creating admins via secure activation).
-5. **`frontend/lib/widgets/contextual_users_sheet.dart`**: Adopted V3's invitation redirect dialog (`InvitationsScreen`) so admin credentials are set securely by the invitee during activation (which provisions Firebase).
-6. **`frontend/test/widget_test.dart`**: Reconciled both `SaarkBmsApp` + `AuthProvider`/`ThemeProvider` smoke test and V3's root portal test.
+1. **`frontend/lib/features/equipment/presentation/devices_screen.dart`**: Adopted V3's `DirectoryPageKit` equipment UI (`_items`, tower/type/installation filters, `dpShowDetails`, equipment complaint reporting) while keeping `ModbusControllerDialog`, `ControllerTankDashboard`, and `RegisterDebugScreen` wired into details/edit flows.
+2. **`frontend/lib/features/hierarchy/presentation/hierarchy_explorer_screen.dart`**: Adopted V3's `clamp(0, 5)` mobile breadcrumb depth for the 6-level hierarchy including Builders.
+3. **`frontend/lib/features/auth/presentation/login_screen.dart`**: Retained V3's portal-routed login UI (Business / Residential / Operations + Platform Admin form) without prefilled default credentials.
+4. **`frontend/lib/features/users/presentation/users_screen.dart`**: Adopted V3's read-only `DirectoryPageKit` directory + `InvitationsScreen` workflow (excluding residents, creating admins via secure activation).
+5. **`frontend/lib/features/users/presentation/widgets/contextual_users_sheet.dart`**: Adopted V3's invitation redirect dialog (`InvitationsScreen`) so admin credentials are set securely by the invitee during activation (which provisions Firebase).
+6. **`frontend/test/app/widget_test.dart`**: Reconciled both `SaarkBmsApp` + `AuthProvider`/`ThemeProvider` smoke test and V3's root portal test.
 
 ## 3. Auto-Merged Files Reviewed & Reconciled
 - **Auth & RBAC**: Verified `auth.controller.ts`, `auth.module.ts`, `auth.service.ts`, `jwt.strategy.ts`, `firebase.service.ts`, `user.entity.ts`, and `scope.helper.ts` retain `POST /auth/firebase-login`, `verifyIdToken(..., true)`, `firebase_uid`, `JWT_SECRET` enforcement, and `builderId`/`portal`/`ResidentMembership` checks.

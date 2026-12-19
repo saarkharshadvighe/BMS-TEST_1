@@ -12,7 +12,7 @@ Firebase Authentication provides verified user identity (`idToken` → `uid`), w
 
 ## 3. Baseline Test Results (`9e33908` before integration)
 - **Backend `npm run build`**: Passed (`nest build`, exit code 0) after installing `firebase-admin`.
-- **Frontend `flutter analyze`**: 81 pre-existing issues (primarily `deprecated_member_use` for `package:flutter/material.dart` and `test/widget_test.dart` referencing `material_ui` / `MyApp`).
+- **Frontend `flutter analyze`**: 81 pre-existing issues (primarily `deprecated_member_use` for `package:flutter/material.dart` and `test/app/widget_test.dart` referencing `material_ui` / `MyApp`).
 
 ## 4. Firebase Functionality Transferred
 - **Backend**:
@@ -29,9 +29,9 @@ Firebase Authentication provides verified user identity (`idToken` → `uid`), w
   - `frontend/pubspec.yaml`: Added `firebase_core: ^5.2.0` and `firebase_auth: ^7.1.0`.
   - `frontend/lib/firebase_options.dart` & `frontend/firebase.json`: Copied project configuration.
   - `frontend/lib/main.dart`: Added `WidgetsFlutterBinding.ensureInitialized()` and `Firebase.initializeApp(...)` while preserving `ActivateInvitationScreen` and `SaarkBmsApp`.
-  - `frontend/lib/providers/auth_provider.dart`: Email logins (`contains('@')`) authenticate via `FirebaseAuth.instance.signInWithEmailAndPassword` and exchange the ID token at `POST /auth/firebase-login`; username logins fall back to `POST /auth/login`; `logout()` signs out of Firebase and disconnects `RealtimeService`.
-  - `frontend/lib/screens/login_screen.dart`: Cleared the prefilled login username and password controllers.
-  - `frontend/test/widget_test.dart`: Updated smoke test to verify `SaarkBmsApp` renders `LoginScreen`.
+  - `frontend/lib/features/auth/state/auth_provider.dart`: Email logins (`contains('@')`) authenticate via `FirebaseAuth.instance.signInWithEmailAndPassword` and exchange the ID token at `POST /auth/firebase-login`; username logins fall back to `POST /auth/login`; `logout()` signs out of Firebase and disconnects `RealtimeService`.
+  - `frontend/lib/features/auth/presentation/login_screen.dart`: Cleared the prefilled login username and password controllers.
+  - `frontend/test/app/widget_test.dart`: Updated smoke test to verify `SaarkBmsApp` renders `LoginScreen`.
 
 ## 5. Conflicts Identified & Resolved
 - **`AuthService.login` signature**: `9e33908` requires `portal` and optional `assignmentId` (plus `ResidentMembership` checks for `residential`), whereas `d813caa` removed `login` and `portal`. **Resolution**: Preserved `POST /auth/login` and extracted `issuePortalSession(user, portal, assignmentId)` so `POST /auth/firebase-login` enforces the exact same portal and membership rules.
@@ -48,7 +48,7 @@ Firebase Authentication provides verified user identity (`idToken` → `uid`), w
 - `frontend/pubspec.yaml`, `frontend/pubspec.lock`
 - `frontend/firebase.json` (new), `frontend/lib/firebase_options.dart` (new)
 - `frontend/lib/main.dart`
-- `frontend/lib/providers/auth_provider.dart`
+- `frontend/lib/features/auth/state/auth_provider.dart`
 - `docs/UNIFIED_INTEGRATION_REPORT.md` (new)
 
 ## 7. Features Preserved
@@ -60,7 +60,7 @@ All Siddhi (`bms-development-v2`) and Harshad (Phase 0–7, Gate A–D) modules 
 - **Frontend `flutter analyze` (integrated auth files)**: Running in background (`task-441`).
 
 ## 9. Remaining Defects & Unverified Functionality
-- Pre-existing `81` `flutter analyze` issues in `9e33908` (`material.dart` deprecation infos and `test/widget_test.dart`) were left untouched.
+- Pre-existing `81` `flutter analyze` issues in `9e33908` (`material.dart` deprecation infos and `test/app/widget_test.dart`) were left untouched.
 - End-to-end runtime/browser tests in `BMS-INTEGRATED` (Firebase login, WebSocket auth, role isolation) require running the integrated backend with `GOOGLE_APPLICATION_CREDENTIALS` and `JWT_SECRET` set.
 
 ## 10. Rollback Instructions

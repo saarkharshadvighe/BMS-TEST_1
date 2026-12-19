@@ -1,5 +1,10 @@
 # SAARK BMS master checklist
 
+## Repository structure (2026-12-19)
+
+- [x] Implemented feature folders for Flutter, corresponding test locations and documentation groups. See [file map](docs/FOLDER_STRUCTURE.csv).
+- [x] Tested all 64 Flutter cases, checked all 120 Dart files against the previous version and built the web release. No feature completion statuses changed.
+
 ## Devices / Device & Broker aligned with colleague branch (2026-12-19)
 
 - [x] Implemented + Tested: devices drill-down UI, resident read-only society tank view, tank dashboard readOnlyMode, viewer society-wide device/tower access (backend 179/183 pass, 4 skipped; Flutter 64/64).
@@ -239,7 +244,7 @@ Status meanings: **Implemented** = code exists; **Tested** = verified by an auto
 - [x] Society notice management supports administrator publishing and published-only resident retrieval.
 - [x] Staff portal login regression passed with Society-scoped technician workspace claims.
 - [x] Demo counts audited: 7 distributors, 18 organisations, 7 sub-organisations, 21 builders, 9 sub-builders, 17 societies, 32 towers, 640 flats, 103 memberships, 10 projects, 15 staff assignments, 15 maintenance tasks/assignments, 15 notices, 17 complaints, 31 devices, 30 lifecycle records, 22 invitations and 150 audit records.
-- [x] Full Flutter suite still contains the pre-existing broken `test/widget_test.dart`; focused workspace/branding tests pass. (Fixed 2026-12-18; full suite 60/60.)
+- [x] Full Flutter suite still contains the pre-existing broken `test/app/widget_test.dart`; focused workspace/branding tests pass. (Fixed 2026-12-18; full suite 60/60.)
 - [ ] Authenticated browser screenshots and Mailpit click-through remain unavailable.
 
 ### Master task continuation checkpoint 11 (2026-12-12)
