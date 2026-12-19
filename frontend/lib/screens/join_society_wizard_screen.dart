@@ -16,7 +16,9 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   String? _error;
 
   // Step 1
-  final _codeCtrl = TextEditingController();
+  List<Map<String, dynamic>> _societies = [];
+  bool _loadingSocieties = true;
+  String? _selectedSocietyId;
   Map<String, dynamic>? _society;
 
   // Step 2
@@ -41,23 +43,58 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   final _otpCtrl = TextEditingController();
   String? _devCode;
 
-  Future<void> _lookupSociety() async {
+  @override
+  void initState() {
+    super.initState();
+    _loadSocieties();
+  }
+
+  Future<void> _loadSocieties() async {
+    try {
+      final api = context.read<AuthProvider>().api;
+      final list = List<dynamic>.from(
+          await api.get('/society-ops/public/societies'));
+      if (!mounted) return;
+      final parsed = list.map((e) => Map<String, dynamic>.from(e)).toList();
+      setState(() {
+        _societies = parsed;
+        _loadingSocieties = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loadingSocieties = false;
+      });
+    }
+  }
+
+  Future<void> _selectSociety(String? societyId) async {
+    if (societyId == null) return;
+    final picked = _societies.cast<Map<String, dynamic>?>().firstWhere(
+          (s) => s?['id']?.toString() == societyId,
+          orElse: () => null,
+        );
+    if (picked == null) return;
     setState(() {
+      _selectedSocietyId = societyId;
       _loading = true;
       _error = null;
     });
     try {
       final api = context.read<AuthProvider>().api;
-      final res = await api
-          .get('/residential/society-lookup?code=${_codeCtrl.text.trim()}');
-      final soc = Map<String, dynamic>.from(res as Map);
       final towers = await api
-          .get('/residential/towers?societyId=${soc['id']}');
+          .get('/residential/towers?societyId=${picked['id']}');
+      final towerList = towers as List<dynamic>;
       if (!mounted) return;
       setState(() {
-        _society = soc;
-        _towers = towers as List<dynamic>;
+        _society = {
+          ...picked,
+          'towersCount': towerList.length,
+        };
+        _towers = towerList;
         _selTower = null;
+        _flats = [];
         _selFloor = null;
         _selFlat = null;
         _loading = false;
@@ -65,7 +102,6 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _society = null;
         _error = e.toString();
         _loading = false;
       });
@@ -299,26 +335,26 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                   content: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _codeCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'Society Code (e.g. SOC-XXXXXX)',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
+                      if (_loadingSocieties)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8),
+                          child: LinearProgressIndicator(),
+                        )
+                      else
+                        DropdownButtonFormField<String>(
+                          value: _selectedSocietyId,
+                          decoration: const InputDecoration(
+                            labelText: 'Select Society Name',
+                            border: OutlineInputBorder(),
                           ),
-                          const SizedBox(width: 10),
-                          FilledButton(
-                            style:
-                                FilledButton.styleFrom(backgroundColor: teal),
-                            onPressed: _loading ? null : _lookupSociety,
-                            child: const Text('Verify'),
-                          ),
-                        ],
-                      ),
+                          items: _societies
+                              .map((s) => DropdownMenuItem<String>(
+                                    value: s['id']?.toString(),
+                                    child: Text((s['name'] ?? '').toString()),
+                                  ))
+                              .toList(),
+                          onChanged: _loading ? null : _selectSociety,
+                        ),
                       if (_error != null) ...[
                         const SizedBox(height: 8),
                         Text(_error!,
@@ -332,7 +368,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                               const Icon(Icons.verified, color: teal),
                           title: Text(_society!['name']),
                           subtitle: Text(
-                              '${_society!['city'] ?? ''} • ${_society!['towersCount']} towers • ${_society!['flatsCount']} flats'),
+                              '${_society!['city'] ?? ''} • ${_society!['towersCount'] ?? _towers.length} towers'),
                         ),
                       ],
                     ],
