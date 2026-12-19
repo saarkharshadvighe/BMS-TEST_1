@@ -5,6 +5,9 @@ build/
 .flutter-plugins
 .flutter-plugins-dependencies
 
+# Secrets: never commit real environment files.
+.env
+.env.*
 !.env.example
 
 *.db
