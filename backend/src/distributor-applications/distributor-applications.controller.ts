@@ -1,3 +1,4 @@
+import { PublicRateLimitGuard } from '../common/guards/public-rate-limit.guard';
 import {
   Body,
   Controller,
@@ -22,6 +23,7 @@ import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
 export class DistributorApplicationsController {
   constructor(private readonly service: DistributorApplicationsService) {}
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('distributor-applications')
   submit(@Body() dto: any) {
     return this.service.submit(dto);
@@ -32,16 +34,19 @@ export class DistributorApplicationsController {
     return this.service.publicDistributorProfile(id);
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('public/business-applications')
   submitBusinessApplication(@Body() dto: any) {
     return this.service.submitBusinessApplication(dto);
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('builder-applications')
   submitBuilder(@Body() dto: any) {
     return this.service.submit({ ...dto, businessType: 'builder' });
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Get('distributor-applications/status')
   checkStatus(
     @Query('referenceNumber') referenceNumber: string,
@@ -102,11 +107,13 @@ export class DistributorApplicationsController {
     return this.service.resendInvitation(user, id);
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('invitations/verify')
   verifyInvitation(@Body() body: { token: string }) {
     return this.service.verifyInvitation(body.token);
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('invitations/activate')
   @UseGuards(OptionalJwtAuthGuard)
   activateInvitation(
@@ -116,6 +123,7 @@ export class DistributorApplicationsController {
     return this.service.activateInvitation(body.token, body.password, user);
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('invitations/activate-firebase')
   activateInvitationWithFirebase(
     @Body() body: { token: string; idToken: string },

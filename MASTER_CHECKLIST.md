@@ -1,5 +1,38 @@
 # SAARK BMS master checklist
 
+## Devices / Device & Broker aligned with colleague branch (2026-12-19)
+
+- [x] Implemented + Tested: devices drill-down UI, resident read-only society tank view, tank dashboard readOnlyMode, viewer society-wide device/tower access (backend 179/183 pass, 4 skipped; Flutter 64/64).
+- [ ] Pending (owner decision): equipment edit/delete for non-Super-Admin roles vs. the Super-Admin-only equipment rule.
+- [ ] Pending: browser and hardware check of the new device screens.
+
+## Device communication engine merge (2026-12-19)
+
+- [x] Implemented + Tested: colleague's communication engine (write commands, per-slave timing, RTU parser, verification, tank dashboard, register debug) merged on top of Supabase/Firebase work; backend 178/182 pass (4 skipped), Flutter 64/64.
+- [x] Implemented + Tested (local Postgres): `DeviceCommunicationEngine1797700000000` migration; schema matches entities with 0 differences; device smoke 11/11.
+- [x] Done 2026-12-19 (owner approved): migration applied on Supabase; schema diff vs entities 0; existing rows untouched.
+- [ ] Pending: authenticated browser check of tank dashboard / register debug against real hardware (GATE A).
+
+## Device controller IDs (2026-12-19)
+
+- [x] Implemented + Tested: device registration accepts hardware controller IDs (e.g. `SE-…`) as well as MAC addresses; MQTT-breaking characters are rejected (`device-controller-id.test.cjs`).
+- [ ] Pending: live registration against the real broker (GATE A).
+
+## Supabase and pre-deployment hardening (2026-12-19)
+- [x] Supabase Session Pooler identified (direct host is IPv6-only); `.env.example` documents the pooler format.
+- [ ] Supabase migration and first Super Admin applied (blocked: pooler rejects the configured password).
+- [x] No fictional seed hierarchy on production/PostgreSQL (opt-in `SEED_DEMO_HIERARCHY` on local SQLite only).
+- [x] Strong `JWT_SECRET` enforced in production and on PostgreSQL.
+- [x] Public organisation self-registration disabled when deployed unless explicitly allowed.
+- [x] Rate limit on public login/registration/code/invitation endpoints.
+- [x] Security headers, Swagger off in production, CORS refusal without 500, WebSocket origins follow CORS in production.
+- [x] Public `GET /residential/societies` no longer exposes Society codes; towers/flats require a parent id.
+- [x] Application status lookup returns 400 instead of 500.
+- [x] Mass-assignment guard: bodies cannot set ids, audit fields, or (public application) status/remarks/scope.
+- [x] `creation-workflow-e2e` no longer depends on a developer database.
+- [ ] Major upgrades for remaining npm audit findings (NestJS 12, sqlite3 6).
+- [ ] class-validator DTOs for untyped request bodies.
+
 ## PostgreSQL support (2026-12-18)
 - [x] `DATABASE_URL` (postgres://) selects PostgreSQL; SQLite stays the default; tests always SQLite.
 - [x] Postgres baseline migration (35 tables, 8 FKs); no schema drift on regenerate.

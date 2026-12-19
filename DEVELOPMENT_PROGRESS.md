@@ -1,5 +1,34 @@
 # SAARK BMS — Development Progress
 
+## Devices / Device & Broker aligned with colleague branch @1b1ecda (2026-12-19)
+
+- Took his `devices_screen.dart` (plus workspace-scope params, overflow fix, "—" for missing MAC, workspace-role read-only check) and `controller_tank_dashboard.dart`; 3-way merged his viewer-scope changes into `devices.service.ts` and `towers.service.ts`. Updated `society-residential-isolation.test.cjs` (society-wide resident rule, cross-society still rejected, +1 test) and replaced the Distributor equipment widget test with a drill-down test.
+- Verification: `npm run build` clean; backend 183 tests, 179 passed, 0 failed, 4 skipped (one earlier full run had a timing flake in gate-a-db-authz, 3/3 passes alone and passed in the rerun); `flutter analyze` 0 errors/warnings (113 info); `flutter test` 64/64; `flutter build web` passed; `git diff --check` clean. Not verified in the browser or with hardware.
+
+## Device communication engine merged (2026-12-19)
+
+- Merged `origin/saark-bms-production-ready` device/tank/broker changes into the working tree (56 files taken whole, 18 three-way merged, deployment files skipped); added Postgres migration `1797700000000-DeviceCommunicationEngine`; registered `WriteCommand` in `entities.ts`; extended `scripts/migrate.ts` and `migration-runner.ts`; fixed one merged-code analyzer error in `broker_settings_screen.dart`.
+- Verification: `npm run build` clean; backend suite 182 tests, 178 passed, 0 failed, 4 skipped (`--test-concurrency=1`); local embedded Postgres 16: both migrations applied, TypeORM schema diff 0, merged-device smoke 11/11 (controller ID, effectiveTiming, timing columns, write-command history, communication status); `flutter analyze` 0 errors/warnings (113 info); `flutter test` 64/64; `flutter build web` passed; `git diff --check` clean. Supabase (owner approved, later the same day): `pg:migration:run` applied `DeviceCommunicationEngine1797700000000` and committed; schema diff 0; existing rows unchanged. Not verified in the browser or with hardware.
+
+## Device controller IDs accepted (2026-12-19)
+
+- Relaxed the MAC-only check in `DevicesService` to also accept controller IDs; added a Topic Device ID check; validation also runs on update.
+- Verification: `npm run build` clean; new test 3/3 passed; full backend suite 127 tests, 123 passed, 0 failed, 4 skipped (`--test-concurrency=1`). Frontend unchanged (its label already says "MAC Address / Controller ID"). Not verified in the browser.
+
+## Supabase connection and pre-deployment hardening (2026-12-19)
+- Firebase-optional accounts: without Firebase credentials, invitation activation and `withIdentity` account creation (users, staff, resident registration) now create backend-password-only accounts (`firebaseUid` null) instead of failing; the frontend falls back from Firebase email sign-in to `/auth/login` on provider-disabled/unknown-account codes. Verified: e2e with no credentials (application, approve, emailed token, activate, email login, wrong password 401, token reuse 400) passed; backend suite 124 tests, 120 passed, 0 failed, 4 skipped; Flutter tests 60/60.
+- Startup resilience follow-up: a transient `ECONNRESET` from the Supabase pooler during `SeedService` aborted startup. Seeding now retries transient connection errors (3 retries, backoff) and still fails fast on other errors; the Postgres pool uses TCP keep-alive and recycles idle clients after 30 s (`DB_IDLE_TIMEOUT_MS`). Verified: simulated drop recovers; real start on Supabase serves 200/401 as expected; full suite 124 tests, 119 passed, 1 failed (gate-c-reliability GC-OPEN-02, timing), 4 skipped; that file rerun alone passed 6/6 twice.
+- Follow-up verification: `npm run build` passed; startup with the direct Supabase host, an empty SQLite file, and a wrong pooler password each printed the matching explanation and exited 1; normal SQLite start served `/realtime/live` 200. Frontend after the Firebase config change: analyze clean on the file, `flutter test` 60/60.
+- Changes: see the PROJECT_HANDOVER.md checkpoint of the same date.
+- Verification:
+  - `npm run build`: passed.
+  - `node --test --test-concurrency=1 test/*.test.cjs` (SQLite): 124 tests, 119 passed, 1 failed, 4 skipped. The failure was `auth-login-regression` hitting the new rate limit (429); after disabling the limit in that test, it and `creation-workflow-e2e` passed (3/3). The two `creation-workflow-e2e` tests that failed before this task (missing developer database) now pass.
+  - Throwaway local PostgreSQL 16 (embedded, temp folder): `pg:migration:run` applied the baseline; backend booted on PostgreSQL; end-to-end smoke 29/29 after correcting one test input: Super Admin bootstrap login, no seeded demo data, distributor/organisation/society/tower/flat/bulk-flat/device create, updates, 404 on malformed id, hierarchy tree/stats, audit logs, equipment history, body-id overwrite blocked, public application field whitelist, society code hidden, parent ids required, code lookup, 400 status lookup, org self-registration 403, security headers, CORS refusal, rate limit 429 after 10 attempts.
+  - Supabase: direct host has only an AAAA record (unreachable here); eu-west-1 Session Pooler recognises the project but rejects the configured password. Nothing applied to Supabase.
+  - `flutter analyze`: 0 errors, 0 warnings, 103 info (unchanged). `flutter test`: 60/60. `flutter build web`: passed.
+  - `npm audit --omit=dev`: 24 remaining (1 critical, 9 high); all need major upgrades.
+  - Not performed: authenticated browser and Mailpit checks; anything on the owner's Supabase.
+
 ## PostgreSQL support (2026-12-18)
 - Added database selection (`database-config.ts`), Postgres options with central metadata adjustments (`postgres-config.ts`), a shared entity list, a generated Postgres baseline migration, the `pg:*` npm scripts, and the SQLite-to-Postgres copy script. Search is now case-insensitive on both databases, and SQLite-only scripts are guarded. Added the `pg` dependency.
 - Verification:

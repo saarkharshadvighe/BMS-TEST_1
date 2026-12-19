@@ -32,6 +32,7 @@ interface WsClient {
   tokenExpMs: number;
   authGeneration: number;
   authCacheExpiresAtMs: number;
+  authRevalidating: boolean;
   devices: Set<string>;
   initializingDevices: Map<string, { overflow: boolean; deltas: DeviceDeltaPayload[] }>;
   droppedDeltas: number;
@@ -52,6 +53,7 @@ interface PendingDeltaBatch {
   connectionStatus: 'Connected' | 'Not Connected';
   isStale: boolean;
   observationAtMs: number | null;
+  observedAddresses: Set<number>;
   changedRegisters: Record<number, number>;
   desiredRegisters?: Record<number, number>;
   persistenceStatus: DeviceStateChangeEvent['persistenceStatus'];
@@ -80,11 +82,17 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
   private readonly authTimeoutMs = Number(process.env.WS_AUTH_TIMEOUT_MS || 5000);
   private readonly authCacheTtlMs = Number(process.env.WS_AUTH_CACHE_TTL_MS || 2000);
   private readonly revalidateIntervalMs = Number(process.env.WS_REVALIDATE_INTERVAL_MS || 5000);
-  private readonly allowedOrigins = (process.env.WS_ALLOWED_ORIGINS || '')
+  // In production an unset WS_ALLOWED_ORIGINS falls back to CORS_ORIGINS, so the socket
+  // accepts the same browser origins as the REST API instead of any origin.
+  private readonly allowedOrigins = (
+    process.env.WS_ALLOWED_ORIGINS ||
+    (process.env.NODE_ENV === 'production' ? process.env.CORS_ORIGINS || '' : '')
+  )
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
   private unsubStateChange: (() => void) | null = null;
+  private unsubCommandChange: (() => void) | null = null;
   private unsubInvalidationBus: (() => void) | null = null;
   private expirySweepTimer: NodeJS.Timeout | null = null;
   private clientSeq = 0;
@@ -120,6 +128,9 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     this.unsubStateChange = this.communicationService.onStateChange((ev) => {
       this.handleStateChange(ev);
     });
+    this.unsubCommandChange = this.communicationService.onCommandChange?.((rec) => {
+      this.broadcastCommandStatus(rec);
+    }) ?? null;
     this.unsubInvalidationBus = RealtimeInvalidationBus.register({
       invalidateUser: (userId) => this.invalidateUser(userId),
       invalidateDevice: (deviceId) => this.invalidateDevice(deviceId),
@@ -135,6 +146,10 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
     if (this.unsubStateChange) {
       this.unsubStateChange();
       this.unsubStateChange = null;
+    }
+    if (this.unsubCommandChange) {
+      this.unsubCommandChange();
+      this.unsubCommandChange = null;
     }
     if (this.unsubInvalidationBus) {
       this.unsubInvalidationBus();
@@ -206,6 +221,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       tokenExpMs: 0,
       authGeneration: 0,
       authCacheExpiresAtMs: 0,
+      authRevalidating: false,
       devices: new Set(),
       initializingDevices: new Map(),
       droppedDeltas: 0,
@@ -458,7 +474,11 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
 
   private async subscribeDevice(client: WsClient, deviceId: string): Promise<boolean> {
     if (client.closed || !client.user) return false;
-    if (client.devices.size >= this.maxSubsPerClient && !client.devices.has(deviceId)) {
+    if (
+      !client.devices.has(deviceId) &&
+      !client.initializingDevices.has(deviceId) &&
+      client.devices.size + client.initializingDevices.size >= this.maxSubsPerClient
+    ) {
       this.sendJson(client, {
         type: 'subscription:error',
         deviceId,
@@ -504,6 +524,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
         isStale: rawSnap.isStale,
         registerValues: rawSnap.registers,
         registerValidity: rawSnap.validity,
+        registerObservedAtMs: rawSnap.registerObservedAtMs,
         desiredRegisters: rawSnap.desiredRegisters,
         persistencePending: rawSnap.persistencePending,
         persistenceError: rawSnap.persistenceError,
@@ -588,6 +609,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
         isStale: rawSnap.isStale,
         registerValues: rawSnap.registers,
         registerValidity: rawSnap.validity,
+        registerObservedAtMs: rawSnap.registerObservedAtMs,
         desiredRegisters: rawSnap.desiredRegisters,
         persistencePending: rawSnap.persistencePending,
         persistenceError: rawSnap.persistenceError,
@@ -640,6 +662,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
         connectionStatus: ev.connectionStatus,
         isStale: ev.isStale,
         observationAtMs: ev.observationAtMs,
+        observedAddresses: new Set(ev.observedAddresses ?? ev.changedAddresses ?? []),
         changedRegisters: { ...ev.changedValues },
         desiredRegisters: ev.desiredRegisters,
         persistenceStatus: ev.persistenceStatus,
@@ -663,6 +686,9 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       batch.persistenceStatus = ev.persistenceStatus;
       batch.persistenceError = ev.persistenceError;
       if (ev.desiredRegisters) batch.desiredRegisters = ev.desiredRegisters;
+      for (const a of ev.observedAddresses ?? ev.changedAddresses ?? []) {
+        batch.observedAddresses.add(a);
+      }
       Object.assign(batch.changedRegisters, ev.changedValues);
     }
 
@@ -699,6 +725,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
       connectionStatus: batch.connectionStatus,
       isStale: batch.isStale,
       observationAt: batch.observationAtMs ? new Date(batch.observationAtMs).toISOString() : null,
+      observedAddresses: Array.from(batch.observedAddresses),
       changedRegisters: batch.changedRegisters,
       desiredRegisters: batch.desiredRegisters,
       persistenceStatus: batch.persistenceStatus,
@@ -722,7 +749,7 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
 
     const encoded = this.encodeTextFrame(JSON.stringify({ type: 'device:delta', ...payload }));
     for (const client of Array.from(room)) {
-      if (client.closed || !client.user || !client.devices.has(deviceId)) continue;
+      if (client.closed || !client.user || client.authRevalidating || !client.devices.has(deviceId)) continue;
       if (client.tokenExpMs <= Date.now()) {
         this.authRejections += 1;
         this.closeClient(client, 4001, 'Token expired');
@@ -746,6 +773,50 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
         client.socket.write(encoded);
         this.deltasSent += 1;
         if (metadataOnly) this.metadataDeltasSent += 1;
+      }
+    }
+  }
+
+  private broadcastCommandStatus(rec: any) {
+    if (!rec || !rec.deviceId) return;
+    const room = this.deviceRooms.get(rec.deviceId);
+    if (!room || room.size === 0) return;
+
+    const payload = {
+      type: 'command:status',
+      commandId: rec.commandId,
+      deviceId: rec.deviceId,
+      registerAddress: rec.registerAddress,
+      requestedValue: rec.requestedValue,
+      actualObservedValue: rec.actualObservedValue,
+      state: rec.state,
+      stateUncertainty: rec.stateUncertainty,
+      persistenceStatus: rec.persistenceStatus,
+      failureReason: rec.failureReason,
+      updatedAt: rec.updatedAt,
+    };
+
+    const encoded = this.encodeTextFrame(JSON.stringify(payload));
+    for (const client of Array.from(room)) {
+      if (
+        client.closed ||
+        !client.user ||
+        client.authRevalidating ||
+        !client.devices.has(rec.deviceId)
+      ) {
+        continue;
+      }
+      if (client.tokenExpMs <= Date.now()) {
+        this.authRejections += 1;
+        this.closeClient(client, 4001, 'Token expired');
+        continue;
+      }
+      if (client.socket.writableLength > this.maxSocketBufferBytes) {
+        continue;
+      }
+      if (client.socket.writable) {
+        client.socket.write(encoded);
+        this.deltasSent += 1;
       }
     }
   }
@@ -794,8 +865,14 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
 
   async invalidateAll() {
     this.authInvalidations += 1;
+    // Immediately suspend deliveries & bump authGeneration before async DB sweep (GD-PENDING-01)
     for (const c of Array.from(this.clients)) {
+      c.authRevalidating = true;
       c.authCacheExpiresAtMs = 0;
+      c.authGeneration += 1;
+      for (const devId of Array.from(c.initializingDevices.keys())) {
+        this.removeFromInitializingRoom(c, devId);
+      }
     }
     await this.sweepAndRevalidateClients();
   }
@@ -823,12 +900,32 @@ export class RealtimeService implements OnModuleInit, OnModuleDestroy {
           }
         }
       }
+      if (!c.closed && c.authGeneration === gen) {
+        c.authRevalidating = false;
+      }
     }
   }
 
-  private sendJson(client: WsClient, obj: unknown) {
-    if (client.closed || !client.socket.writable) return;
-    client.socket.write(this.encodeTextFrame(JSON.stringify(obj)));
+  private sendJson(client: WsClient, obj: any): boolean {
+    if (client.closed || !client.socket.writable) return false;
+    const frame = this.encodeTextFrame(JSON.stringify(obj));
+    if (client.socket.writableLength + frame.length > this.maxSocketBufferBytes) {
+      if (obj?.type !== 'device:resync_required') {
+        client.droppedDeltas += 1;
+        this.backpressureDrops += 1;
+      }
+      if (
+        obj?.type === 'device:resync_required' ||
+        client.droppedDeltas >= this.maxDroppedBeforeDisconnect ||
+        client.socket.writableLength > this.maxSocketBufferBytes * 2
+      ) {
+        this.slowClientDisconnects += 1;
+        this.closeClient(client, 1008, 'Slow client backpressure');
+      }
+      return false;
+    }
+    client.socket.write(frame);
+    return true;
   }
 
   private closeClient(client: WsClient, code: number, reason: string) {

@@ -182,18 +182,23 @@ void main() {
     expect(find.widgetWithText(FilledButton, 'Accept'), findsNothing);
   });
 
-  testWidgets('Distributor equipment view is read-only and never invents MAC or connection data', (tester) async {
+  // 2026-12-19: Devices uses the society -> tower -> controller -> tank drill-down from
+  // saark-bms-production-ready. It must still never invent MAC or connection data.
+  testWidgets('Equipment drill-down shows towers and controllers without inventing MAC or connection data', (tester) async {
     await _pump(tester, const Scaffold(body: DevicesScreen()));
-    expect(find.text('Add Device'), findsNothing);
-    expect(find.byTooltip('Edit configuration'), findsNothing);
-    expect(find.byTooltip('Report equipment issue'), findsNWidgets(2));
+    expect(find.text('Lakeview'), findsWidgets);
+    expect(find.text('Tower A'), findsOneWidget);
+    expect(find.text('2 Controller(s)'), findsOneWidget);
     expect(find.text('null'), findsNothing);
-    expect(find.text('Connected'), findsNothing);
-    expect(find.text('Not connected'), findsNWidgets(3)); // summary card label + two row pills
-    await tester.tap(find.byKey(const ValueKey('dp-tab-tank')));
+    await tester.tap(find.text('Tower A'));
     await tester.pumpAndSettle();
-    expect(find.text('Main Pump'), findsNothing);
+    expect(find.text('Tower A — Connected Controllers (2)'), findsOneWidget);
+    expect(find.text('Main Pump'), findsOneWidget);
     expect(find.text('Roof Tank'), findsOneWidget);
+    expect(find.textContaining('MAC: null'), findsNothing);
+    expect(find.textContaining('MAC: —'), findsWidgets);
+    expect(find.text('Connected'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Lifecycle history shows only the recorded event', (tester) async {

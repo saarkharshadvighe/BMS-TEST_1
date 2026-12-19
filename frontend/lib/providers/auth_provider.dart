@@ -68,6 +68,18 @@ class GoogleOnboardingRequired implements Exception {
 }
 
 class AuthProvider extends ChangeNotifier {
+  /// Firebase email sign-in failures that mean "this account is not a Firebase
+  /// email/password account": the login then checks the backend password instead.
+  /// Network, rate-limit and disabled-account errors are not in this list.
+  static const Set<String> _passwordLoginFallbackCodes = {
+    'operation-not-allowed',
+    'user-not-found',
+    'invalid-credential',
+    'wrong-password',
+    'invalid-login-credentials',
+    'configuration-not-found',
+  };
+
   final ApiClient api;
   Map<String, dynamic>? _user;
   Map<String, dynamic>? _workspace;
@@ -297,11 +309,21 @@ class AuthProvider extends ChangeNotifier {
     try {
       Map<String, dynamic> res;
       final trimmed = usernameOrEmail.trim();
+      UserCredential? cred;
       if (trimmed.contains('@')) {
-        final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
-          email: trimmed,
-          password: password,
-        );
+        try {
+          cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
+            email: trimmed,
+            password: password,
+          );
+        } on FirebaseAuthException catch (e) {
+          // Accounts created while Firebase was unavailable (or with the Email/Password
+          // provider disabled) exist only in the backend: verify the same password there.
+          if (!_passwordLoginFallbackCodes.contains(e.code)) rethrow;
+          cred = null;
+        }
+      }
+      if (cred != null) {
         res = await _withFreshFirebaseToken(
           user: cred.user,
           forceRefreshFirst: true,

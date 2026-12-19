@@ -40,7 +40,8 @@ class _TowersScreenState extends State<TowersScreen> {
     final request = ++_request;
     setState(() => _loading = true);
     try {
-      final api = context.read<AuthProvider>().api;
+      final auth = context.read<AuthProvider>();
+      final api = auth.api;
       final societyScope = widget.builderId != null
           ? '?builderId=${Uri.encodeQueryComponent(widget.builderId!)}'
           : widget.organisationId != null
@@ -48,7 +49,6 @@ class _TowersScreenState extends State<TowersScreen> {
               : '';
       final socs = await api.get('/societies$societyScope');
       if (!mounted || request != _request) return;
-      final auth = context.read<AuthProvider>();
       final isSocietyHead = auth.activePortal == 'society_head';
       final assignedSocietyId = auth.workspace?['societyId']?.toString();
       if (isSocietyHead || widget.societyId != null) _selectedSocietyId = widget.societyId ?? assignedSocietyId;
@@ -127,6 +127,53 @@ class _TowersScreenState extends State<TowersScreen> {
       _load();
     } catch (e) {
       if (!mounted) return;
+      final msg = e.toString();
+      if (msg.contains('resident(s)') ||
+          msg.contains('flat(s)') ||
+          msg.contains('device(s)') ||
+          msg.contains('409')) {
+        final forceConfirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Force delete ${t['name']}?'),
+            content: Text(
+              '$msg\n\nDo you still want to force-delete this tower?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Force Delete'),
+              ),
+            ],
+          ),
+        );
+        if (forceConfirmed == true && mounted) {
+          try {
+            await context
+                .read<AuthProvider>()
+                .api
+                .delete('/towers/${t['id']}?force=true');
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Tower "${t['name']}" force-deleted')),
+            );
+            _load();
+            return;
+          } catch (fe) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Cannot force-delete tower: $fe')),
+            );
+            return;
+          }
+        }
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Cannot delete tower: $e')),
       );

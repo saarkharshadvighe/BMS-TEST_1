@@ -1,6 +1,8 @@
 // Isolated HTTP regression: real login controller, validation pipe and service;
 // in-memory repositories keep the development database untouched.
 require('reflect-metadata');
+// This suite sends many logins in quick succession; the per-IP rate limit is not under test.
+process.env.AUTH_RATE_LIMIT_MAX = '0';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcryptjs');

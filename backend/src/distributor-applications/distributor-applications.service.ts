@@ -1,3 +1,4 @@
+import { pickFields } from '../common/helpers/body-fields.helper';
 import {
   BadRequestException,
   ConflictException,
@@ -181,6 +182,11 @@ export class DistributorApplicationsService {
   }
 
   async submit(dto: Partial<DistributorApplication>) {
+    const APPLICANT_FIELDS = [
+      'companyName', 'businessType', 'registrationNumber', 'gstNumber', 'website', 'address',
+      'city', 'state', 'pinCode', 'contactName', 'designation', 'contactEmail', 'contactMobile',
+      'operatingRegion', 'experience', 'natureOfBusiness', 'reason',
+    ] as const;
     if (
       !dto.companyName ||
       !dto.contactName ||
@@ -194,8 +200,9 @@ export class DistributorApplicationsService {
     }
 
     const referenceNumber = `APP-${Date.now().toString(36).toUpperCase()}`;
+    // Public endpoint: accept applicant fields only, never id, status, remarks or scope.
     const entity = this.appRepo.create({
-      ...dto,
+      ...pickFields(dto, APPLICANT_FIELDS),
       companyName: dto.companyName.toString().trim(),
       contactName: dto.contactName.toString().trim(),
       contactEmail: dto.contactEmail.toString().trim().toLowerCase(),
@@ -221,6 +228,9 @@ export class DistributorApplicationsService {
   }
 
   async findByReference(referenceNumber: string, contact: string) {
+    if (typeof referenceNumber !== 'string' || !referenceNumber.trim() || typeof contact !== 'string' || !contact.trim()) {
+      throw new BadRequestException('referenceNumber and contact are required');
+    }
     const app = await this.appRepo.findOne({
       where: { referenceNumber: referenceNumber.trim(), deletedAt: IsNull() },
     });
@@ -575,7 +585,9 @@ export class DistributorApplicationsService {
     const existingUser = await this.dataSource.getRepository(User).findOne({
       where: { email: preInv.email, deletedAt: IsNull() },
     });
-    if (!existingUser) {
+    // Without Firebase credentials the account is created with its backend password only
+    // (it signs in through /auth/login); with credentials a Firebase identity is provisioned.
+    if (!existingUser && this.firebaseService.isConfigured()) {
       try {
         createdFirebaseUid = await this.firebaseService.createUser(
           preInv.email,

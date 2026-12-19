@@ -47,9 +47,8 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       _error = null;
     });
     try {
-      final res = await context
-          .read<AuthProvider>()
-          .api
+      final api = context.read<AuthProvider>().api;
+      final res = await api
           .get('/residential/society-lookup?code=${_codeCtrl.text.trim()}');
       final soc = Map<String, dynamic>.from(res as Map);
       if (!mounted) return;

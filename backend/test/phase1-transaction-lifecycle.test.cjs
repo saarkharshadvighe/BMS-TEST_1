@@ -89,7 +89,7 @@ test('Phase 1 Lifecycle: Modbus exception, read timeout, publish failure, and du
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 20));
+  while (!comm.isHardwareConnected()) await new Promise((r) => setTimeout(r, 10));
 
   // Matching Modbus exception
   await assert.rejects(() => comm.readRegisters(dev, 150, 5), /Modbus exception 0x2/);
@@ -130,7 +130,7 @@ test('Phase 1 Write Queue: FIFO ordering, overflow cap, post-timeout recovery, a
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 20));
+  while (!comm.isHardwareConnected()) await new Promise((r) => setTimeout(r, 10));
 
   // Queue cap = 4; fill 4 queued items synchronously, 5th must reject with overload error
   slave.delayMs = 35;
@@ -173,7 +173,7 @@ test('Phase 1 Validation & Guard: rejects bad CRC, wrong slave/gateway/FC/byteCo
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 20));
+  while (!comm.isHardwareConnected()) await new Promise((r) => setTimeout(r, 10));
 
   // Unsolicited response does not crash or modify data
   broker.dispatchPublish('WM_VAL/MODBUS/RES/1/9600/8/0/1', buildFc03Res(1, [999, 999]));
@@ -208,7 +208,9 @@ test('Phase 1 Validation & Guard: rejects bad CRC, wrong slave/gateway/FC/byteCo
   slave.offline = false;
   slave.delayMs = 170; // > 120ms timeout
   await assert.rejects(() => comm.readRegisters(dev, 150, 2), /timed out/);
-  await new Promise((r) => setTimeout(r, 85));
+  for (let i = 0; i < 15 && comm.getStatusSummary().metrics.lateRes < 1; i++) {
+    await new Promise((r) => setTimeout(r, 20));
+  }
   assert.equal(comm.getStatusSummary().metrics.lateRes >= 1, true);
   comm.disconnect();
 });
@@ -222,7 +224,7 @@ test('Phase 1 Connection Lifecycle: disconnect settles active/queued ops, reconn
 
   process.env.MQTT_HOST = '127.0.0.1';
   await comm.connect(() => broker.createClient());
-  await new Promise((r) => setTimeout(r, 20));
+  while (!comm.isHardwareConnected()) await new Promise((r) => setTimeout(r, 10));
 
   const activeRead = comm.readRegisters(dev, 150, 2);
   const queuedWrite = comm.writeRegister(dev, 260, 444, false, { internalSystemReason: 'phase1_test' });

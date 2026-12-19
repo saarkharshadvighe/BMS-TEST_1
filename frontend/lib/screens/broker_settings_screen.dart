@@ -28,6 +28,7 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
   bool _connected = false;
   String? _mqttError;
   Map<String, dynamic> _metrics = {};
+  Map<String, dynamic> _deviceOverview = {};
   Map<String, dynamic> _realtimeHealth = {};
   List<Map<String, dynamic>> _logs = [];
   List<Map<String, dynamic>> _devices = [];
@@ -114,14 +115,11 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
           (_monitorScope == 'single' && _filterTopicDeviceId != null)
               ? '&topicDeviceId=${Uri.encodeComponent(_filterTopicDeviceId!)}'
               : '';
-      final res = await context
-          .read<AuthProvider>()
-          .api
-          .get('/communication/logs?scope=$scopeParam$devParam');
+      final auth = context.read<AuthProvider>();
+      final res = await auth.api.get('/communication/logs?scope=$scopeParam$devParam');
       if (!mounted) return;
       Map<String, dynamic>? healthRes;
       try {
-        final auth = context.read<AuthProvider>();
         if (auth.isSuperAdmin) {
           final h = await auth.api.get('/realtime/health');
           if (h is Map) healthRes = Map<String, dynamic>.from(h);
@@ -140,6 +138,8 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
         _mqttError = status['mqttError']?.toString();
         _metrics = Map<String, dynamic>.from(
             (status['metrics'] as Map?) ?? <String, dynamic>{});
+        _deviceOverview = Map<String, dynamic>.from(
+            (status['deviceOverview'] as Map?) ?? <String, dynamic>{});
         if (healthRes != null) _realtimeHealth = healthRes;
         _devices = parsedDevices;
         if (_devices.isNotEmpty) {
@@ -228,14 +228,26 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
     }
   }
 
+  Future<void> _waitForConnectionState({required bool targetConnected}) async {
+    for (int i = 0; i < 12; i++) {
+      await _loadLogs();
+      if (!mounted) return;
+      if (_connected == targetConnected) return;
+      if (targetConnected && _mqttError != null && _mqttError!.isNotEmpty) return;
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  }
+
+
   Future<void> _toggleConnection() async {
+    final connecting = !_connected;
     setState(() => _togglingConn = true);
     try {
       final api = context.read<AuthProvider>().api;
       await api.post(
-          _connected ? '/communication/disconnect' : '/communication/connect',
+          connecting ? '/communication/connect' : '/communication/disconnect',
           {});
-      await _loadLogs();
+      await _waitForConnectionState(targetConnected: connecting);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -268,6 +280,7 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
         'rawModbusDiagEnabled': _rawModbusDiagEnabled,
         'rawModbusTopicFilter': _rawFilterCtrl.text.trim(),
       });
+      await _waitForConnectionState(targetConnected: true);
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1009,6 +1022,44 @@ class _BrokerSettingsScreenState extends State<BrokerSettingsScreen> {
                                 style: const TextStyle(fontSize: 11)),
                             visualDensity: VisualDensity.compact,
                           ),
+                          Chip(
+                            label: Text(
+                                'Frames: ${_metrics['extractedFrames'] ?? 0} • Multi: ${_metrics['concatenatedPayloads'] ?? 0}',
+                                style: const TextStyle(fontSize: 11)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          Chip(
+                            label: Text(
+                                'CRC Err: ${_metrics['crcFailures'] ?? 0} • Trunc: ${_metrics['truncatedFrames'] ?? 0}',
+                                style: const TextStyle(fontSize: 11)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          Chip(
+                            label: Text(
+                                'Late OK: ${_metrics['acceptedLateResponses'] ?? 0} • Ambig: ${_metrics['ambiguousLateResponses'] ?? 0}',
+                                style: const TextStyle(fontSize: 11)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          Chip(
+                            label: Text(
+                                'Soft/Hard TO: ${_metrics['softTimeouts'] ?? 0}/${_metrics['hardTimeouts'] ?? 0}',
+                                style: const TextStyle(fontSize: 11)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          if (_deviceOverview.isNotEmpty) ...[
+                            Chip(
+                              label: Text(
+                                  'Devices: ${_deviceOverview['totalDevices'] ?? 0} (On: ${_deviceOverview['onlineDevices'] ?? 0}, Slow: ${_deviceOverview['slowDevices'] ?? 0}, Deg: ${_deviceOverview['degradedDevices'] ?? 0}, Off: ${_deviceOverview['offlineDevices'] ?? 0})',
+                                  style: const TextStyle(fontSize: 11)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            Chip(
+                              label: Text(
+                                  'Avg RTT: ${_deviceOverview['averageRttMs'] ?? 0} ms • Pending: ${_deviceOverview['pendingRequests'] ?? 0}',
+                                  style: const TextStyle(fontSize: 11)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
                         ],
                       ),
                       const SizedBox(height: 12),

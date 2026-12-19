@@ -1,3 +1,4 @@
+import { omitFields } from '../common/helpers/body-fields.helper';
 import {
   ConflictException,
   BadRequestException,
@@ -129,7 +130,7 @@ export class DistributorsService {
       throw new ConflictException(`Distributor "${dto.name}" already exists`);
     }
     const entity = this.repo.create({
-      ...dto,
+      ...omitFields(dto),
       createdBy: user.username,
       updatedBy: user.username,
     });
@@ -160,7 +161,7 @@ export class DistributorsService {
     }
 
     const prev = { ...existing };
-    Object.assign(existing, dto, { updatedBy: user.username });
+    Object.assign(existing, omitFields(dto), { updatedBy: user.username });
     const saved = await this.repo.save(existing);
 
     await this.auditLogsService.log({

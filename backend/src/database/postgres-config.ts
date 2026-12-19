@@ -140,10 +140,19 @@ export function buildPostgresTypeOrmOptions(entities: Function[]): TypeOrmModule
     migrationsTableName: 'migrations',
     migrationsRun: process.env.DB_RUN_MIGRATIONS === 'true',
     applicationName: 'saark-bms',
+    // Fail fast with a readable startup error instead of ~30 s of silent retries.
+    retryAttempts: positiveInt(process.env.DB_RETRY_ATTEMPTS, 2),
+    retryDelay: 2000,
     logging: process.env.DB_LOGGING === 'true' ? ['query', 'error'] : ['error'],
     extra: {
       max: positiveInt(process.env.DB_POOL_MAX, 10),
       connectionTimeoutMillis: positiveInt(process.env.DB_CONNECT_TIMEOUT_MS, 10000),
+      // Managed poolers (Supabase/Supavisor) and home routers drop idle TCP connections
+      // silently; keep-alive probes and recycling idle clients avoid reusing a dead socket
+      // (which surfaces as ECONNRESET on the next query).
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
+      idleTimeoutMillis: positiveInt(process.env.DB_IDLE_TIMEOUT_MS, 30000),
     },
   } as TypeOrmModuleOptions;
 }

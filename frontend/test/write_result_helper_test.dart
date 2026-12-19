@@ -44,5 +44,21 @@ void main() {
     );
     expect(sim.isVerifiedOrSim, isTrue);
     expect(sim.message, contains('Simulation Mode'));
+
+    // C44 + C45: Non-authoritative / HTTP 200 without verification must never show premature success
+    final unauth = WriteResultSummary.fromApiResponse({'ok': true});
+    expect(unauth.isVerifiedOrSim, isFalse);
+    expect(unauth.isWarning, isTrue);
+    expect(unauth.lifecycleStage, 'Failed');
+
+    // Persistence failure reported separately from verified hardware write
+    final dbErr = WriteResultSummary.fromApiResponse(
+      {'hwWriteStatus': 'verified', 'persistenceStatus': 'error', 'writeResult': {'observedValue': 90}},
+      address: 253,
+      value: 90,
+    );
+    expect(dbErr.isVerifiedOrSim, isTrue);
+    expect(dbErr.isWarning, isTrue);
+    expect(dbErr.message, contains('DB persistence failed'));
   });
 }

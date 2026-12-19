@@ -13,9 +13,19 @@ import {
 } from '../common/decorators/current-user.decorator';
 
 export const JWT_SECRET = (() => {
-  const secret = process.env.JWT_SECRET;
-  if (!secret && process.env.NODE_ENV === 'production') {
-    throw new Error('JWT_SECRET environment variable is required in production');
+  const secret = (process.env.JWT_SECRET || '').trim();
+  // A deployed backend (production, or any PostgreSQL database) must never fall back to the
+  // public development secret: anyone who knows it could forge tokens.
+  const deployed =
+    process.env.NODE_ENV === 'production' ||
+    /^postgres(ql)?:\/\//i.test((process.env.DATABASE_URL || '').trim());
+  if (deployed) {
+    if (!secret) {
+      throw new Error('JWT_SECRET is required in production and with a PostgreSQL DATABASE_URL');
+    }
+    if (secret.length < 32 || /replace-with|saark-bms-dev-secret/i.test(secret)) {
+      throw new Error('JWT_SECRET must be a unique random value of at least 32 characters');
+    }
   }
   return secret || 'saark-bms-dev-secret-2026';
 })();

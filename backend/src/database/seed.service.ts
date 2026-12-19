@@ -28,7 +28,32 @@ export class SeedService implements OnApplicationBootstrap {
     private readonly assignmentRepo: Repository<UserRoleAssignment>,
   ) { }
 
+  /**
+   * Seeding only creates what is missing, so it is safe to repeat. A transient database
+   * drop (common over a remote pooler) is retried instead of aborting the whole startup.
+   */
   async onApplicationBootstrap() {
+    const maxAttempts = 4;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.seed();
+        return;
+      } catch (err: any) {
+        const code = String(err?.code || err?.driverError?.code || '');
+        const msg = String(err?.message || '');
+        const transient =
+          ['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNREFUSED', '57P01', '57P03', '08006', '08003', '08001'].includes(code) ||
+          /Connection terminated|connection.*(closed|ended)|timeout exceeded when trying to connect/i.test(msg);
+        if (!transient || attempt >= maxAttempts) throw err;
+        this.logger.warn(
+          `Database connection dropped during startup (${code || msg}); retrying ${attempt}/${maxAttempts - 1}...`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+      }
+    }
+  }
+
+  private async seed() {
     for (const roleName of Object.values(RoleName)) {
       const exists = await this.roleRepo.findOne({ where: { name: roleName } });
       if (!exists) {
@@ -49,14 +74,18 @@ export class SeedService implements OnApplicationBootstrap {
         'No users exist and DEV_SUPERADMIN_PASSWORD is not set; no Super Admin was created. See DEVELOPER_SETUP.md (npm run db:init).',
       );
     }
+    if (userCount === 0 && bootstrapPassword && bootstrapPassword.length < 12) {
+      throw new Error('DEV_SUPERADMIN_PASSWORD must be at least 12 characters');
+    }
     if (userCount === 0 && bootstrapPassword) {
       const passwordHash = await bcrypt.hash(bootstrapPassword, 10);
+      const email = (process.env.DEV_SUPERADMIN_EMAIL || 'superadmin@saark.in').trim().toLowerCase();
       const superAdmin = await this.userRepo.save(
         this.userRepo.create({
-          fullName: 'SAARK Super Admin',
-          email: 'superadmin@saark.in',
-          username: 'superadmin',
-          contactNumber: '+91-9000000000',
+          fullName: process.env.DEV_SUPERADMIN_NAME?.trim() || 'SAARK Super Admin',
+          email,
+          username: (process.env.DEV_SUPERADMIN_USERNAME || 'superadmin').trim(),
+          contactNumber: undefined,
           passwordHash,
           isEnabled: true,
           createdBy: 'system',
@@ -73,7 +102,14 @@ export class SeedService implements OnApplicationBootstrap {
       );
     }
 
-    const distCount = await this.distRepo.count();
+    // The sample hierarchy below is fictional. It is created only on explicit opt-in for a
+    // local SQLite database, never in production or on PostgreSQL, so a fresh deployed
+    // database never receives fabricated records (use `npm run seed:demo` for demo data).
+    const demoHierarchyAllowed =
+      process.env.SEED_DEMO_HIERARCHY === 'true' &&
+      process.env.NODE_ENV !== 'production' &&
+      !/^postgres(ql)?:\/\//i.test((process.env.DATABASE_URL || '').trim());
+    const distCount = demoHierarchyAllowed ? await this.distRepo.count() : -1;
     if (distCount === 0) {
       const saark = await this.distRepo.save(
         this.distRepo.create({

@@ -1,3 +1,4 @@
+import { PublicRateLimitGuard } from '../common/guards/public-rate-limit.guard';
 import {
   Body,
   Controller,
@@ -124,6 +125,7 @@ export class PublicSocietyOpsController {
     return this.service.getPublicSocieties();
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('register')
   registerResident(@Body() dto: any) {
     return this.service.publicRegisterResident(dto);

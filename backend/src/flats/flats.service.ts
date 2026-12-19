@@ -1,3 +1,4 @@
+import { omitFields } from '../common/helpers/body-fields.helper';
 import {
   BadRequestException,
   ConflictException,
@@ -147,7 +148,7 @@ export class FlatsService {
     }
 
     const entity = this.repo.create({
-      ...dto,
+      ...omitFields(dto),
       flatNumber: dto.flatNumber.trim(),
       floorNumber: dto.floorNumber ?? 1,
       flatType: dto.flatType ?? 'Residential',
@@ -212,7 +213,7 @@ export class FlatsService {
     if (!flat) throw new NotFoundException('Flat not found');
     await this.assertTowerAccess(user, flat.towerId);
 
-    Object.assign(flat, dto, { updatedBy: user.username });
+    Object.assign(flat, omitFields(dto), { updatedBy: user.username });
     const saved = await this.repo.save(flat);
 
     await this.auditLogsService.log({

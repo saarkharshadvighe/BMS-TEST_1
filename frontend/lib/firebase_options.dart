@@ -53,12 +53,12 @@ class DefaultFirebaseOptions {
   }
 
   static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'AIzaSyD-ZhanCYtAQgDm24zHvt6A4XTjVMW2HQc',
-    appId: '1:103990049271:web:c01df2446a00ffb90b96f2',
-    messagingSenderId: '103990049271',
-    projectId: 'saark-bms',
-    authDomain: 'saark-bms.firebaseapp.com',
-    storageBucket: 'saark-bms.firebasestorage.app',
-    measurementId: 'G-TRYL5ESF96',
+    apiKey: 'AIzaSyBgA3OQHiWaIZKLuk3c7wsxX9zH6JiOprw',
+    appId: '1:834841372530:web:351a5e7adffc104e859feb',
+    messagingSenderId: '834841372530',
+    projectId: 'saark-bms-prod',
+    authDomain: 'saark-bms-prod.firebaseapp.com',
+    storageBucket: 'saark-bms-prod.firebasestorage.app',
+    measurementId: 'G-2MW8JVEFFM',
   );
 }

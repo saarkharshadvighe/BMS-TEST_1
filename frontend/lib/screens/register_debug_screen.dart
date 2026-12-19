@@ -12,6 +12,7 @@ class _RegDef {
   final String? unit;
   final String access;
   final bool isCustom;
+  final String dataType;
 
   const _RegDef(
     this.address,
@@ -20,7 +21,15 @@ class _RegDef {
     this.unit,
     this.access = 'rw',
     this.isCustom = false,
+    this.dataType = 'uint16',
   ]);
+
+  int formatValue(int raw) {
+    if (dataType == 'int16' && raw >= 32768) {
+      return raw - 65536;
+    }
+    return raw;
+  }
 }
 
 Map<int, _RegDef> _buildDataHMap() {
@@ -223,6 +232,7 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
           c['unit']?.toString(),
           (c['access'] ?? 'rw').toString(),
           true,
+          (c['dataType'] == 'int16') ? 'int16' : 'uint16',
         );
       }
       setState(() {
@@ -499,6 +509,7 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
     String group = existing?.group ?? 'Custom';
     if (!_groups.contains(group)) group = 'Custom';
     String access = existing?.access ?? 'rw';
+    String dataType = existing?.dataType ?? 'uint16';
     final formKey = GlobalKey<FormState>();
 
     await showDialog(
@@ -577,6 +588,18 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: dataType,
+                    decoration: const InputDecoration(labelText: 'Data Type'),
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'uint16', child: Text('uint16 (0..65535)')),
+                      DropdownMenuItem(
+                          value: 'int16', child: Text('int16 (-32768..32767)')),
+                    ],
+                    onChanged: (v) => setDlg(() => dataType = v ?? 'uint16'),
+                  ),
                 ],
               ),
             ),
@@ -611,6 +634,7 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
                   'group': group,
                   'unit': unitCtrl.text.trim(),
                   'access': access,
+                  'dataType': dataType,
                 });
                 Navigator.pop(dCtx);
                 _saveCustomBank(next);
@@ -626,89 +650,145 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
   Future<void> _editRegister(_RegDef def) async {
     final address = def.address;
     final name = def.name;
-    final ctrl = TextEditingController(text: '${_registers[address]}');
+    final displayVal = def.formatValue(_registers[address]);
+    final ctrl = TextEditingController(text: '$displayVal');
     final formKey = GlobalKey<FormState>();
+    bool reading = false;
 
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Edit Holding_Reg[$address]'),
-        content: SizedBox(
-          width: 360,
-          child: Form(
-            key: formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Current Value: ${_registers[address]}',
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: ctrl,
-                  autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(signed: true),
-                  decoration: const InputDecoration(
-                    labelText: 'New Register Value (Integer)',
+      builder: (ctx) => StatefulBuilder(
+        builder: (dCtx, setDlg) => AlertDialog(
+          title: Text('Holding_Reg[$address] (${def.access.toUpperCase()})'),
+          content: SizedBox(
+            width: 380,
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 14),
                   ),
-                  validator: (v) =>
-                      int.tryParse((v ?? '').trim()) == null ? 'Enter an integer' : null,
-                ),
-              ],
+                  const SizedBox(height: 4),
+                  Text(
+                    'Current Value: ${def.formatValue(_registers[address])} (${def.dataType})',
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: ctrl,
+                    autofocus: true,
+                    enabled: def.access != 'ro',
+                    keyboardType:
+                        const TextInputType.numberWithOptions(signed: true),
+                    decoration: InputDecoration(
+                      labelText: def.dataType == 'int16'
+                          ? 'New Value (int16: -32768..32767)'
+                          : 'New Value (uint16: 0..65535)',
+                    ),
+                    validator: (v) {
+                      final n = int.tryParse((v ?? '').trim());
+                      if (n == null) return 'Enter an integer';
+                      if (def.dataType == 'int16') {
+                        if (n < -32768 || n > 32767) return 'Range -32768..32767';
+                      } else {
+                        if (n < 0 || n > 65535) return 'Range 0..65535';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton.icon(
+              onPressed: reading
+                  ? null
+                  : () async {
+                      setDlg(() => reading = true);
+                      try {
+                        final res = await context.read<AuthProvider>().api.post(
+                          '/devices/${widget.deviceId}/registers/read',
+                          {'startAddress': address, 'count': 1},
+                        );
+                        final regs = (res['registers'] as List?) ?? [];
+                        if (regs.isNotEmpty) {
+                          final raw = (regs.first as num).toInt();
+                          ctrl.text = '${def.formatValue(raw)}';
+                        }
+                        await _load(silent: true);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Read Reg[$address] = ${ctrl.text}',
+                              ),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (dCtx.mounted) {
+                          ScaffoldMessenger.of(dCtx).showSnackBar(
+                            SnackBar(content: Text('Read failed: $e')),
+                          );
+                        }
+                      } finally {
+                        if (dCtx.mounted) setDlg(() => reading = false);
+                      }
+                    },
+              icon: const Icon(Icons.sync, size: 16),
+              label: Text(reading ? 'Reading...' : 'Read Now'),
+            ),
+            TextButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _openCustomizeRegisterDialog(existing: def);
+              },
+              icon: const Icon(Icons.edit_note, size: 18),
+              label: const Text('Rename / Edit Def'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            if (def.access != 'ro')
+              FilledButton.icon(
+                onPressed: () async {
+                  if (!formKey.currentState!.validate()) return;
+                  final newVal = int.parse(ctrl.text.trim());
+                  try {
+                    final res = await context.read<AuthProvider>().api.patch(
+                      '/devices/${widget.deviceId}/registers/$address',
+                      {'value': newVal},
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    await _load(silent: true);
+                    if (mounted) {
+                      final summary = WriteResultSummary.fromApiResponse(
+                        res,
+                        address: address,
+                        value: newVal,
+                      );
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(summary.toSnackBar());
+                    }
+                  } catch (e) {
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(ctx)
+                          .showSnackBar(SnackBar(content: Text(e.toString())));
+                    }
+                  }
+                },
+                icon: const Icon(Icons.save, size: 16),
+                label: const Text('Write Value'),
+              ),
+          ],
         ),
-        actions: [
-          TextButton.icon(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _openCustomizeRegisterDialog(existing: def);
-            },
-            icon: const Icon(Icons.edit_note, size: 18),
-            label: const Text('Rename / Edit Def'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton.icon(
-            onPressed: () async {
-              if (!formKey.currentState!.validate()) return;
-              final newVal = int.parse(ctrl.text.trim());
-              try {
-                final res = await context.read<AuthProvider>().api.patch(
-                  '/devices/${widget.deviceId}/registers/$address',
-                  {'value': newVal},
-                );
-                if (ctx.mounted) Navigator.pop(ctx);
-                await _load(silent: true);
-                if (mounted) {
-                  final summary = WriteResultSummary.fromApiResponse(
-                    res,
-                    address: address,
-                    value: newVal,
-                  );
-                  ScaffoldMessenger.of(context).showSnackBar(summary.toSnackBar());
-                }
-              } catch (e) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx)
-                      .showSnackBar(SnackBar(content: Text(e.toString())));
-                }
-              }
-            },
-            icon: const Icon(Icons.save, size: 16),
-            label: const Text('Write Value'),
-          ),
-        ],
       ),
     );
   }
@@ -988,8 +1068,8 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
                       itemCount: visible.length,
                       itemBuilder: (ctx, i) {
                         final def = visible[i];
-                        final val = _registers[def.address];
-                        final changed = _prevRegisters[def.address] != val;
+                        final val = def.formatValue(_registers[def.address]);
+                        final changed = _prevRegisters[def.address] != _registers[def.address];
                         final isReserved = def.group == 'Future / Reserved';
 
                         return _RegisterMiniCard(

@@ -25,7 +25,26 @@ export class OrganisationOnboardingService {
     private readonly mailService: MailService,
   ) {}
 
+  /**
+   * Public self-registration creates an enabled Organisation Admin with no approval step, so a
+   * deployed backend (production or PostgreSQL) refuses it unless explicitly allowed.
+   */
+  private publicRegistrationAllowed(): boolean {
+    const flag = process.env.ALLOW_PUBLIC_ORGANISATION_REGISTRATION;
+    if (flag === 'true') return true;
+    if (flag === 'false') return false;
+    const deployed =
+      process.env.NODE_ENV === 'production' ||
+      /^postgres(ql)?:\/\//i.test((process.env.DATABASE_URL || '').trim());
+    return !deployed;
+  }
+
   async registerIndependent(dto: any) {
+    if (!this.publicRegistrationAllowed()) {
+      throw new ForbiddenException(
+        'Public organisation registration is disabled. Ask SAARK for an invitation.',
+      );
+    }
     const name = dto?.name?.trim();
     const fullName = dto?.fullName?.trim();
     const email = dto?.email?.trim().toLowerCase();

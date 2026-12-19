@@ -34,6 +34,7 @@ export interface DeviceSnapshotPayload {
   isStale: boolean;
   registerValues: number[];
   registerValidity: RegisterValidity[];
+  registerObservedAtMs: number[];
   desiredRegisters: Record<number, number>;
   persistencePending: boolean;
   persistenceError: string | null;
@@ -53,6 +54,7 @@ export interface DeviceDeltaPayload {
   connectionStatus: 'Connected' | 'Not Connected';
   isStale: boolean;
   observationAt: string | null;
+  observedAddresses?: number[];
   changedRegisters: Record<number, number>;
   desiredRegisters?: Record<number, number>;
   persistenceStatus: 'clean' | 'pending' | 'persisted' | 'error';

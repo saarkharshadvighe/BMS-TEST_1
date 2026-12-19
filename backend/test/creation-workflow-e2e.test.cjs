@@ -53,7 +53,15 @@ async function getRequest(route) {
 
 before(async () => {
   dbPath = path.join(os.tmpdir(), `saark-creation-e2e-${process.pid}.sqlite`);
-  fs.copyFileSync(path.join(process.cwd(), 'saark_bms.sqlite'), dbPath);
+  // Build a fresh schema with the project's own init script instead of copying a developer's
+  // database, so the test needs no local data and never reads real records.
+  const { spawnSync } = require('node:child_process');
+  const initEnv = { ...process.env, SQLITE_DB_PATH: dbPath };
+  for (const key of ['DATABASE_URL', 'DEV_SUPERADMIN_EMAIL', 'DEV_SUPERADMIN_PASSWORD', 'NODE_ENV']) delete initEnv[key];
+  const init = spawnSync(process.execPath, ['-r', 'ts-node/register', 'scripts/init-dev-db.ts'], {
+    cwd: path.join(__dirname, '..'), env: initEnv, encoding: 'utf8',
+  });
+  if (init.status !== 0) throw new Error(`db:init failed: ${init.stderr || init.stdout}`);
   process.env.SQLITE_DB_PATH = dbPath;
   sqlite = new sqlite3.Database(dbPath);
 

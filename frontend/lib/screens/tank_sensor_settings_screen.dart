@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../services/realtime_service.dart';
+import '../utils/write_result_helper.dart';
 
 class TankSensorSettingsScreen extends StatefulWidget {
   final String deviceId;
@@ -26,6 +29,7 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   late String _sensorType;
   late Map<String, dynamic> _liveSettings;
   bool _saving = false;
+  bool _hardwareOnline = false;
 
   late final TextEditingController _tankHeightCtrl;
   late final TextEditingController _lowerLevelCtrl;
@@ -34,33 +38,83 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   late final TextEditingController _sensorMaxLimitCtrl;
   int _relayMode = 0;
   int _sensorTypeCode = 0;
+  String _commandStage = 'IDLE';
+  String? _commandDetail;
+  StreamSubscription<Map<String, dynamic>>? _cmdSub;
 
   @override
   void initState() {
     super.initState();
     _slotNumber = (widget.tank['slotNumber'] as num?)?.toInt() ?? 1;
     _sensorType = (widget.tank['sensorType'] ?? 'Ultrasonic').toString();
-    final initial = Map<String, dynamic>.from(
-        (widget.tank['settings'] as Map?) ?? _defaultSettings());
+    final initial = widget.tank['settings'] is Map
+        ? Map<String, dynamic>.from(widget.tank['settings'] as Map)
+        : <String, dynamic>{};
     _liveSettings = initial;
 
-    _tankHeightCtrl =
-        TextEditingController(text: '${initial['tankHeightCm'] ?? 300}');
-    _lowerLevelCtrl =
-        TextEditingController(text: '${initial['lowerLevel'] ?? 50}');
-    _upperLevelCtrl =
-        TextEditingController(text: '${initial['upperLevel'] ?? 90}');
+    _tankHeightCtrl = TextEditingController(
+        text: initial['tankHeightCm'] != null ? '${initial['tankHeightCm']}' : '');
+    _lowerLevelCtrl = TextEditingController(
+        text: initial['lowerLevel'] != null ? '${initial['lowerLevel']}' : '');
+    _upperLevelCtrl = TextEditingController(
+        text: initial['upperLevel'] != null ? '${initial['upperLevel']}' : '');
     _sensorToTankCtrl = TextEditingController(
-        text: '${initial['sensorToTankHeightCm'] ?? 20}');
-    _sensorMaxLimitCtrl =
-        TextEditingController(text: '${initial['sensorMaxLimitCm'] ?? 500}');
+        text: initial['sensorToTankHeightCm'] != null
+            ? '${initial['sensorToTankHeightCm']}'
+            : '');
+    _sensorMaxLimitCtrl = TextEditingController(
+        text: initial['sensorMaxLimitCm'] != null
+            ? '${initial['sensorMaxLimitCm']}'
+            : '');
     _relayMode = (initial['relayControlMode'] as num?)?.toInt() ?? 0;
     _sensorTypeCode = (initial['sensorTypeCode'] as num?)?.toInt() ??
         _codeFromType(_sensorType);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _refresh();
+    });
+    _cmdSub = RealtimeService.instance.onCommandStatus.listen((event) {
+      if (!mounted) return;
+      if (event['deviceId']?.toString() != widget.deviceId) return;
+      final state = event['state']?.toString() ?? '';
+      String mapped;
+      switch (state) {
+        case 'QUEUED':
+          mapped = 'QUEUED';
+          break;
+        case 'DISPATCHED':
+        case 'WAITING_FOR_ACK':
+          mapped = 'WRITING';
+          break;
+        case 'VERIFYING':
+          mapped = 'VERIFYING';
+          break;
+        case 'VERIFIED_SUCCESS':
+          mapped = 'VERIFIED_SUCCESS';
+          break;
+        case 'STATE_UNCERTAIN':
+          mapped = 'STATE_UNCERTAIN';
+          break;
+        case 'PARTIAL_SUCCESS':
+          mapped = 'PARTIAL_SUCCESS';
+          break;
+        default:
+          mapped = 'FAILED';
+      }
+      final reg = event['registerAddress'];
+      final reqVal = event['requestedValue'];
+      final reason = event['failureReason']?.toString();
+      setState(() {
+        _commandStage = mapped;
+        _commandDetail = reason != null && reason.isNotEmpty
+            ? 'Reg $reg -> $reqVal: $reason'
+            : 'Reg $reg -> $reqVal ($mapped)';
+      });
+    });
   }
 
   @override
   void dispose() {
+    _cmdSub?.cancel();
     _tankHeightCtrl.dispose();
     _lowerLevelCtrl.dispose();
     _upperLevelCtrl.dispose();
@@ -115,26 +169,59 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   Future<void> _refresh() async {
     try {
       final api = context.read<AuthProvider>().api;
+      if (!widget.simulationMode) {
+        final baseReg = 251 + (_slotNumber - 1) * 10;
+        try {
+          await api.post('/communication/modbus-command', {
+            'deviceId': widget.deviceId,
+            'fc': 3,
+            'address': baseReg,
+            'qtyOrValue': 7,
+          });
+        } catch (_) {}
+      }
       final res = await api.get('/devices/${widget.deviceId}/tanks');
+      final isOnline = res['connectionStatus']?.toString() == 'Connected';
       final tanks = List<Map<String, dynamic>>.from(
-          (res['tanks'] as List? ?? []).map((e) => Map<String, dynamic>.from(e)));
+          (res['tanks'] as List? ?? [])
+              .map((e) => Map<String, dynamic>.from(e)));
       final found = tanks.cast<Map<String, dynamic>?>().firstWhere(
             (t) => (t?['slotNumber'] as num?)?.toInt() == _slotNumber,
             orElse: () => null,
           );
+      if (mounted) {
+        setState(() => _hardwareOnline = isOnline);
+      }
       if (found != null && found['settings'] is Map && mounted) {
         final s = Map<String, dynamic>.from(found['settings'] as Map);
         setState(() {
           _liveSettings = s;
-          _tankHeightCtrl.text = '${s['tankHeightCm'] ?? 300}';
-          _lowerLevelCtrl.text = '${s['lowerLevel'] ?? 50}';
-          _upperLevelCtrl.text = '${s['upperLevel'] ?? 90}';
-          _sensorToTankCtrl.text = '${s['sensorToTankHeightCm'] ?? 20}';
-          _sensorMaxLimitCtrl.text = '${s['sensorMaxLimitCm'] ?? 500}';
+          _tankHeightCtrl.text =
+              s['tankHeightCm'] != null ? '${s['tankHeightCm']}' : '';
+          _lowerLevelCtrl.text =
+              s['lowerLevel'] != null ? '${s['lowerLevel']}' : '';
+          _upperLevelCtrl.text =
+              s['upperLevel'] != null ? '${s['upperLevel']}' : '';
+          _sensorToTankCtrl.text = s['sensorToTankHeightCm'] != null
+              ? '${s['sensorToTankHeightCm']}'
+              : '';
+          _sensorMaxLimitCtrl.text =
+              s['sensorMaxLimitCm'] != null ? '${s['sensorMaxLimitCm']}' : '';
           _relayMode = (s['relayControlMode'] as num?)?.toInt() ?? 0;
           _sensorTypeCode = (s['sensorTypeCode'] as num?)?.toInt() ?? 0;
         });
       }
+      // Recover recent durable command status after navigation/reconnect/restart
+      try {
+        final cmds = await api.get('/devices/${widget.deviceId}/commands');
+        if (cmds is List && cmds.isNotEmpty && mounted) {
+          final latest = Map<String, dynamic>.from(cmds.first as Map);
+          setState(() {
+            _commandStage = (latest['state'] ?? 'IDLE').toString();
+            _commandDetail = latest['failureReason']?.toString();
+          });
+        }
+      } catch (_) {}
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -143,37 +230,85 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   }
 
   Future<void> _saveField(Map<String, dynamic> patch, String label) async {
-    setState(() => _saving = true);
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _commandStage = 'QUEUED';
+      _commandDetail = 'Submitting $label...';
+    });
     try {
       final api = context.read<AuthProvider>().api;
       final updatedSlot = await api.patch(
         '/devices/${widget.deviceId}/slots/$_slotNumber/settings',
-        patch,
+        {
+          ...patch,
+          'idempotencyKey':
+              'ui-${widget.deviceId}-$_slotNumber-${DateTime.now().microsecondsSinceEpoch}',
+        },
       );
       if (!mounted) return;
       setState(() {
         if (updatedSlot is Map && updatedSlot['settings'] is Map) {
           _liveSettings =
               Map<String, dynamic>.from(updatedSlot['settings'] as Map);
-        } else {
-          _liveSettings = {..._liveSettings, ...patch};
         }
         if (updatedSlot is Map && updatedSlot['sensorType'] != null) {
           _sensorType = updatedSlot['sensorType'].toString();
         }
         _saving = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('$label saved'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+      final writeResults =
+          (updatedSlot is Map && updatedSlot['writeResults'] is List)
+              ? (updatedSlot['writeResults'] as List)
+              : const [];
+      final batchStatus =
+          updatedSlot is Map ? updatedSlot['batchStatus']?.toString() : null;
+      if (writeResults.isNotEmpty) {
+        final first = writeResults.first;
+        final wr = first is Map ? first['writeResult'] : null;
+        final summary = WriteResultSummary.fromApiResponse(
+          wr ?? const {},
+          address: first is Map ? (first['address'] as num?)?.toInt() : null,
+        );
+        if (mounted) {
+          setState(() {
+            _commandStage = batchStatus == 'PARTIAL_SUCCESS'
+                ? 'PARTIAL_SUCCESS'
+                : summary.lifecycleStage.toUpperCase();
+            _commandDetail = summary.message;
+          });
+        }
+        final prefix =
+            batchStatus == 'PARTIAL_SUCCESS' ? 'Partial success: ' : '';
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$prefix${summary.message}'),
+            backgroundColor:
+                (summary.isWarning || batchStatus == 'PARTIAL_SUCCESS')
+                    ? Colors.orange.shade800
+                    : null,
+            duration: Duration(seconds: summary.isWarning ? 4 : 2),
+          ),
+        );
+      } else {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                '$label saved as local configuration (awaiting hardware verification)'),
+            backgroundColor: Colors.orange.shade800,
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+      await _refresh();
     } catch (e) {
       if (!mounted) return;
-      setState(() => _saving = false);
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -255,18 +390,32 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (_commandStage != 'IDLE')
+                    Chip(
+                      label: Text(
+                        _commandDetail != null
+                            ? '$_commandStage: $_commandDetail'
+                            : _commandStage,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
                       color: widget.simulationMode
                           ? Colors.teal.withValues(alpha: 0.14)
-                          : Colors.red.withValues(alpha: 0.10),
+                          : _hardwareOnline
+                              ? Colors.green.withValues(alpha: 0.12)
+                              : Colors.red.withValues(alpha: 0.10),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(
                         color: widget.simulationMode
                             ? Colors.teal.withValues(alpha: 0.4)
-                            : Colors.red.withValues(alpha: 0.35),
+                            : _hardwareOnline
+                                ? Colors.green.withValues(alpha: 0.4)
+                                : Colors.red.withValues(alpha: 0.35),
                       ),
                     ),
                     child: Row(
@@ -275,18 +424,27 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                         Icon(
                           Icons.circle,
                           size: 8,
-                          color:
-                              widget.simulationMode ? Colors.teal : Colors.red,
+                          color: widget.simulationMode
+                              ? Colors.teal
+                              : _hardwareOnline
+                                  ? Colors.green
+                                  : Colors.red,
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          widget.simulationMode ? 'Simulated' : 'Offline',
+                          widget.simulationMode
+                              ? 'Simulated'
+                              : _hardwareOnline
+                                  ? 'Live'
+                                  : 'Offline',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: widget.simulationMode
                                 ? Colors.teal
-                                : Colors.red.shade700,
+                                : _hardwareOnline
+                                    ? Colors.green.shade700
+                                    : Colors.red.shade700,
                           ),
                         ),
                       ],
@@ -316,9 +474,7 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
         // 2-column grid of 7 parameter cards
         Expanded(
           child: Container(
-            color: isDark
-                ? null
-                : const Color(0xFFF8FAFC),
+            color: isDark ? null : const Color(0xFFF8FAFC),
             child: LayoutBuilder(
               builder: (ctx, constraints) {
                 final twoCols = constraints.maxWidth > 760;
@@ -326,7 +482,8 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                   _buildNumberCard(
                     title: 'Tank Height',
                     reg: 'SET_TANK_HEIGHT_$_slotNumber (Holding_Reg[$baseReg])',
-                    liveText: 'Live: ${_liveSettings['tankHeightCm'] ?? 300} cm',
+                    liveText:
+                        'Live: ${_liveSettings['tankHeightCm'] ?? 300} cm',
                     controller: _tankHeightCtrl,
                     onSave: () {
                       final val = int.tryParse(_tankHeightCtrl.text.trim());
@@ -370,17 +527,17 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                     onSave: () {
                       final val = int.tryParse(_sensorToTankCtrl.text.trim());
                       if (val == null || val < 0) return;
-                      _saveField(
-                          {'sensorToTankHeightCm': val}, 'Sensor-to-Tank Height');
+                      _saveField({'sensorToTankHeightCm': val},
+                          'Sensor-to-Tank Height');
                     },
                   ),
                   _buildDropdownCard(
                     title: 'Relay Control Mode',
                     reg:
                         'SET_RELAY_CONTROL_MODE_$_slotNumber (Holding_Reg[${baseReg + 4}])',
-                    liveText:
-                        'Live: ${_liveSettings['relayControlMode'] ?? 0}',
-                    note: 'Placeholder mode codes pending firmware confirmation',
+                    liveText: 'Live: ${_liveSettings['relayControlMode'] ?? 0}',
+                    note:
+                        'Placeholder mode codes pending firmware confirmation',
                     value: _relayMode,
                     items: const [
                       DropdownMenuItem(
@@ -404,8 +561,7 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                     title: 'Sensor Type',
                     reg:
                         'SET_SENSOR_TYPE_$_slotNumber (Holding_Reg[${baseReg + 5}])',
-                    liveText:
-                        'Live: ${_liveSettings['sensorTypeCode'] ?? 0}',
+                    liveText: 'Live: ${_liveSettings['sensorTypeCode'] ?? 0}',
                     note:
                         'Placeholder sensor type codes pending firmware confirmation',
                     value: _sensorTypeCode,
@@ -628,8 +784,8 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFF0EA5E9).withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-            color: const Color(0xFF0EA5E9).withValues(alpha: 0.35)),
+        border:
+            Border.all(color: const Color(0xFF0EA5E9).withValues(alpha: 0.35)),
       ),
       child: Text(
         text,

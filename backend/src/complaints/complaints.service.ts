@@ -1,3 +1,4 @@
+import { pickFields } from '../common/helpers/body-fields.helper';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
@@ -89,7 +90,9 @@ export class ComplaintsService {
     }
     await this.assertPropertyAccess(user, property.societyId, property.towerId, property.flatId);
     const entity = this.repo.create({
-      ...dto,
+      // Caller supplies only the complaint content; id, status, assignee, escalation and
+      // resolution are server-owned.
+      ...pickFields(dto, ['category', 'description', 'priority'] as const),
       ...property,
       residentId: user.userId,
       residentName: user.username,

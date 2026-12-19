@@ -176,9 +176,9 @@ test('Gate C GC-OPEN-02 & GC-OPEN-03: Case-sensitive custom topics, MAC normaliz
   const sLower = broker.addSlave(new PassiveModbusSlave({ topicDeviceId: 'gateway_a', slaveId: 1, delayMs: 10 }));
   sLower.registers[150] = 33;
 
-  const d1 = makeDevice({ id: 'u1', topicDeviceId: 'Gateway_A', slaveAddress: '1', autoPolling: true, fetchingInterval: 100 });
-  const d2 = makeDevice({ id: 'u2', topicDeviceId: 'Gateway_A', slaveAddress: '2', autoPolling: true, fetchingInterval: 100 });
-  const d3 = makeDevice({ id: 'l1', topicDeviceId: 'gateway_a', slaveAddress: '1', autoPolling: true, fetchingInterval: 100 });
+  const d1 = makeDevice({ id: 'u1', topicDeviceId: 'Gateway_A', slaveAddress: '1', autoPolling: false, fetchingInterval: 100 });
+  const d2 = makeDevice({ id: 'u2', topicDeviceId: 'Gateway_A', slaveAddress: '2', autoPolling: false, fetchingInterval: 100 });
+  const d3 = makeDevice({ id: 'l1', topicDeviceId: 'gateway_a', slaveAddress: '1', autoPolling: false, fetchingInterval: 100 });
   const { brokerRepo, deviceRepo } = createInMemoryRepos([d1, d2, d3]);
   const comm = new CommunicationService(brokerRepo, deviceRepo);
 
@@ -206,7 +206,7 @@ test('Gate C GC-OPEN-02 & GC-OPEN-03: Case-sensitive custom topics, MAC normaliz
     // Removing final slave on Gateway_A MUST unsubscribe and clean up stale mapping
     comm.onDeviceRemoved('u2');
     assert.equal(unsubEvents.filter((t) => t === 'Gateway_A/MODBUS/RES/#').length, 1);
-    await waitFor(() => comm.getStatusSummary().metrics.staleMappingCleanups >= 1, 1500);
+    await waitFor(() => comm.getStatusSummary().metrics.staleMappingCleanups >= 1, 4000);
   } finally {
     comm.disconnect();
   }

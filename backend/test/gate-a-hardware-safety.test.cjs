@@ -257,7 +257,7 @@ test('Gate A Diagnostic Safety (A-02 & A-03): retains blocked, bus overlap preve
     assert.equal(dRead.managed, true);
     assert.equal(dRead.registers[0], 77);
 
-    const fc06Hex = Array.from(buildModbusRtuWriteSingleBytes(1, 157, 1)).map((b) => b.toString(16).padStart(2, '0')).join(' ');
+    const fc06Hex = Array.from(buildModbusRtuWriteSingleBytes(1, 251, 300)).map((b) => b.toString(16).padStart(2, '0')).join(' ');
     await assert.rejects(
       () => comm.publishMqttCommand({ topic: 'WM_DIAG/MODBUS/REQ/1/9600/8/0/1', payload: fc06Hex, format: 'hex', retain: false }),
       /Explicit command authorization context is required/i,
@@ -325,10 +325,10 @@ test('Gate A Offline Behavior (A-04) & Simulation Isolation in DevicesService', 
     /Access denied/i,
   );
 
-  // Offline real-hardware actuator command (157 = RELAY_ON_OFF_CMD_1) rejected; status 158 NOT fabricated
+  // Unverified register 157 (RELAY_ON_OFF_CMD_1 unassigned in DATA.h) blocked by GA-P0-04 allowlist
   await assert.rejects(
     () => svc.updateRegisterValue(superUser, 'ga-off', 157, 1),
-    /offline.*rejected/i,
+    /unverified|read-only/i,
   );
   assert.equal(registers[158], 0, 'RELAY_ON_OFF_STATUS_1 must NOT be fabricated');
   assert.equal(registers[32], 0, 'RL_1 must NOT be fabricated');
@@ -340,17 +340,17 @@ test('Gate A Offline Behavior (A-04) & Simulation Isolation in DevicesService', 
 
   // Simulation mode explicitly tags simulated commands
   simFlag = true;
-  const simRes = await svc.updateRegisterValue(superUser, 'ga-off', 157, 1);
+  const simRes = await svc.updateRegisterValue(superUser, 'ga-off', 251, 250);
   assert.equal(simRes.hwWriteStatus, 'simulated');
 
   // Simulation mode with MQTT connected MUST NOT call writeRegister or overwrite observed registers
   let writeCalledInSim = false;
   hwConnFlag = true;
   mockComm.writeRegister = async () => { writeCalledInSim = true; };
-  const simConnRes = await svc.updateRegisterValue(superUser, 'ga-off', 157, 0);
+  const simConnRes = await svc.updateRegisterValue(superUser, 'ga-off', 251, 260);
   assert.equal(simConnRes.hwWriteStatus, 'simulated');
   assert.equal(writeCalledInSim, false, 'Simulation must NEVER transmit real hardware commands even when MQTT is connected');
-  assert.equal(registers[157], 0, 'Simulation must NEVER overwrite authoritative DeviceStateStore registers');
+  assert.equal(registers[251], 200, 'Simulation must NEVER overwrite authoritative DeviceStateStore registers');
 });
 
 test('Gate A Queue Pre-Dispatch Authorization Cancellation: revoked access cancels queued write with 0 MQTT publishes', async () => {

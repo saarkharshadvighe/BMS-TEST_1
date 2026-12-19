@@ -1,3 +1,4 @@
+import { omitFields } from '../common/helpers/body-fields.helper';
 import {
   BadRequestException,
   ConflictException,
@@ -61,7 +62,12 @@ export class TowersService {
       qb.andWhere('(LOWER(t.name) LIKE LOWER(:q) OR LOWER(t.code) LIKE LOWER(:q))', { q: `%${search}%` });
     }
 
-    if (!ScopeHelper.isSuperAdmin(user)) {
+    if (user.activeAssignment?.role === RoleName.VIEWER) {
+      if (!user.activeAssignment.societyId) return [];
+      qb.andWhere('s.id = :viewerSocId', {
+        viewerSocId: user.activeAssignment.societyId,
+      });
+    } else if (!ScopeHelper.isSuperAdmin(user)) {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
@@ -152,7 +158,7 @@ export class TowersService {
     }
 
     const entity = this.repo.create({
-      ...dto,
+      ...omitFields(dto),
       createdBy: user.username,
       updatedBy: user.username,
     });
@@ -214,7 +220,7 @@ export class TowersService {
     }
 
     const prev = { ...existing };
-    Object.assign(existing, dto, { updatedBy: user.username });
+    Object.assign(existing, omitFields(dto), { updatedBy: user.username });
     const saved = await this.repo.save(existing);
 
     await this.auditLogsService.log({

@@ -2,6 +2,10 @@ import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { Builder } from '../builders/entities/builder.entity';
 import { AddDesiredRegisters1700000000001 } from './migrations/1700000000001-AddDesiredRegisters';
 import { AddCommitBoundaryColumns1700000000002 } from './migrations/1700000000002-AddCommitBoundaryColumns';
+import { AddWriteCommandsTable1700000000003 } from './migrations/1700000000003-AddWriteCommandsTable';
+import { AddPerSlaveTimingColumns1700000000004 } from './migrations/1700000000004-AddPerSlaveTimingColumns';
+import { AddDeviceRecoveryFreshnessConfig1700000000005 } from './migrations/1700000000005-AddDeviceRecoveryFreshnessConfig';
+import { AddRemainingDeviceTimingColumns1700000000006 } from './migrations/1700000000006-AddRemainingDeviceTimingColumns';
 
 export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOptions {
   const isProd = process.env.NODE_ENV === 'production';
@@ -42,7 +46,14 @@ export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOp
     entities: resolvedEntities,
     synchronize,
     dropSchema: false,
-    migrations: [AddDesiredRegisters1700000000001, AddCommitBoundaryColumns1700000000002],
+    migrations: [
+      AddDesiredRegisters1700000000001,
+      AddCommitBoundaryColumns1700000000002,
+      AddWriteCommandsTable1700000000003,
+      AddPerSlaveTimingColumns1700000000004,
+      AddDeviceRecoveryFreshnessConfig1700000000005,
+      AddRemainingDeviceTimingColumns1700000000006,
+    ],
     migrationsRun: process.env.DB_RUN_MIGRATIONS === 'true',
   };
 }

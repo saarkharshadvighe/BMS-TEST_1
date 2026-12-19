@@ -1,3 +1,4 @@
+import { PublicRateLimitGuard } from '../common/guards/public-rate-limit.guard';
 import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ResidentialService } from './residential.service';
@@ -17,6 +18,7 @@ export class ResidentialController {
     return this.service.listPublicSocieties();
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Get('society-lookup')
   lookupSociety(@Query('code') code: string) {
     return this.service.lookupSociety(code);
@@ -32,16 +34,19 @@ export class ResidentialController {
     return this.service.getPublicFlats(towerId);
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('register')
   register(@Body() dto: any) {
     return this.service.register(dto);
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('google-register')
   registerWithGoogle(@Body() dto: any) {
     return this.service.registerWithGoogle(dto);
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('verify-email')
   verifyEmail(@Body() body: { email: string; code: string; membershipId?: string }) {
     return this.service.verifyEmail(body.email, body.code, body.membershipId);

@@ -1,3 +1,4 @@
+import { PublicRateLimitGuard } from '../common/guards/public-rate-limit.guard';
 import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiProperty, ApiTags } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, ValidateIf } from 'class-validator';
@@ -58,6 +59,7 @@ class FirebaseWorkspacesDto {
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('login')
   login(@Body() dto: LoginDto) {
     return this.authService.login(
@@ -68,6 +70,7 @@ export class AuthController {
     );
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('firebase-login')
   firebaseLogin(@Body() dto: FirebaseLoginDto) {
     return this.authService.firebaseLogin(
@@ -77,6 +80,7 @@ export class AuthController {
     );
   }
 
+  @UseGuards(PublicRateLimitGuard)
   @Post('firebase-workspaces')
   firebaseWorkspaces(@Body() dto: FirebaseWorkspacesDto) {
     return this.authService.resolveFirebaseWorkspaces(dto.idToken);

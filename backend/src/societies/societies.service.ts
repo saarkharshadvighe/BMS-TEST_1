@@ -1,3 +1,4 @@
+import { omitFields } from '../common/helpers/body-fields.helper';
 import {
   BadRequestException,
   ConflictException,
@@ -197,7 +198,7 @@ export class SocietiesService {
       ScopeHelper.assertBuilderAccess(user, builder.id, builder.distributorId, builder.organisationId, builder.parentBuilderId);
       const dup = await this.repo.findOne({ where: { builderId: builder.id, name: dto.name, deletedAt: IsNull() } });
       if (dup) throw new ConflictException(`Society "${dto.name}" already exists for this builder`);
-      const saved = await this.repo.save(this.repo.create({ ...dto, societyCode: await this.generateSocietyCode(), organisationId: null, builderId: builder.id, distributorId: builder.distributorId, createdBy: user.username, updatedBy: user.username }));
+      const saved = await this.repo.save(this.repo.create({ ...omitFields(dto, ['societyCode']), societyCode: await this.generateSocietyCode(), organisationId: null, builderId: builder.id, distributorId: builder.distributorId, createdBy: user.username, updatedBy: user.username }));
       await this.auditLogsService.log({ userId: user.userId, userName: user.username, actionType: 'CREATE', entityType: 'society', entityId: saved.id, distributorId: saved.distributorId, societyId: saved.id, updatedValues: saved });
       return { ...saved, towersCount: 0, devicesCount: 0 };
     }
@@ -226,7 +227,7 @@ export class SocietiesService {
     }
 
     const entity = this.repo.create({
-      ...dto,
+      ...omitFields(dto, ['societyCode']),
       societyCode: await this.generateSocietyCode(),
       distributorId: org.distributorId,
       organisationId: org.id,
@@ -287,7 +288,7 @@ export class SocietiesService {
     }
 
     const prev = { ...existing };
-    Object.assign(existing, dto, { updatedBy: user.username });
+    Object.assign(existing, omitFields(dto), { updatedBy: user.username });
     const saved = await this.repo.save(existing);
     if (
       dto.organisationId !== undefined ||

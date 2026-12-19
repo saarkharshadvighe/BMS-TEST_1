@@ -60,6 +60,8 @@ export interface DeviceStateSnapshot {
   isStale: boolean;
   availability: DeviceAvailability;
   connectionStatus: 'Connected' | 'Not Connected';
+  slaveState?: 'UNVERIFIED' | 'ONLINE' | 'SUSPECT' | 'OFFLINE' | 'RECOVERING';
+  dataQuality?: 'UNKNOWN' | 'VALID' | 'STALE' | 'INVALID' | 'UNAVAILABLE';
   persistedRevision: number;
   persistencePending: boolean;
   persistenceError: string | null;
@@ -170,7 +172,12 @@ export class DeviceStateStore {
     };
   }
 
-  private emitChange(state: AuthoritativeDeviceState, changedAddresses: number[], status: DeviceStateChangeEvent['persistenceStatus']) {
+  private emitChange(
+    state: AuthoritativeDeviceState,
+    changedAddresses: number[],
+    status: DeviceStateChangeEvent['persistenceStatus'],
+    observedAddresses?: number[],
+  ) {
     if (this.listeners.size === 0) return;
     const changedValues: Record<number, number> = {};
     for (const addr of changedAddresses) {
@@ -192,7 +199,7 @@ export class DeviceStateStore {
       connectionStatus: state.connectionStatus,
       isStale,
       observationAtMs: state.lastSuccessAtMs,
-      observedAddresses: status === 'clean' || status === 'pending' ? [...changedAddresses] : [],
+      observedAddresses: observedAddresses ?? (status === 'clean' || status === 'pending' ? [...changedAddresses] : []),
       persistedRevision: state.persistedRevision,
       persistenceStatus: status,
       persistenceError: state.persistenceError,
@@ -208,8 +215,12 @@ export class DeviceStateStore {
   }
 
   initializeDeviceState(dev: Device, configGeneration = 1): AuthoritativeDeviceState {
+    const effectiveGen = Math.max(Number((dev as any).configGeneration) || 1, configGeneration);
     const existing = this.states.get(dev.id);
     if (existing && !existing.deleted) {
+      if (effectiveGen > existing.configGeneration) {
+        existing.configGeneration = effectiveGen;
+      }
       return existing;
     }
 
@@ -256,7 +267,7 @@ export class DeviceStateStore {
       stateRevision: 1,
       metadataRevision: 1,
       sessionEpoch: this.sessionEpoch,
-      configGeneration,
+      configGeneration: effectiveGen,
       lastObservationSeq: 0,
       dirty: false,
       dirtyDesired: false,
@@ -287,6 +298,27 @@ export class DeviceStateStore {
       dataAgeMs === null ||
       dataAgeMs > expectedStaleAfterMs;
 
+    const hasAnyObserved = st.validity.some((v) => v === 'observed');
+    const hasAnyPersisted = st.validity.some((v) => v === 'persisted' || v === 'stale');
+    const slaveState: 'UNVERIFIED' | 'ONLINE' | 'SUSPECT' | 'OFFLINE' | 'RECOVERING' =
+      st.lastSuccessAtMs === null && st.availability === 'initializing'
+        ? 'UNVERIFIED'
+        : st.availability === 'offline'
+          ? 'OFFLINE'
+          : st.availability === 'online'
+            ? 'ONLINE'
+            : st.availability === 'stale'
+              ? 'SUSPECT'
+              : 'RECOVERING';
+    const dataQuality: 'UNKNOWN' | 'VALID' | 'STALE' | 'INVALID' | 'UNAVAILABLE' =
+      !hasAnyObserved && !hasAnyPersisted
+        ? 'UNKNOWN'
+        : hasAnyObserved && !isStale && st.availability === 'online'
+          ? 'VALID'
+          : st.availability === 'offline'
+            ? 'UNAVAILABLE'
+            : 'STALE';
+
     return {
       deviceId: st.deviceId,
       registers: [...st.registers],
@@ -302,6 +334,8 @@ export class DeviceStateStore {
       isStale,
       availability: st.availability,
       connectionStatus: st.connectionStatus,
+      slaveState,
+      dataQuality,
       persistedRevision: st.persistedRevision,
       persistencePending: st.dirty || st.persistenceInFlight,
       persistenceError: st.persistenceError,
@@ -334,12 +368,14 @@ export class DeviceStateStore {
     st.lastAttemptAtMs = nowMs;
 
     const changedAddresses: number[] = [];
+    const observedAddrs: number[] = [];
     const maxLen = Math.min(params.values.length, 1000 - params.startAddr);
     for (let i = 0; i < maxLen; i++) {
       const raw = Number(params.values[i]);
       if (!Number.isFinite(raw)) continue;
       const clamped = Math.min(65535, Math.max(0, Math.trunc(raw)));
       const addr = params.startAddr + i;
+      observedAddrs.push(addr);
       if (st.registers[addr] !== clamped) {
         st.registers[addr] = clamped;
         changedAddresses.push(addr);
@@ -352,12 +388,20 @@ export class DeviceStateStore {
     st.connectionStatus = 'Connected';
     st.availability = 'online';
 
-    if (changedAddresses.length > 0 || statusChanged) {
+    const steadyFlushIntervalMs = Math.max(
+      0,
+      Number(process.env.STEADY_STATE_FLUSH_MS ?? 60000),
+    );
+    const steadyTimestampDue =
+      st.lastPersistedAtMs === null ||
+      nowMs - st.lastPersistedAtMs >= steadyFlushIntervalMs;
+
+    if (changedAddresses.length > 0 || statusChanged || steadyTimestampDue) {
       st.stateRevision += 1;
       st.dirty = true;
       this.schedulePersistence(st);
     }
-    this.emitChange(st, changedAddresses, st.dirty ? 'pending' : 'clean');
+    this.emitChange(st, changedAddresses, st.dirty ? 'pending' : 'clean', observedAddrs);
     return { changedAddresses, stateRevision: st.stateRevision };
   }
 
@@ -405,12 +449,20 @@ export class DeviceStateStore {
     st.connectionStatus = 'Connected';
     st.availability = 'online';
 
-    if (changedAddresses.length > 0 || statusChanged) {
+    const steadyFlushIntervalMs = Math.max(
+      0,
+      Number(process.env.STEADY_STATE_FLUSH_MS ?? 60000),
+    );
+    const steadyTimestampDue =
+      st.lastPersistedAtMs === null ||
+      nowMs - st.lastPersistedAtMs >= steadyFlushIntervalMs;
+
+    if (changedAddresses.length > 0 || statusChanged || steadyTimestampDue) {
       st.stateRevision += 1;
       st.dirty = true;
       this.schedulePersistence(st);
     }
-    this.emitChange(st, changedAddresses, st.dirty ? 'pending' : 'clean');
+    this.emitChange(st, changedAddresses, st.dirty ? 'pending' : 'clean', params.verified ? [params.address] : []);
     return { changedAddresses, stateRevision: st.stateRevision };
   }
 
@@ -675,10 +727,17 @@ export class DeviceStateStore {
         if (ok) flushed += 1;
       }),
     );
-    await Promise.race([
-      work,
-      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
-    ]);
+    let raceTimer: NodeJS.Timeout | null = null;
+    try {
+      await Promise.race([
+        work,
+        new Promise<void>((resolve) => {
+          raceTimer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (raceTimer) clearTimeout(raceTimer);
+    }
 
     const remainingDirty = Array.from(this.states.values()).filter(
       (s) => (s.dirty || s.dirtyDesired) && !s.deleted,

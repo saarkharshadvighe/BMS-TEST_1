@@ -95,9 +95,12 @@ export class DevicesController {
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
     @Param('address') address: string,
-    @Body() dto: { value: number },
+    @Body() dto: { value: number; idempotencyKey?: string; expectedStateRevision?: number },
   ) {
-    return this.service.updateRegisterValue(user, id, Number(address), dto?.value);
+    return this.service.updateRegisterValue(user, id, Number(address), dto?.value, {
+      idempotencyKey: dto?.idempotencyKey,
+      expectedStateRevision: dto?.expectedStateRevision,
+    });
   }
 
   @Get(':id/registers/range-poll/status')
@@ -160,6 +163,20 @@ export class DevicesController {
     @Body() dto: any,
   ) {
     return this.service.updateSlotSettings(user, id, Number(slotNumber), dto);
+  }
+
+  @Get(':id/commands')
+  getDeviceCommands(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.getDeviceCommands(user, id);
+  }
+
+  @Get(':id/commands/:commandId')
+  getDeviceCommand(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Param('commandId') commandId: string,
+  ) {
+    return this.service.getDeviceCommand(user, id, commandId);
   }
 
   @Roles(

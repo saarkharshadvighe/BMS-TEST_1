@@ -105,7 +105,10 @@ test('Phase 4 Scoped Subscriptions & Legacy Wildcard Guard (ISS-03): ignores +/M
     capturedOpts = opts;
     return broker.createClient();
   });
-  await new Promise((r) => setTimeout(r, 30));
+  const subDeadline = Date.now() + 1000;
+  while (!comm.client.subscriptions.has('WM_OWNED/MODBUS/RES/#') && Date.now() < subDeadline) {
+    await new Promise((r) => setTimeout(r, 15));
+  }
 
   // Verify unique clientId generated instead of static SAARK_PLATFORM_21D3599C
   assert.notEqual(capturedOpts.clientId, 'SAARK_PLATFORM_21D3599C');

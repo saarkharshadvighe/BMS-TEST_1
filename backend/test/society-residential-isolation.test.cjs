@@ -34,22 +34,35 @@ function queryBuilder() {
   return qb;
 }
 
-test('Residential device listing is restricted to the active flat', async () => {
+// 2026-12-19: residents see their own society's tanks/equipment read-only (society-wide water view,
+// merged from saark-bms-production-ready). They must never see another society's devices.
+test('Residential device listing is restricted to the resident society', async () => {
   const qb = queryBuilder();
   const service = new DevicesService({ createQueryBuilder: () => qb }, {}, {}, {}, {}, {}, {});
   await service.findAll(resident);
-  assert.ok(qb.calls.some(([, clause]) => clause === 'dev.flatId = :residentFlatId'));
-  assert.ok(qb.calls.some((call) => JSON.stringify(call).includes('flat-1')));
+  assert.ok(qb.calls.some(([, clause]) => clause === 's.id = :viewerSocietyId'));
+  assert.ok(qb.calls.some((call) => JSON.stringify(call).includes('soc-1')));
 });
 
-test('Residential device detail rejects a device assigned to another flat', async () => {
+test('Residential device detail rejects a device in another society', async () => {
+  const service = new DevicesService(
+    { findOne: async () => ({ id: 'device-9', towerId: 'tower-9', flatId: null }) },
+    { findOne: async () => ({ id: 'tower-9', societyId: 'soc-2' }) },
+    { findOne: async () => ({ id: 'soc-2', organisationId: null, distributorId: null }) },
+    { findOne: async () => null }, {}, {}, {},
+  );
+  await assert.rejects(service.findOne(resident, 'device-9'), ForbiddenException);
+});
+
+test('Residential device detail allows shared equipment in the resident society', async () => {
   const service = new DevicesService(
     { findOne: async () => ({ id: 'device-2', towerId: 'tower-1', flatId: 'flat-2' }) },
     { findOne: async () => ({ id: 'tower-1', societyId: 'soc-1' }) },
     { findOne: async () => ({ id: 'soc-1', organisationId: null, distributorId: null }) },
     { findOne: async () => null }, {}, {}, {},
   );
-  await assert.rejects(service.findOne(resident, 'device-2'), ForbiddenException);
+  const dev = await service.findOne(resident, 'device-2');
+  assert.equal(dev.id, 'device-2');
 });
 
 test('Society Head cannot approve a membership from another society or a non-pending state', async () => {

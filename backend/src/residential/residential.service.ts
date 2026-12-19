@@ -64,7 +64,8 @@ export class ResidentialService implements OnModuleInit {
     return this.socRepo.find({
       where: { deletedAt: IsNull(), isEnabled: true },
       order: { name: 'ASC' },
-      select: ['id', 'societyCode', 'name', 'city'],
+      // societyCode is the resident join secret: never list it publicly.
+      select: ['id', 'name', 'city'],
     });
   }
 
@@ -98,6 +99,7 @@ export class ResidentialService implements OnModuleInit {
   }
 
   async getPublicTowers(societyId: string) {
+    if (!societyId?.trim()) throw new BadRequestException('societyId is required');
     return this.towerRepo.find({
       where: { societyId, deletedAt: IsNull(), isEnabled: true },
       order: { name: 'ASC' },
@@ -106,6 +108,7 @@ export class ResidentialService implements OnModuleInit {
   }
 
   async getPublicFlats(towerId: string) {
+    if (!towerId?.trim()) throw new BadRequestException('towerId is required');
     return this.flatRepo.find({
       where: { towerId, deletedAt: IsNull(), isEnabled: true },
       order: { floorNumber: 'ASC', flatNumber: 'ASC' },

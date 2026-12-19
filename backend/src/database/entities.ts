@@ -13,6 +13,7 @@ import { Permission } from '../users/entities/permission.entity';
 import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
 import { AuditLog } from '../audit-logs/entities/audit-log.entity';
 import { BrokerSettings } from '../communication/entities/broker-settings.entity';
+import { WriteCommand } from '../communication/entities/write-command.entity';
 import { DistributorApplication } from '../distributor-applications/entities/distributor-application.entity';
 import { Invitation } from '../distributor-applications/entities/invitation.entity';
 import { Builder } from '../builders/entities/builder.entity';
@@ -51,6 +52,7 @@ export const APP_ENTITIES: Function[] = [
   UserRoleAssignment,
   AuditLog,
   BrokerSettings,
+  WriteCommand,
   DistributorApplication,
   Invitation,
   Builder,

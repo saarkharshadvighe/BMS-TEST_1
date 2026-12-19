@@ -15,6 +15,7 @@ class ControllerTankDashboard extends StatefulWidget {
   final String? towerName;
   final VoidCallback onBack;
   final Future<void> Function(Map<String, dynamic> device) onEditDevice;
+  final bool readOnlyMode;
 
   const ControllerTankDashboard({
     super.key,
@@ -23,6 +24,7 @@ class ControllerTankDashboard extends StatefulWidget {
     this.towerName,
     required this.onBack,
     required this.onEditDevice,
+    this.readOnlyMode = false,
   });
 
   @override
@@ -115,16 +117,19 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
   }
 
   Future<void> _setRelayMode(int slotNumber, int mode) async {
-    final regAddr = 251 + (slotNumber - 1) * 10 + 4; // SET_RELAY_CONTROL_MODE_{s}
+    final regAddr =
+        251 + (slotNumber - 1) * 10 + 4; // SET_RELAY_CONTROL_MODE_{s}
     setState(() => _updatingSlot = slotNumber);
     try {
       final api = context.read<AuthProvider>().api;
-      final res = await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
+      final res =
+          await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
         'value': mode,
       });
       await _load(silent: true);
       if (mounted) {
-        final summary = WriteResultSummary.fromApiResponse(res, address: regAddr, value: mode);
+        final summary = WriteResultSummary.fromApiResponse(res,
+            address: regAddr, value: mode);
         ScaffoldMessenger.of(context).showSnackBar(summary.toSnackBar());
       }
     } catch (e) {
@@ -141,12 +146,14 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
     setState(() => _updatingSlot = slotNumber);
     try {
       final api = context.read<AuthProvider>().api;
-      final res = await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
+      final res =
+          await api.patch('/devices/${widget.deviceId}/registers/$regAddr', {
         'value': cmd,
       });
       await _load(silent: true);
       if (mounted) {
-        final summary = WriteResultSummary.fromApiResponse(res, address: regAddr, value: cmd);
+        final summary = WriteResultSummary.fromApiResponse(res,
+            address: regAddr, value: cmd);
         ScaffoldMessenger.of(context).showSnackBar(summary.toSnackBar());
       }
     } catch (e) {
@@ -264,18 +271,19 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                   if (device != null)
                     StatusBadge.connection(
                         device['connectionStatus'] ?? 'Not Connected'),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('Live Sim', style: TextStyle(fontSize: 12)),
-                      const SizedBox(width: 4),
-                      Switch(
-                        value: simMode,
-                        onChanged: _toggleSimulation,
-                      ),
-                    ],
-                  ),
-                  if (device != null) ...[
+                  if (!widget.readOnlyMode)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Live Sim', style: TextStyle(fontSize: 12)),
+                        const SizedBox(width: 4),
+                        Switch(
+                          value: simMode,
+                          onChanged: _toggleSimulation,
+                        ),
+                      ],
+                    ),
+                  if (device != null && !widget.readOnlyMode) ...[
                     OutlinedButton.icon(
                       onPressed: () =>
                           setState(() => _showRegisterDebug = true),
@@ -300,37 +308,58 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
         // Info bar
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Card(
-            color: simMode
-                ? Colors.teal.withValues(alpha: 0.08)
-                : Colors.amber.withValues(alpha: 0.10),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                children: [
-                  Icon(
-                    simMode ? Icons.water_drop : Icons.info_outline,
-                    size: 18,
-                    color: simMode ? Colors.teal : Colors.amber.shade800,
+          child: Builder(
+            builder: (context) {
+              final hwConnected = _data?['connectionStatus'] == 'Connected' ||
+                  device?['connectionStatus'] == 'Connected';
+              return Card(
+                color: simMode
+                    ? Colors.teal.withValues(alpha: 0.08)
+                    : hwConnected
+                        ? Colors.green.withValues(alpha: 0.08)
+                        : Colors.amber.withValues(alpha: 0.10),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        simMode
+                            ? Icons.water_drop
+                            : hwConnected
+                                ? Icons.sensors
+                                : Icons.info_outline,
+                        size: 18,
+                        color: simMode
+                            ? Colors.teal
+                            : hwConnected
+                                ? Colors.green.shade700
+                                : Colors.amber.shade800,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          simMode
+                              ? 'Simulation ON — $connectedCount/8 tank(s) live (3s).'
+                              : hwConnected
+                                  ? 'Hardware Connected — $connectedCount/8 tank(s) live.'
+                                  : widget.readOnlyMode
+                                      ? 'Hardware Not Connected — $connectedCount tank(s).'
+                                      : 'Hardware Not Connected — $connectedCount tank(s). Toggle "Live Sim" to preview.',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Refresh',
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh, size: 18),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      simMode
-                          ? 'Simulation ON — $connectedCount/8 tank(s) live (3s).'
-                          : 'Hardware Not Connected — $connectedCount tank(s). Toggle "Live Sim" to preview.',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Refresh',
-                    onPressed: _load,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ),
 
@@ -392,14 +421,22 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                               itemCount: tanks.length,
                               itemBuilder: (ctx, i) {
                                 final t = tanks[i];
-                                final slot = (t['slotNumber'] as num?)?.toInt() ?? (i + 1);
+                                final slot =
+                                    (t['slotNumber'] as num?)?.toInt() ??
+                                        (i + 1);
                                 return TankCardWidget(
                                   tank: t,
                                   isUpdatingRelay: _updatingSlot == slot,
-                                  onSetRelayMode: (mode) => _setRelayMode(slot, mode),
-                                  onSetRelayCommand: (cmd) => _setRelayCommand(slot, cmd),
-                                  onOpenSettings: () => setState(
-                                      () => _selectedTankForSettings = t),
+                                  onSetRelayMode: widget.readOnlyMode
+                                      ? null
+                                      : (mode) => _setRelayMode(slot, mode),
+                                  onSetRelayCommand: widget.readOnlyMode
+                                      ? null
+                                      : (cmd) => _setRelayCommand(slot, cmd),
+                                  onOpenSettings: widget.readOnlyMode
+                                      ? null
+                                      : () => setState(
+                                          () => _selectedTankForSettings = t),
                                 );
                               },
                             );
@@ -446,32 +483,56 @@ class TankCardWidget extends StatelessWidget {
     final int? levelPercent = tank['levelPercent'] != null
         ? (tank['levelPercent'] as num).toInt()
         : null;
-    final status = (tank['status'] ?? 'Not Connected').toString();
+    final status = (tank['status'] ?? 'NO DATA').toString();
     final isSimulated = tank['isSimulated'] == true;
-    final isOnline = levelPercent != null && status != 'Not Connected';
+    final bool isInvalid = !isSimulated && tank['dataQuality'] == 'INVALID';
+    final bool isStale = !isSimulated &&
+        (tank['isStale'] == true || tank['dataQuality'] == 'STALE');
+    final bool isOnline = isSimulated
+        ? (levelPercent != null && status != 'Not Connected')
+        : (tank['isOnline'] == true &&
+            !isStale &&
+            !isInvalid &&
+            levelPercent != null);
+    final bool hasLevel = !isInvalid && levelPercent != null;
 
     final settings = tank['settings'] as Map<String, dynamic>?;
-    final int tankHeightCm =
-        (settings?['tankHeightCm'] as num?)?.toInt() ?? 300;
+    final int? tankHeightCm = (settings?['tankHeightCm'] as num?)?.toInt();
     final int lowerLevel = (settings?['lowerLevel'] as num?)?.toInt() ?? 20;
     final int upperLevel = (settings?['upperLevel'] as num?)?.toInt() ?? 90;
 
-    final int? waterLevelCm = isOnline
+    final int? measuredWaterCm =
+        (tank['measuredWaterLevelCm'] as num?)?.toInt();
+    final int? measuredDistCm =
+        (tank['measuredDistanceCm'] as num?)?.toInt();
+    final int? calcWaterCm = (hasLevel && tankHeightCm != null && tankHeightCm > 0)
         ? ((tankHeightCm * levelPercent) / 100).round()
         : null;
-    final int? distanceCm =
-        waterLevelCm != null ? (tankHeightCm - waterLevelCm).clamp(0, 9999) : null;
+    final int? waterLevelCm = hasLevel ? (measuredWaterCm ?? calcWaterCm) : null;
+    final int? distanceCm = hasLevel
+        ? (measuredDistCm ??
+            (calcWaterCm != null && tankHeightCm != null
+                ? (tankHeightCm - calcWaterCm).clamp(0, 9999)
+                : null))
+        : null;
 
     final int relayControlMode = (tank['relayControlMode'] as num?)?.toInt() ??
         (settings?['relayControlMode'] as num?)?.toInt() ??
         0;
     final bool isManualMode = relayControlMode == 0;
-    final int relayCmd = (tank['relayCmd'] as num?)?.toInt() ?? 0;
-    final bool relayOn = tank['relayOn'] is bool
+    final int? relayCmd = (tank['relayCmd'] as num?)?.toInt();
+    final bool? relayOn = tank['relayOn'] is bool
         ? tank['relayOn'] as bool
-        : (isManualMode
-            ? relayCmd == 1
-            : (isOnline && levelPercent <= lowerLevel));
+        : (isSimulated
+            ? ((tank['relayCmd'] as num?)?.toInt() == 1 ||
+                (isOnline && !isManualMode && levelPercent <= lowerLevel))
+            : null);
+    final String faultState =
+        (tank['faultState'] ?? (isSimulated ? 'NO_FAULT' : 'UNKNOWN'))
+            .toString();
+    final String sensorConnState =
+        (tank['sensorConnectState'] ?? (isSimulated ? 'CONNECTED' : 'UNKNOWN'))
+            .toString();
     final int modeRegAddr = (tank['relayModeRegAddress'] as num?)?.toInt() ??
         (251 + ((slotNumber as num).toInt() - 1) * 10 + 4);
     final int cmdRegAddr = (tank['relayCmdRegAddress'] as num?)?.toInt() ??
@@ -481,7 +542,7 @@ class TankCardWidget extends StatelessWidget {
         : sensorType == 'Float'
             ? 'Switch'
             : 'Distance';
-    final String rightMetricValue = !isOnline
+    final String rightMetricValue = !hasLevel
         ? '--'
         : sensorType == 'Hydrostatic'
             ? '${(levelPercent * 0.0045).toStringAsFixed(2)} bar'
@@ -491,7 +552,7 @@ class TankCardWidget extends StatelessWidget {
                     : levelPercent <= 30
                         ? 'LOW'
                         : 'NORMAL')
-                : '${distanceCm ?? 0} cm';
+                : (distanceCm != null ? '$distanceCm cm' : '--');
 
     return Card(
       elevation: 1.5,
@@ -533,7 +594,8 @@ class TankCardWidget extends StatelessWidget {
                 if (onOpenSettings != null)
                   IconButton(
                     tooltip: 'Tank $slotNumber Settings',
-                    icon: Icon(Icons.tune, size: 19, color: Colors.grey.shade600),
+                    icon:
+                        Icon(Icons.tune, size: 19, color: Colors.grey.shade600),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                     onPressed: onOpenSettings,
@@ -559,12 +621,14 @@ class TankCardWidget extends StatelessWidget {
                         width: 156,
                         height: 205,
                         child: _Animated3DTank(
-                          fillFraction: isOnline
+                          fillFraction: hasLevel
                               ? (levelPercent.clamp(0, 100) / 100.0)
                               : 0.0,
                           upperFraction: (upperLevel.clamp(0, 100) / 100.0),
                           lowerFraction: (lowerLevel.clamp(0, 100) / 100.0),
                           isOnline: isOnline,
+                          hasData: hasLevel,
+                          isStale: isStale || (!isOnline && hasLevel),
                         ),
                       ),
                     ),
@@ -629,14 +693,24 @@ class TankCardWidget extends StatelessWidget {
                         child: Text(
                           isSimulated
                               ? 'Connected (Sim)'
-                              : (isOnline ? 'Connected' : 'Not Connected'),
+                              : isInvalid
+                                  ? 'Invalid Data'
+                                  : isOnline
+                                      ? (sensorConnState == 'DISCONNECTED'
+                                          ? 'Sensor Disconnected'
+                                          : 'Connected')
+                                      : isStale
+                                          ? 'Stale'
+                                          : 'No Data',
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                             color: isOnline
                                 ? const Color(0xFF059669)
-                                : Colors.grey.shade600,
+                                : isStale
+                                    ? Colors.orange.shade700
+                                    : Colors.grey.shade600,
                           ),
                         ),
                       ),
@@ -645,13 +719,19 @@ class TankCardWidget extends StatelessWidget {
                 ),
                 Expanded(
                   child: Text(
-                    isOnline ? 'No Fault' : 'Offline',
+                    faultState == 'FAULT'
+                        ? 'Fault'
+                        : faultState == 'NO_FAULT'
+                            ? 'No Fault'
+                            : 'Unknown',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: isOnline
-                          ? const Color(0xFF059669)
-                          : Colors.grey.shade600,
+                      color: faultState == 'FAULT'
+                          ? Colors.red.shade700
+                          : faultState == 'NO_FAULT'
+                              ? const Color(0xFF059669)
+                              : Colors.grey.shade600,
                     ),
                   ),
                 ),
@@ -660,11 +740,17 @@ class TankCardWidget extends StatelessWidget {
             const Divider(height: 18),
 
             // Register-wise Auto / Manual Mode + Manual ON/OFF Control
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 6,
+                children: [
                 Tooltip(
-                  message: 'SET_RELAY_CONTROL_MODE_$slotNumber (Holding_Reg[$modeRegAddr])',
+                  message:
+                      'SET_RELAY_CONTROL_MODE_$slotNumber (Holding_Reg[$modeRegAddr])',
                   child: Text(
                     'Mode (Reg $modeRegAddr)',
                     style: TextStyle(
@@ -688,18 +774,16 @@ class TankCardWidget extends StatelessWidget {
                           label: 'Auto',
                           selected: relayControlMode == 1,
                           activeColor: const Color(0xFF0284C7),
-                          onTap: isUpdatingRelay
-                              ? null
-                              : () => onSetRelayMode!(1),
+                          onTap:
+                              isUpdatingRelay ? null : () => onSetRelayMode!(1),
                         ),
                         const SizedBox(width: 2),
                         _ModeChip(
                           label: 'Manual',
                           selected: isManualMode,
                           activeColor: const Color(0xFFD97706),
-                          onTap: isUpdatingRelay
-                              ? null
-                              : () => onSetRelayMode!(0),
+                          onTap:
+                              isUpdatingRelay ? null : () => onSetRelayMode!(0),
                         ),
                       ],
                     ),
@@ -720,17 +804,24 @@ class TankCardWidget extends StatelessWidget {
                     ),
                   ),
               ],
+              ),
             ),
             const SizedBox(height: 8),
 
             // Footer: Relay status + Manual ON/OFF buttons + Timestamp
-            Row(
-              children: [
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 6,
+                children: [
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: relayOn
+                    color: relayOn == true
                         ? const Color(0xFF10B981).withValues(alpha: 0.14)
                         : Colors.grey.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(14),
@@ -741,17 +832,19 @@ class TankCardWidget extends StatelessWidget {
                       Icon(
                         Icons.power_settings_new,
                         size: 13,
-                        color: relayOn
+                        color: relayOn == true
                             ? const Color(0xFF059669)
                             : Colors.grey.shade600,
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        relayOn ? 'Relay: ON' : 'Relay: OFF',
+                        relayOn == null
+                            ? 'Relay: —'
+                            : (relayOn ? 'Relay: ON' : 'Relay: OFF'),
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
-                          color: relayOn
+                          color: relayOn == true
                               ? const Color(0xFF059669)
                               : Colors.grey.shade600,
                         ),
@@ -787,12 +880,12 @@ class TankCardWidget extends StatelessWidget {
                     ),
                   ),
                 ],
-                const Spacer(),
                 Text(
                   _formatTime(tank['updatedAt']?.toString()),
                   style: TextStyle(fontSize: 10, color: Colors.grey.shade500),
                 ),
               ],
+              ),
             ),
           ],
         ),
@@ -806,12 +899,16 @@ class _Animated3DTank extends StatefulWidget {
   final double upperFraction;
   final double lowerFraction;
   final bool isOnline;
+  final bool hasData;
+  final bool isStale;
 
   const _Animated3DTank({
     required this.fillFraction,
     required this.upperFraction,
     required this.lowerFraction,
     required this.isOnline,
+    this.hasData = false,
+    this.isStale = false,
   });
 
   @override
@@ -873,7 +970,7 @@ class _Animated3DTankState extends State<_Animated3DTank>
                               upperFraction: widget.upperFraction,
                               lowerFraction: widget.lowerFraction,
                               wavePhase: _waveCtrl.value,
-                              isOnline: widget.isOnline,
+                              isOnline: widget.hasData || widget.isOnline,
                             ),
                           );
                         },
@@ -886,10 +983,13 @@ class _Animated3DTankState extends State<_Animated3DTank>
                         padding: const EdgeInsets.symmetric(
                             horizontal: 11, vertical: 4),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0F172A).withValues(alpha: 0.92),
+                          color:
+                              const Color(0xFF0F172A).withValues(alpha: 0.92),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.85),
+                            color: widget.hasData && widget.isStale
+                                ? const Color(0xFFF59E0B)
+                                : Colors.white.withValues(alpha: 0.85),
                             width: 1.2,
                           ),
                           boxShadow: [
@@ -901,12 +1001,14 @@ class _Animated3DTankState extends State<_Animated3DTank>
                           ],
                         ),
                         child: Text(
-                          widget.isOnline ? '$displayPct%' : 'OFFLINE',
+                          widget.hasData ? '$displayPct%' : 'NO DATA',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: widget.hasData && widget.isStale
+                                ? const Color(0xFFFCD34D)
+                                : Colors.white,
                             fontWeight: FontWeight.bold,
-                            fontSize: widget.isOnline ? 13 : 10,
-                            letterSpacing: widget.isOnline ? 0.2 : 0.6,
+                            fontSize: widget.hasData ? 13 : 10,
+                            letterSpacing: widget.hasData ? 0.2 : 0.6,
                           ),
                         ),
                       ),
@@ -1054,10 +1156,11 @@ class _TankWaterWindowPainter extends CustomPainter {
       );
 
       // Rising animated bubbles inside the water column
-      final waterHeight = (winBottom - waterTopY).clamp(0.0, winBottom - winTop);
+      final waterHeight =
+          (winBottom - waterTopY).clamp(0.0, winBottom - winTop);
       if (waterHeight > 12) {
-        final bubbleFill =
-            Paint()..color = const Color(0xFFBAE6FD).withValues(alpha: 0.45);
+        final bubbleFill = Paint()
+          ..color = const Color(0xFFBAE6FD).withValues(alpha: 0.45);
         final bubbleRim = Paint()
           ..color = Colors.white.withValues(alpha: 0.65)
           ..style = PaintingStyle.stroke

@@ -1,3 +1,4 @@
+import { omitFields } from '../common/helpers/body-fields.helper';
 import {
   BadRequestException,
   ConflictException,
@@ -26,6 +27,15 @@ import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { revalidateDbAuthorization } from '../common/helpers/write-authz.helper';
+import {
+  assertRegisterWriteSafety,
+  isHardBlockedRegister,
+  isVerifiedWritableRegister,
+} from '../common/helpers/register-safety.helper';
+import {
+  resolveEffectiveDeviceTiming,
+  validateDeviceTimingInput,
+} from '../communication/device-timing.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { isActuatorOrModeRegister } from '../communication/register-read-planner';
 import { CommunicationService } from '../communication/communication.service';
@@ -183,7 +193,7 @@ export class DevicesService {
         connected,
         sensorType: resolvedType,
         tankName: rawName || `Tank ${slot}`,
-        capacityLiters: Number.isFinite(rawCap) && rawCap > 0 ? rawCap : 10000,
+        capacityLiters: Number.isFinite(rawCap) && rawCap > 0 ? rawCap : null,
         settings: this.normalizeSlotSettings(rec?.settings, resolvedType),
       });
     }
@@ -222,10 +232,17 @@ export class DevicesService {
     }
 
     if (user.activeAssignment.role === 'viewer') {
-      if (!user.activeAssignment.flatId) return [];
-      qb.andWhere('dev.flatId = :residentFlatId', {
-        residentFlatId: user.activeAssignment.flatId,
-      });
+      if (user.activeAssignment.societyId) {
+        qb.andWhere('s.id = :viewerSocietyId', {
+          viewerSocietyId: user.activeAssignment.societyId,
+        });
+      } else if (user.activeAssignment.flatId) {
+        qb.andWhere('dev.flatId = :residentFlatId', {
+          residentFlatId: user.activeAssignment.flatId,
+        });
+      } else {
+        return [];
+      }
     } else if (!ScopeHelper.isSuperAdmin(user)) {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
@@ -258,8 +275,12 @@ export class DevicesService {
       const society = tower
         ? await this.socRepo.findOne({ where: { id: tower.societyId, deletedAt: IsNull() } })
         : null;
+      const snap = this.communicationService?.getAuthoritativeSnapshot?.(device);
+      const effectiveTiming = resolveEffectiveDeviceTiming(device);
       return {
         ...device,
+        connectionStatus: snap?.connectionStatus ?? device.connectionStatus,
+        effectiveTiming,
         societyId: society?.id ?? null,
         organisationId: society?.organisationId ?? null,
         builderId: society?.builderId ?? null,
@@ -289,22 +310,31 @@ export class DevicesService {
         : null;
 
     if (!tower || !society) throw new NotFoundException('Device parent scope not found');
-    if (
-      user.activeAssignment.role === 'viewer' &&
-      dev.flatId !== user.activeAssignment.flatId
-    ) {
-      throw new ForbiddenException('Access denied to this device');
+    if (user.activeAssignment.role === 'viewer') {
+      const sameSociety =
+        Boolean(user.activeAssignment.societyId) &&
+        society.id === user.activeAssignment.societyId;
+      const sameFlat =
+        Boolean(user.activeAssignment.flatId) &&
+        dev.flatId === user.activeAssignment.flatId;
+      if (!sameSociety && !sameFlat) {
+        throw new ForbiddenException('Access denied to this device');
+      }
+    } else {
+      ScopeHelper.assertSocietyAccess(
+        user,
+        society.id,
+        society.organisationId,
+        society.distributorId,
+        society.builderId,
+      );
     }
-    ScopeHelper.assertSocietyAccess(
-      user,
-      society.id,
-      society.organisationId,
-      society.distributorId,
-      society.builderId,
-    );
 
+    const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
     return {
       ...dev,
+      connectionStatus: snap?.connectionStatus ?? dev.connectionStatus,
+      effectiveTiming: resolveEffectiveDeviceTiming(dev),
       towerName: tower?.name ?? null,
       societyId: society?.id ?? null,
       societyName: society?.name ?? null,
@@ -317,13 +347,37 @@ export class DevicesService {
     };
   }
 
+  /**
+   * Accepts either a MAC address (normalised to AA:BB:CC:DD:EE:FF) or a
+   * hardware controller ID such as `SE-2026120105`, which the gateway uses as
+   * its MQTT topic root (`<id>/MODBUS/RES`). Controller IDs keep their case
+   * because MQTT topics are case-sensitive; characters that would break the
+   * topic (`/`, `+`, `#`, spaces) are rejected.
+   */
   private normalizeMacAddress(raw?: string): string {
     if (!raw) return '';
-    const trimmed = raw.trim().toUpperCase().replace(/-/g, ':');
-    const macRegex = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/;
-    if (!macRegex.test(trimmed)) {
+    const trimmed = raw.trim();
+    const macCandidate = trimmed.toUpperCase().replace(/-/g, ':');
+    if (/^([0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(macCandidate)) {
+      return macCandidate;
+    }
+    if (DevicesService.CONTROLLER_ID_PATTERN.test(trimmed)) {
+      return trimmed;
+    }
+    throw new BadRequestException(
+      'Invalid MAC Address / Controller ID. Use a MAC like AA:BB:CC:DD:EE:FF or a controller ID like SE-2026120105 (3-64 letters, digits, "-", "_" or "."; no spaces, "/", "+" or "#").',
+    );
+  }
+
+  private static readonly CONTROLLER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/;
+
+  private normalizeTopicDeviceId(raw?: string | null): string | undefined {
+    if (raw === undefined || raw === null) return undefined;
+    const trimmed = String(raw).trim();
+    if (!trimmed) return '';
+    if (!DevicesService.CONTROLLER_ID_PATTERN.test(trimmed)) {
       throw new BadRequestException(
-        'Invalid MAC Address format. Expected XX:XX:XX:XX:XX:XX (e.g. AA:BB:CC:DD:EE:FF)',
+        'Invalid Topic Device ID. Use 3-64 letters, digits, "-", "_" or "." (no spaces, "/", "+" or "#").',
       );
     }
     return trimmed;
@@ -332,6 +386,8 @@ export class DevicesService {
   async create(user: AuthUser, dto: Partial<Device> & { masterAddress?: string }) {
     const rawMac = (dto.macAddress || dto.masterAddress || '').trim();
     const macAddress = rawMac ? this.normalizeMacAddress(rawMac) : '';
+    const topicId = this.normalizeTopicDeviceId(dto.topicDeviceId);
+    if (topicId !== undefined) dto.topicDeviceId = topicId || undefined;
     if (!dto.towerId) throw new BadRequestException('towerId is required');
     if (!dto.name || !macAddress || !dto.slaveAddress || !dto.dataAddress) {
       throw new BadRequestException(
@@ -345,6 +401,10 @@ export class DevicesService {
     }
     if (!dto.registerCount || Number(dto.registerCount) <= 0) {
       throw new BadRequestException('Register Count must be a positive number');
+    }
+    const timingInput = validateDeviceTimingInput(dto as Record<string, any>);
+    for (const [k, v] of Object.entries(timingInput)) {
+      if (v !== undefined) (dto as any)[k] = v;
     }
 
     const saved = await this.dataSource.transaction(async (manager) => {
@@ -463,7 +523,7 @@ export class DevicesService {
         '',
       );
       const entity = manager.create(Device, {
-        ...dto,
+        ...omitFields(dto),
         topicDeviceId: normalizedTopicId || dto.macAddress,
         fetchingInterval: Number(dto.fetchingInterval),
         fetchingIntervalUnit: dto.fetchingIntervalUnit || 'milliseconds',
@@ -508,6 +568,12 @@ export class DevicesService {
   private async updateSerialized(user: AuthUser, id: string, dto: Partial<Device>) {
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('Device not found');
+    if (typeof dto.macAddress === 'string' && dto.macAddress.trim()) {
+      dto.macAddress = this.normalizeMacAddress(dto.macAddress);
+    }
+    if (dto.topicDeviceId !== undefined && dto.topicDeviceId !== null) {
+      dto.topicDeviceId = this.normalizeTopicDeviceId(dto.topicDeviceId) as string;
+    }
 
     const tower = await this.towerRepo.findOne({ where: { id: existing.towerId } });
     const soc = tower
@@ -575,8 +641,13 @@ export class DevicesService {
       holdingRegisters: _ignoredRegs,
       connectionStatus: _ignoredConn,
       desiredRegisters: _ignoredDesired,
+      effectiveTiming: _ignoredTiming,
       ...allowedDto
     } = dto as any;
+    const timingPatch = validateDeviceTimingInput(allowedDto);
+    for (const [k, v] of Object.entries(timingPatch)) {
+      if (v !== undefined) allowedDto[k] = v;
+    }
     const hwIdentityOrConfigChanged =
       (dto.topicDeviceId !== undefined && dto.topicDeviceId !== existing.topicDeviceId) ||
       (dto.macAddress !== undefined && dto.macAddress !== existing.macAddress) ||
@@ -662,56 +733,172 @@ export class DevicesService {
       .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
 
     const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
-    const regs = this.ensureRegisterBank(snap?.registers ?? dev.holdingRegisters, slots);
+    const rawRegs = Array.isArray(snap?.registers)
+      ? snap.registers
+      : Array.isArray(dev.holdingRegisters)
+        ? dev.holdingRegisters
+        : [];
+    const regs = comm.simulationMode
+      ? this.ensureRegisterBank(rawRegs, slots)
+      : (() => {
+          const out = new Array<number>(1000).fill(0);
+          for (let i = 0; i < Math.min(rawRegs.length, 1000); i++) {
+            const n = Number(rawRegs[i]);
+            out[i] = Number.isFinite(n) ? Math.trunc(n) : 0;
+          }
+          return out;
+        })();
 
     const tanks = connectedSlots.map((slot) => {
       const idx = slot.slotNumber - 1;
       const liveBase = 151 + idx * 10;
       const setBase = 251 + idx * 10;
-      const settings = slot.settings ?? this.defaultSlotSettings(slot.sensorType);
-      const relayControlMode = settings.relayControlMode ?? 0;
-      const relayCmd = regs[liveBase + 6] !== 0 ? 1 : 0;
+      const baseSettings = slot.settings ?? this.defaultSlotSettings(slot.sensorType);
+      const hasLiveSettings =
+        !comm.simulationMode &&
+        (snap?.validity?.[setBase] === 'observed' ||
+          snap?.validity?.[setBase] === 'persisted');
+      const liveNum = (offset: number, fallback: number) => {
+        const n = Number(rawRegs[setBase + offset]);
+        return Number.isFinite(n) ? Math.trunc(n) : fallback;
+      };
+      const settings: TankSensorSettings | null = hasLiveSettings
+        ? {
+            tankHeightCm: liveNum(0, baseSettings.tankHeightCm),
+            lowerLevel: liveNum(1, baseSettings.lowerLevel),
+            upperLevel: liveNum(2, baseSettings.upperLevel),
+            sensorToTankHeightCm: liveNum(3, baseSettings.sensorToTankHeightCm),
+            relayControlMode: liveNum(4, baseSettings.relayControlMode),
+            sensorTypeCode: liveNum(5, baseSettings.sensorTypeCode),
+            sensorMaxLimitCm: liveNum(6, baseSettings.sensorMaxLimitCm),
+          }
+        : comm.simulationMode
+          ? baseSettings
+          : null;
+      const relayControlMode = settings?.relayControlMode ?? null;
+      const relayCmd =
+        snap?.validity?.[liveBase + 6] === 'observed'
+          ? regs[liveBase + 6] !== 0
+            ? 1
+            : 0
+          : null;
 
-      if (!comm.simulationMode && !comm.hardwareConnected) {
-        const relayOn = regs[liveBase + 7] !== 0;
+      if (!comm.simulationMode) {
+        const pctV = snap?.validity?.[liveBase + 5] ?? 'unknown';
+        const waterCmV = snap?.validity?.[liveBase + 4] ?? 'unknown';
+        const distV = snap?.validity?.[liveBase + 3] ?? 'unknown';
+        const relayV = snap?.validity?.[liveBase + 7] ?? 'unknown';
+        const faultV = snap?.validity?.[liveBase + 1] ?? 'unknown';
+        const connV = snap?.validity?.[liveBase + 2] ?? 'unknown';
+        const hasObserved =
+          pctV === 'observed' || pctV === 'stale' || pctV === 'persisted';
+        const isDeviceOnline =
+          comm.hardwareConnected &&
+          snap?.availability === 'online' &&
+          !snap?.isStale &&
+          pctV === 'observed';
+
+        if (!hasObserved) {
+          return {
+            slotNumber: slot.slotNumber,
+            tankName: slot.tankName,
+            sensorType: slot.sensorType,
+            capacityLiters: slot.capacityLiters,
+            levelPercent: null,
+            calculatedVolumeLiters: null,
+            currentLiters: null,
+            metricLabel: null,
+            status: comm.hardwareConnected ? 'NO DATA' : 'Not Connected',
+            isOnline: false,
+            isStale: false,
+            dataQuality: 'UNKNOWN',
+            faultState: 'UNKNOWN',
+            sensorConnectState: 'UNKNOWN',
+            isSimulated: false,
+            settings,
+            relayControlMode,
+            relayCmd,
+            relayOn: null,
+            relayModeRegAddress: setBase + 4,
+            relayCmdRegAddress: liveBase + 6,
+            relayStatusRegAddress: liveBase + 7,
+            updatedAt: null,
+          };
+        }
+
+        const rawPct = regs[liveBase + 5];
+        const isRawPctValid = Number.isFinite(rawPct) && rawPct >= 0 && rawPct <= 100;
+        const hwPct = isRawPctValid ? rawPct : null;
+        const hasDist =
+          distV === 'observed' || distV === 'stale' || distV === 'persisted';
+        const hwDist = hasDist ? regs[liveBase + 3] : null;
+        const hasWaterCm =
+          waterCmV === 'observed' || waterCmV === 'stale' || waterCmV === 'persisted';
+        const hwWaterCm = hasWaterCm ? regs[liveBase + 4] : null;
+        const hasRelay =
+          relayV === 'observed' || relayV === 'stale' || relayV === 'persisted';
+        const relayOn = hasRelay ? regs[liveBase + 7] !== 0 : null;
+        const hasFault =
+          faultV === 'observed' || faultV === 'stale' || faultV === 'persisted';
+        const faultState = hasFault
+          ? regs[liveBase + 1] !== 0
+            ? 'FAULT'
+            : 'NO_FAULT'
+          : 'UNKNOWN';
+        const hasConn =
+          connV === 'observed' || connV === 'stale' || connV === 'persisted';
+        const sensorConnectState = hasConn
+          ? regs[liveBase + 2] !== 0
+            ? 'CONNECTED'
+            : 'DISCONNECTED'
+          : 'UNKNOWN';
+        const dataQuality = !isRawPctValid ? 'INVALID' : isDeviceOnline ? 'VALID' : 'STALE';
+        const validCapacity = Number(slot.capacityLiters) > 0 ? Number(slot.capacityLiters) : null;
+        const validTankHeight =
+          settings?.tankHeightCm != null && Number(settings.tankHeightCm) > 0
+            ? Number(settings.tankHeightCm)
+            : null;
+        const calculatedWaterLevelCm =
+          hwPct !== null && validTankHeight !== null
+            ? Math.round((validTankHeight * hwPct) / 100)
+            : null;
+        const calculatedVolumeLiters =
+          hwPct !== null && validCapacity !== null
+            ? Math.round((validCapacity * hwPct) / 100)
+            : null;
+
         return {
           slotNumber: slot.slotNumber,
           tankName: slot.tankName,
           sensorType: slot.sensorType,
           capacityLiters: slot.capacityLiters,
-          levelPercent: null,
-          currentLiters: null,
-          metricLabel: 'Hardware Not Connected',
-          status: 'Not Connected',
-          isSimulated: false,
-          settings,
-          relayControlMode,
-          relayCmd,
-          relayOn,
-          relayModeRegAddress: setBase + 4,
-          relayCmdRegAddress: liveBase + 6,
-          relayStatusRegAddress: liveBase + 7,
-          updatedAt: new Date().toISOString(),
-        };
-      }
-
-      if (!comm.simulationMode && comm.hardwareConnected) {
-        const hwPct = Math.min(100, Math.max(0, regs[liveBase + 5] ?? 0));
-        const hwDist = regs[liveBase + 3] ?? 0;
-        const relayOn =
-          relayControlMode === 0 ? relayCmd === 1 : regs[liveBase + 7] !== 0;
-        return {
-          slotNumber: slot.slotNumber,
-          tankName: slot.tankName,
-          sensorType: slot.sensorType,
-          capacityLiters: slot.capacityLiters,
+          registerProfileId: 'saark-wlm-std',
+          registerProfileVersion: '1.0.0',
           levelPercent: hwPct,
-          currentLiters: Math.round((slot.capacityLiters * hwPct) / 100),
+          rawLevelPercent: rawPct,
+          measuredLevelPercent: hwPct,
+          measuredWaterLevelCm: hwWaterCm,
+          measuredDistanceCm: hwDist,
+          calculatedWaterLevelCm,
+          calculatedVolumeLiters,
+          currentLiters: calculatedVolumeLiters,
           metricLabel:
             slot.sensorType === 'Ultrasonic'
-              ? `Distance: ${hwDist} cm`
-              : `Pressure: ${(hwPct * 0.0045).toFixed(2)} bar`,
-          status: hwPct >= 85 ? 'Full' : hwPct <= 25 ? 'Low' : 'Normal',
+              ? (hwDist !== null ? `Distance: ${hwDist} cm` : 'Distance: —')
+              : hwPct !== null
+                ? `Pressure: ${(hwPct * 0.0045).toFixed(2)} bar`
+                : 'Pressure: —',
+          status: !isRawPctValid
+            ? 'Invalid'
+            : isDeviceOnline
+              ? (hwPct >= 85 ? 'Full' : hwPct <= 25 ? 'Low' : 'Normal')
+              : 'Stale',
+          isOnline: isDeviceOnline && isRawPctValid,
+          isStale: !isDeviceOnline,
+          dataQuality,
+          faultState,
+          sensorConnectState,
+          motorStatus: 'UNKNOWN',
           isSimulated: false,
           settings,
           relayControlMode,
@@ -720,7 +907,9 @@ export class DevicesService {
           relayModeRegAddress: setBase + 4,
           relayCmdRegAddress: liveBase + 6,
           relayStatusRegAddress: liveBase + 7,
-          updatedAt: new Date().toISOString(),
+          updatedAt: snap?.lastSuccessAtMs
+            ? new Date(snap.lastSuccessAtMs).toISOString()
+            : null,
         };
       }
 
@@ -830,6 +1019,113 @@ export class DevicesService {
     const target = slots.find((s) => s.slotNumber === slotNumber);
     if (!target) throw new NotFoundException('Slot not found');
 
+    const comm = this.communicationService?.getStatusSummary?.();
+    if (comm?.hardwareConnected && !comm?.simulationMode) {
+      const setBase = 251 + (slotNumber - 1) * 10;
+      const snap = this.communicationService?.getAuthoritativeSnapshot?.(existing);
+      const curRegs = snap?.registers ?? existing.holdingRegisters ?? [];
+      const curSettings = target.settings ?? this.defaultSlotSettings(target.sensorType);
+      const proposedLower =
+        dto.lowerLevel !== undefined ? Number(dto.lowerLevel) : (curRegs[setBase + 1] ?? curSettings.lowerLevel);
+      const proposedUpper =
+        dto.upperLevel !== undefined ? Number(dto.upperLevel) : (curRegs[setBase + 2] ?? curSettings.upperLevel);
+      const proposedHeight =
+        dto.tankHeightCm !== undefined ? Number(dto.tankHeightCm) : (curRegs[setBase] ?? curSettings.tankHeightCm);
+      const proposedOffset =
+        dto.sensorToTankHeightCm !== undefined
+          ? Number(dto.sensorToTankHeightCm)
+          : (curRegs[setBase + 3] ?? curSettings.sensorToTankHeightCm);
+
+      if (
+        Number.isFinite(proposedLower) &&
+        Number.isFinite(proposedUpper) &&
+        proposedUpper > 0 &&
+        proposedLower >= proposedUpper
+      ) {
+        throw new BadRequestException(
+          `Invalid threshold configuration: lowerLevel (${proposedLower}) must be less than upperLevel (${proposedUpper})`,
+        );
+      }
+      if (
+        Number.isFinite(proposedOffset) &&
+        Number.isFinite(proposedHeight) &&
+        proposedHeight > 0 &&
+        proposedOffset >= proposedHeight
+      ) {
+        throw new BadRequestException(
+          `Invalid tank geometry: sensorToTankHeightCm (${proposedOffset}) must be less than tankHeightCm (${proposedHeight})`,
+        );
+      }
+
+      // Safe write order: geometry & limits first, then sensor type, then thresholds, then control mode
+      const fieldOffsets: Array<[keyof TankSensorSettings, number]> = [
+        ['tankHeightCm', 0],
+        ['sensorMaxLimitCm', 6],
+        ['sensorToTankHeightCm', 3],
+        ['sensorTypeCode', 5],
+        ['lowerLevel', 1],
+        ['upperLevel', 2],
+        ['relayControlMode', 4],
+      ];
+
+      // Pre-validate every proposed register change before dispatching any hardware write
+      const pendingChanges: Array<{ key: keyof TankSensorSettings; address: number; value: number }> = [];
+      for (const [key, offset] of fieldOffsets) {
+        if (dto[key] !== undefined && dto[key] !== null) {
+          const addr = setBase + offset;
+          const validated = assertRegisterWriteSafety(addr, dto[key]);
+          const curVal = curRegs[addr];
+          if (curVal === validated && snap?.validity?.[addr] === 'observed') {
+            continue;
+          }
+          pendingChanges.push({ key, address: addr, value: validated });
+        }
+      }
+
+      const writeResults: any[] = [];
+      let verifiedCount = 0;
+      let failedCount = 0;
+      for (const ch of pendingChanges) {
+        const res = await this.updateRegisterValue(
+          user,
+          id,
+          ch.address,
+          ch.value,
+        );
+        if (res?.writeResult?.verified) verifiedCount += 1;
+        else failedCount += 1;
+        writeResults.push({
+          field: ch.key,
+          address: ch.address,
+          writeResult: res?.writeResult,
+        });
+      }
+
+      let reconciledRegisters: number[] | null = null;
+      let batchStatus: 'VERIFIED_SUCCESS' | 'PARTIAL_SUCCESS' | 'FAILED' = 'VERIFIED_SUCCESS';
+      if (failedCount > 0 && verifiedCount > 0) {
+        batchStatus = 'PARTIAL_SUCCESS';
+        try {
+          reconciledRegisters = await this.communicationService.readRegisters(existing, setBase, 7, {
+            purpose: 'manual_read',
+            queueIfBusy: true,
+          });
+        } catch {
+          reconciledRegisters = null;
+        }
+      } else if (failedCount > 0) {
+        batchStatus = 'FAILED';
+      }
+
+      const refreshed = await this.repo.findOne({
+        where: { id, deletedAt: IsNull() },
+      });
+      const refreshedSlots = this.normalizeSensorSlots(refreshed?.sensorSlots);
+      const refreshedTarget =
+        refreshedSlots.find((s) => s.slotNumber === slotNumber) ?? target;
+      return { ...refreshedTarget, batchStatus, writeResults, reconciledRegisters };
+    }
+
     const codeToType: Record<number, SensorType | null> = {
       0: null,
       1: 'Ultrasonic',
@@ -883,7 +1179,21 @@ export class DevicesService {
     const comm = this.communicationService.getStatusSummary();
     const slots = this.normalizeSensorSlots(dev.sensorSlots);
     const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
-    const regs = this.ensureRegisterBank(snap?.registers ?? dev.holdingRegisters, slots);
+    const rawRegs = Array.isArray(snap?.registers)
+      ? snap.registers
+      : Array.isArray(dev.holdingRegisters)
+        ? dev.holdingRegisters
+        : [];
+    const regs = comm.simulationMode
+      ? this.ensureRegisterBank(rawRegs, slots)
+      : (() => {
+          const out = new Array<number>(1000).fill(0);
+          for (let i = 0; i < Math.min(rawRegs.length, 1000); i++) {
+            const n = Number(rawRegs[i]);
+            out[i] = Number.isFinite(n) ? Math.trunc(n) : 0;
+          }
+          return out;
+        })();
 
     if (comm.simulationMode) {
       const simStored = this.simulatedRegistersByDevice.get(id);
@@ -983,12 +1293,27 @@ export class DevicesService {
       if (!Number.isInteger(addr) || addr < 0 || addr >= 1000 || !name) {
         continue;
       }
+      const access = rec.access === 'ro' ? 'ro' : 'rw';
+      if (access === 'rw') {
+        if (isHardBlockedRegister(addr)) {
+          throw new ForbiddenException(
+            `Custom register ${addr} cannot be marked writable ('rw'); register is unverified or read-only`,
+          );
+        }
+        if (!isVerifiedWritableRegister(addr) && !ScopeHelper.isSuperAdmin(user)) {
+          throw new ForbiddenException(
+            `Custom register ${addr} cannot be marked writable ('rw'); SUPER_ADMIN role required`,
+          );
+        }
+      }
+      const dataType = rec.dataType === 'int16' ? 'int16' : 'uint16';
       byAddr.set(addr, {
         address: addr,
         name,
         group: String(rec.group ?? 'Custom').trim() || 'Custom',
         unit: rec.unit ? String(rec.unit).trim() : undefined,
-        access: rec.access === 'ro' ? 'ro' : 'rw',
+        access,
+        dataType,
         note: rec.note ? String(rec.note).trim() : undefined,
       });
     }
@@ -1082,16 +1407,8 @@ export class DevicesService {
     id: string,
     address: number,
     rawValue: unknown,
+    opts?: { idempotencyKey?: string; expectedStateRevision?: number },
   ) {
-    if (!Number.isInteger(address) || address < 0 || address >= 1000) {
-      throw new BadRequestException('Register address must be between 0 and 999');
-    }
-    const val = Number(rawValue);
-    if (!Number.isFinite(val) || val < 0 || val > 65535) {
-      throw new BadRequestException('Register value must be between 0 and 65535');
-    }
-    const intVal = Math.trunc(val);
-
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('Device not found');
 
@@ -1099,23 +1416,18 @@ export class DevicesService {
       ? existing.customRegisterBank.find((c) => c.address === address)
       : undefined;
 
-    // Role-based register write allowlist (D13/D17), respecting per-device customRegisterBank
-    const isReadOnly =
-      customEntry?.access === 'ro' ||
-      (customEntry?.access !== 'rw' &&
-        ((address >= 28 && address <= 39) ||
-          (address >= 101 && address <= 104) ||
-          address === 378 ||
-          (address >= 380 && address <= 382) ||
-          (address >= 151 && address <= 228 && (address - 151) % 10 !== 6)));
-    if (isReadOnly) {
-      throw new ForbiddenException(`Register ${address} is read-only`);
-    }
+    const intVal = assertRegisterWriteSafety(
+      address,
+      rawValue,
+      customEntry?.access,
+      customEntry?.dataType,
+    );
     const isSystemComm =
       (address >= 336 && address <= 352) ||
       (address >= 375 && address <= 377) ||
       address === 401 ||
-      address === 402;
+      address === 402 ||
+      (customEntry?.access === 'rw' && !isVerifiedWritableRegister(address));
     if (isSystemComm && !ScopeHelper.isSuperAdmin(user)) {
       throw new ForbiddenException(
         `Register ${address} requires SUPER_ADMIN role`,
@@ -1204,6 +1516,8 @@ export class DevicesService {
 
     let hwWriteStatus = 'saved_local_config';
     let writeResult: any = null;
+    let persistenceStatus: 'persisted' | 'error' | 'not_applicable' = 'not_applicable';
+    let persistenceError: string | null = null;
     if (simMode) {
       // Simulation mode NEVER transmits hardware commands even if MQTT is connected,
       // and NEVER overwrites DeviceStateStore / SQLite observed hardware state.
@@ -1221,6 +1535,11 @@ export class DevicesService {
         intVal,
         true,
         {
+          userId: user.userId,
+          username: user.username,
+          previousConfirmedValue: prevVal,
+          idempotencyKey: opts?.idempotencyKey ?? null,
+          expectedStateRevision: opts?.expectedStateRevision ?? null,
           authorizeBeforeDispatch: () =>
             revalidateDbAuthorization({
               dataSource: this.dataSource,
@@ -1234,13 +1553,33 @@ export class DevicesService {
       );
       writeResult = res;
       hwWriteStatus = res.status;
-      if (res.verified && typeof this.repo.update === 'function') {
-        await this.repo.update(existing.id, {
-          sensorSlots: slots,
-          updatedBy: user.username,
-        });
+      if (res.verified) {
+        try {
+          if (typeof this.repo.update === 'function') {
+            await this.repo.update(existing.id, {
+              sensorSlots: slots,
+              updatedBy: user.username,
+            });
+          }
+          await this.communicationService.flushDeviceState?.(existing.id);
+          persistenceStatus = 'persisted';
+          if (res.commandId) {
+            this.communicationService.writeCommands?.markPersistenceResult(res.commandId, 'persisted');
+          }
+        } catch (dbErr: any) {
+          persistenceStatus = 'error';
+          persistenceError = dbErr?.message || 'SQLite persistence failed';
+          if (res.commandId) {
+            this.communicationService.writeCommands?.markPersistenceResult(
+              res.commandId,
+              'failed',
+              persistenceError,
+            );
+          }
+        }
+      } else {
+        await this.communicationService.flushDeviceState?.(existing.id);
       }
-      await this.communicationService.flushDeviceState?.(existing.id);
     } else {
       this.communicationService?.applyLocalRegisterPatch?.(existing, localPatches);
       if (typeof this.repo.update === 'function') {
@@ -1250,6 +1589,7 @@ export class DevicesService {
         });
       }
       await this.communicationService?.flushDeviceState?.(existing.id);
+      persistenceStatus = 'persisted';
     }
 
     await this.auditLogsService.log({
@@ -1262,10 +1602,24 @@ export class DevicesService {
       organisationId: soc?.organisationId,
       societyId: soc?.id,
       previousValues: { address, value: prevVal },
-      updatedValues: { address, value: intVal, hwWriteStatus },
+      updatedValues: { address, value: intVal, hwWriteStatus, persistenceStatus },
     });
 
-    return { address, value: intVal, hwWriteStatus, writeResult };
+    return { address, value: intVal, hwWriteStatus, persistenceStatus, persistenceError, writeResult };
+  }
+
+  async getDeviceCommands(user: AuthUser, id: string) {
+    const dev = await this.findOne(user, id);
+    return this.communicationService?.getDeviceWriteCommands?.(dev.id) ?? [];
+  }
+
+  async getDeviceCommand(user: AuthUser, id: string, commandId: string) {
+    const dev = await this.findOne(user, id);
+    const cmd = this.communicationService?.getWriteCommand?.(commandId);
+    if (!cmd || cmd.deviceId !== dev.id) {
+      throw new NotFoundException('Write command not found for this device');
+    }
+    return cmd;
   }
 
   async remove(user: AuthUser, id: string) {

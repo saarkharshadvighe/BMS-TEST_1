@@ -762,7 +762,9 @@ class _GoogleOnboardingScreenState extends State<GoogleOnboardingScreen> {
                     (s) => DropdownMenuItem<String>(
                       value: s['id'].toString(),
                       child: Text(
-                        '${s['name'] ?? ''} (${s['societyCode'] ?? ''})',
+                        (s['city'] ?? '').toString().isEmpty
+                            ? '${s['name'] ?? ''}'
+                            : '${s['name'] ?? ''} (${s['city']})',
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
