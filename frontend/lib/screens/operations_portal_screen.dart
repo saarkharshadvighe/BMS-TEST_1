@@ -3,14 +3,18 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 
 class OperationsPortalScreen extends StatefulWidget {
-  const OperationsPortalScreen({super.key});
+  const OperationsPortalScreen({super.key, this.startAtLogin = false});
+
+  /// Open directly on the sign-in form (the "/society-head" link sent in the
+  /// Society Head credentials email).
+  final bool startAtLogin;
 
   @override
   State<OperationsPortalScreen> createState() => _OperationsPortalScreenState();
 }
 
 class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
-  bool _showLogin = false;
+  late bool _showLogin = widget.startAtLogin;
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   bool _obscure = true;
@@ -79,7 +83,7 @@ class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
           ),
         ),
         body: Center(
-          child: ConstrainedBox(
+          child: SingleChildScrollView(child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 420),
             child: Card(
               margin: const EdgeInsets.all(24),
@@ -142,7 +146,7 @@ class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
                     ),
                     const SizedBox(height: 14),
                     const Text(
-                      'Invitation-only access. Contact your authorised administrator if you do not have an account.',
+                      "Your login is provided by your builder or organisation. Contact them if you can't sign in.",
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                     ),
@@ -150,7 +154,7 @@ class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
                 ),
               ),
             ),
-          ),
+          )),
         ),
       );
     }

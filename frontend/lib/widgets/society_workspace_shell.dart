@@ -27,8 +27,10 @@ class SocietyPermissions {
   bool get manageProperty => _admins.contains(role) || role == 'society_admin';
   /// residential pending-approvals/approve/reject roles.
   bool get reviewMembership => const {'super_admin', 'distributor_admin', 'organisation_admin', 'society_admin'}.contains(role);
-  /// societies/:id/appoint-head roles.
-  bool get appointHead => const {'super_admin', 'distributor_admin', 'organisation_admin'}.contains(role);
+  /// societies/:id/appoint-head (and head/reset-password) roles. The
+  /// Distributor only views Society Heads; its Organisations and Builders
+  /// appoint them with credentials.
+  bool get appointHead => const {'super_admin', 'organisation_admin', 'builder_admin'}.contains(role);
   /// societies/:id/replace-head and revoke-head roles.
   bool get replaceOrRevokeHead => _admins.contains(role);
   /// admin/invitations resend/revoke roles.

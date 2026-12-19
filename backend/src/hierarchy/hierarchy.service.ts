@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { IsNull, Repository } from 'typeorm';
 import { Distributor } from '../distributors/entities/distributor.entity';
@@ -13,6 +13,7 @@ import { Project } from '../projects/entities/project.entity';
 import { RoleName } from '../common/enums/role.enum';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { businessScopeSql } from '../common/helpers/network.helper';
 
 @Injectable()
 export class HierarchyService {
@@ -221,4 +222,132 @@ export class HierarchyService {
     });
     return results.slice(0, 100);
   }
+
+  /**
+   * Aggregate network tree for the active business workspace, rooted at the
+   * signed-in business: Distributor → Organisations → Sub-organisations /
+   * Builders → Sub-builders → Societies → Towers. Every node carries counts
+   * (sub-businesses, societies, towers, flats, residents, devices, open issues)
+   * and, for businesses and societies, the administrator status. Scope is the
+   * same as the list endpoints (businessScopeSql); no personal data is returned.
+   */
+  async getNetwork(user: AuthUser) {
+    const a = user.activeAssignment;
+    const scope = businessScopeSql(a);
+    if (!scope) throw new ForbiddenException('The network tree is available to business workspaces');
+    const m = this.orgRepo.manager;
+
+    const orgs = a.role === RoleName.DISTRIBUTOR_ADMIN || a.role === RoleName.ORGANISATION_ADMIN
+      ? await this.orgRepo.createQueryBuilder('o').where(`o.id IN (${scope.organisations})`, scope.params).orderBy('o.createdAt', 'ASC').getMany()
+      : [];
+    const builders = await this.builderRepo.createQueryBuilder('b').where(`b.id IN (${scope.builders})`, scope.params).orderBy('b.createdAt', 'ASC').getMany();
+    const societies = await this.socRepo.createQueryBuilder('s').where(`s.id IN (${scope.societies})`, scope.params).orderBy('s.createdAt', 'ASC').getMany();
+    const socIds = societies.map((x) => x.id);
+    const towers = socIds.length
+      ? await this.towerRepo.createQueryBuilder('t').where('t.societyId IN (:...socIds)', { socIds }).andWhere('t.deletedAt IS NULL').orderBy('t.createdAt', 'ASC').getMany()
+      : [];
+    const towerIds = towers.map((t) => t.id);
+    const marks = (ids: string[]) => ids.map(() => '?').join(',');
+    const countBy = async (sql: string, ids: string[]): Promise<Map<string, number>> => {
+      const out = new Map<string, number>();
+      if (!ids.length) return out;
+      for (const row of await m.query(sql.replace('$IDS', marks(ids)), ids)) out.set(String(row.k), Number(row.c));
+      return out;
+    };
+    const flatsByTower = await countBy('SELECT tower_id k, COUNT(*) c FROM flats WHERE deleted_at IS NULL AND tower_id IN ($IDS) GROUP BY tower_id', towerIds);
+    const devicesByTower = await countBy('SELECT tower_id k, COUNT(*) c FROM devices WHERE deleted_at IS NULL AND tower_id IN ($IDS) GROUP BY tower_id', towerIds);
+    const residentsBySociety = await countBy("SELECT society_id k, COUNT(DISTINCT user_id) c FROM resident_memberships WHERE deleted_at IS NULL AND status = 'Approved' AND email_verified = 1 AND society_id IN ($IDS) GROUP BY society_id", socIds);
+    const issuesBySociety = await countBy("SELECT society_id k, COUNT(*) c FROM complaints WHERE deleted_at IS NULL AND status NOT IN ('Resolved','Verified','Rejected','Closed') AND society_id IN ($IDS) GROUP BY society_id", socIds);
+
+    // Administrator status: Active (enabled assignment), Invited (pending invitation) or Not appointed.
+    const businessIds = [...orgs.map((o) => o.id), ...builders.map((b) => b.id), ...socIds];
+    const active = new Set<string>();
+    const invited = new Set<string>();
+    if (businessIds.length) {
+      const ids = marks(businessIds);
+      for (const r of await m.query(`SELECT organisation_id o, builder_id b, society_id s, role FROM user_role_assignments WHERE deleted_at IS NULL AND is_enabled = 1 AND role IN ('organisation_admin','builder_admin','subbuilder_admin','society_admin') AND (organisation_id IN (${ids}) OR builder_id IN (${ids}) OR society_id IN (${ids}))`, [...businessIds, ...businessIds, ...businessIds])) {
+        active.add(String(r.role === 'organisation_admin' ? r.o : r.role === 'society_admin' ? r.s : r.b));
+      }
+      for (const r of await m.query(`SELECT organisation_id o, builder_id b, society_id s, distributor_id d, role FROM invitations WHERE deleted_at IS NULL AND status = 'Pending' AND used_at IS NULL AND expires_at > ? AND role IN ('organisation_admin','builder_admin','subbuilder_admin','society_admin')`, [new Date().toISOString().replace('T', ' ').replace('Z', '')])) { // stored as 'YYYY-MM-DD HH:MM:SS.SSS' (UTC)
+        const target = r.role === 'organisation_admin' ? r.o ?? r.d : r.role === 'society_admin' ? r.s ?? r.d : r.b;
+        if (target) invited.add(String(target));
+      }
+    }
+    const adminStatus = (id: string) => (active.has(id) ? 'Active' : invited.has(id) ? 'Invited' : 'Not appointed');
+
+    type Counts = { subBusinesses: number; societies: number; towers: number; flats: number; residents: number; devices: number; openIssues: number };
+    const zero = (): Counts => ({ subBusinesses: 0, societies: 0, towers: 0, flats: 0, residents: 0, devices: 0, openIssues: 0 });
+    const towerNode = (t: Tower) => ({
+      type: 'tower', id: t.id, name: t.name, isEnabled: t.isEnabled,
+      counts: { ...zero(), flats: flatsByTower.get(t.id) ?? 0, devices: devicesByTower.get(t.id) ?? 0 },
+      children: [] as any[],
+    });
+    const societyNode = (x: Society) => {
+      const children = towers.filter((t) => t.societyId === x.id).map(towerNode);
+      return {
+        type: 'society', id: x.id, name: x.name, isEnabled: x.isEnabled, societyCode: (x as any).societyCode ?? null,
+        adminStatus: adminStatus(x.id),
+        counts: {
+          ...zero(),
+          towers: children.length,
+          flats: children.reduce((n, c) => n + c.counts.flats, 0),
+          devices: children.reduce((n, c) => n + c.counts.devices, 0),
+          residents: residentsBySociety.get(x.id) ?? 0,
+          openIssues: issuesBySociety.get(x.id) ?? 0,
+        },
+        children,
+      };
+    };
+    const rollUp = (node: any) => {
+      const c = zero();
+      for (const ch of node.children) {
+        const isBusiness = ch.type !== 'society' && ch.type !== 'tower';
+        if (isBusiness) c.subBusinesses += 1 + ch.counts.subBusinesses;
+        c.societies += ch.type === 'society' ? 1 : ch.counts.societies;
+        for (const k of ['towers', 'flats', 'residents', 'devices', 'openIssues'] as const) c[k] += ch.counts[k];
+      }
+      node.counts = c;
+      return node;
+    };
+    const builderNode = (b: Builder): any => rollUp({
+      type: b.parentBuilderId ? 'sub_builder' : 'builder', id: b.id, name: b.name, isEnabled: (b as any).isEnabled ?? true,
+      adminStatus: adminStatus(b.id),
+      children: [
+        ...builders.filter((c) => c.parentBuilderId === b.id).map(builderNode),
+        ...societies.filter((x) => x.builderId === b.id).map(societyNode),
+      ],
+    });
+    const orgNode = (o: Organisation): any => rollUp({
+      type: o.parentOrganisationId ? 'sub_organisation' : 'organisation', id: o.id, name: o.name, isEnabled: o.isEnabled,
+      adminStatus: adminStatus(o.id),
+      children: [
+        ...orgs.filter((c) => c.parentOrganisationId === o.id).map(orgNode),
+        ...builders.filter((b) => b.organisationId === o.id && !b.parentBuilderId).map(builderNode),
+        ...societies.filter((x) => x.organisationId === o.id).map(societyNode),
+      ],
+    });
+
+    if (a.role === RoleName.DISTRIBUTOR_ADMIN) {
+      const dist = await this.distRepo.findOne({ where: { id: a.distributorId!, deletedAt: IsNull() } });
+      const orgIds = new Set(orgs.map((o) => o.id));
+      const builderIds = new Set(builders.map((b) => b.id));
+      return rollUp({
+        type: 'distributor', id: a.distributorId, name: dist?.name ?? 'Distributor', isEnabled: dist?.isEnabled ?? true,
+        children: [
+          ...orgs.filter((o) => !o.parentOrganisationId || !orgIds.has(o.parentOrganisationId)).map(orgNode),
+          ...builders.filter((b) => (!b.organisationId || !orgIds.has(b.organisationId)) && (!b.parentBuilderId || !builderIds.has(b.parentBuilderId))).map(builderNode),
+          ...societies.filter((x) => !(x.organisationId && orgIds.has(x.organisationId)) && !(x.builderId && builderIds.has(x.builderId))).map(societyNode),
+        ],
+      });
+    }
+    if (a.role === RoleName.ORGANISATION_ADMIN) {
+      const own = orgs.find((o) => o.id === a.organisationId);
+      if (!own) throw new ForbiddenException('Organisation workspace has no authorised scope');
+      return orgNode(own);
+    }
+    const ownBuilder = builders.find((b) => b.id === a.builderId);
+    if (!ownBuilder) throw new ForbiddenException('Builder workspace has no authorised scope');
+    return builderNode(ownBuilder);
+  }
+
 }

@@ -54,10 +54,17 @@ export class SocietiesController {
     return this.service.revokeHead(user, id);
   }
 
-  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN)
+  @Roles(RoleName.SUPER_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN)
   @Post(':id/replace-head')
-  replaceHead(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: { fullName: string; email: string; mobile?: string }) {
+  replaceHead(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: { fullName: string; email: string; mobile?: string; temporaryPassword?: string }) {
     return this.service.replaceHead(user, id, dto);
+  }
+
+  /** New temporary password for the active Head (returned once, emailed, must be changed on sign-in). */
+  @Roles(RoleName.SUPER_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN)
+  @Post(':id/head/reset-password')
+  resetHeadPassword(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.service.resetHeadPassword(user, id);
   }
 
   @Roles(
@@ -85,16 +92,18 @@ export class SocietiesController {
     return this.service.update(user, id, dto);
   }
 
-  @Roles(
-    RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
-    RoleName.ORGANISATION_ADMIN,
-  )
+  /**
+   * Appoint a Society Head with credentials (full name, email, mobile,
+   * temporary password; `replace: true` to replace the active Head). Only the
+   * Organisation or Builder that owns the society (or Super Admin) appoints;
+   * the Distributor can view Heads.
+   */
+  @Roles(RoleName.SUPER_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN)
   @Post(':id/appoint-head')
   appointHead(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body() dto: { fullName: string; email: string; mobile?: string },
+    @Body() dto: { fullName: string; email: string; mobile?: string; temporaryPassword: string; replace?: boolean },
   ) {
     return this.service.appointHead(user, id, dto);
   }

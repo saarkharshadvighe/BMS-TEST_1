@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'business_lifecycle_actions.dart' show BusinessMoreMenu;
 import 'business_dashboard_kit.dart';
 
 class BuildingIllustration extends StatelessWidget {
@@ -137,10 +138,23 @@ class BusinessPortfolioCard extends StatelessWidget {
   final int societiesCount;
   final int equipmentCount;
   final List<Map<String, dynamic>> childrenList;
+  final String? adminStatus;
+  final String? adminName;
+  final String? adminEmail;
+  final String? inviteeEmail;
+  final String? sentAt;
+  final VoidCallback? onResend;
   final VoidCallback onOpenWorkspace;
   final VoidCallback? onEdit;
   final VoidCallback? onInvite;
   final ValueChanged<Map<String, dynamic>>? onOpenChild;
+  /// Administrator badge, invitee line and invite/resend controls. Only the
+  /// Distributor invites administrators, and Sub-organisations / Sub-builders
+  /// have no login, so callers turn this off for those cards and workspaces.
+  final bool showAdministrator;
+  /// Disable / Enable and Remove in the ⋮ menu (null hides the menu).
+  final VoidCallback? onToggleEnabled;
+  final VoidCallback? onRemove;
 
   const BusinessPortfolioCard({
     super.key,
@@ -149,6 +163,12 @@ class BusinessPortfolioCard extends StatelessWidget {
     required this.isEnabled,
     required this.onOpenWorkspace,
     this.parentName,
+    this.adminStatus,
+    this.adminName,
+    this.adminEmail,
+    this.inviteeEmail,
+    this.sentAt,
+    this.onResend,
     this.isBuilder = false,
     this.isChildEntity = false,
     this.variant = 0,
@@ -159,7 +179,33 @@ class BusinessPortfolioCard extends StatelessWidget {
     this.onEdit,
     this.onInvite,
     this.onOpenChild,
+    this.showAdministrator = true,
+    this.onToggleEnabled,
+    this.onRemove,
   });
+
+  (String, Color, Color) _statusPill() {
+    switch (adminStatus) {
+      case 'active':
+        return ('Active', BmsColors.successBg, BmsColors.successText);
+      case 'invited':
+        final dt = sentAt != null ? DateTime.tryParse(sentAt!) : null;
+        final days = dt != null ? DateTime.now().difference(dt).inDays : 0;
+        final label = days <= 0 ? 'Invited · today' : 'Invited · $days days ago';
+        return (label, BmsColors.warningBg, BmsColors.warningText);
+      case 'expired':
+        return ('Invitation expired', BmsColors.warningBg, BmsColors.warningText);
+      case 'not_sent':
+        return ('Invitation not sent', BmsColors.errorBg, BmsColors.errorText);
+      case 'replacement_pending':
+        return ('Replacement pending', const Color(0xFFDBEAFE), BmsColors.primaryBlue);
+      case 'disabled':
+        return ('Disabled', BmsColors.tableHeaderBg, BmsColors.secondaryText);
+      case 'none':
+      default:
+        return ('No administrator', BmsColors.tableHeaderBg, BmsColors.secondaryText);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -238,10 +284,52 @@ class BusinessPortfolioCard extends StatelessWidget {
                                   ),
                                 ),
                               ),
-                              BmsStatusBadge.fromStatus(
-                                  isEnabled ? 'Enabled' : 'Disabled'),
+                              if (showAdministrator)
+                                BmsStatusBadge(
+                                  label: _statusPill().$1,
+                                  bg: _statusPill().$2,
+                                  fg: _statusPill().$3,
+                                ),
+                              if (!isEnabled && !(showAdministrator && _statusPill().$1 == 'Disabled'))
+                                const BmsStatusBadge(
+                                  key: ValueKey('business-disabled-badge'),
+                                  label: 'Disabled',
+                                  bg: BmsColors.errorBg,
+                                  fg: BmsColors.errorText,
+                                ),
                             ],
                           ),
+                          if (!showAdministrator) ...[
+                          ] else if (adminStatus == 'active' &&
+                              (adminName != null || adminEmail != null)) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              [adminName, adminEmail]
+                                  .where((v) => v != null && v.isNotEmpty)
+                                  .join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: BmsColors.secondaryText,
+                              ),
+                            ),
+                          ] else if ((adminStatus == 'invited' ||
+                                  adminStatus == 'expired' ||
+                                  adminStatus == 'not_sent') &&
+                              inviteeEmail != null &&
+                              inviteeEmail!.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              inviteeEmail!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: BmsColors.secondaryText,
+                              ),
+                            ),
+                          ],
                           if (parentName != null && parentName!.isNotEmpty) ...[
                             const SizedBox(height: 4),
                             Text(
@@ -262,10 +350,12 @@ class BusinessPortfolioCard extends StatelessWidget {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    _CardMetric(
-                      label: isBuilder ? 'Sub-builders' : 'Sub-orgs',
-                      value: isChildEntity ? '—' : '$childCount',
-                    ),
+                    // Sub-level businesses cannot have children of their own.
+                    if (!isChildEntity)
+                      _CardMetric(
+                        label: isBuilder ? 'Sub-builders' : 'Sub-orgs',
+                        value: '$childCount',
+                      ),
                     _CardMetric(label: 'Societies', value: '$societiesCount'),
                     _CardMetric(label: 'Equipment', value: '$equipmentCount'),
                   ],
@@ -325,22 +415,45 @@ class BusinessPortfolioCard extends StatelessWidget {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 32,
-                        child: FilledButton(
-                          onPressed: onOpenWorkspace,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: BmsColors.primaryBlue,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(5),
-                            ),
+                    if (showAdministrator && (adminStatus == 'not_sent' || adminStatus == 'expired')) ...[
+                      Expanded(
+                        child: SizedBox(
+                          height: 32,
+                          child: OutlinedButton(
+                            onPressed: onResend,
+                            child: const Text('Resend', style: TextStyle(fontSize: 12)),
                           ),
-                          child: const Text('Open Workspace',
-                              style: TextStyle(fontSize: 12)),
                         ),
                       ),
-                    ),
+                    ] else if (showAdministrator && adminStatus == 'none' && onInvite != null) ...[
+                      Expanded(
+                        child: SizedBox(
+                          height: 32,
+                          child: OutlinedButton(
+                            onPressed: onInvite,
+                            child: const Text('Invite administrator',
+                                style: TextStyle(fontSize: 12)),
+                          ),
+                        ),
+                      ),
+                    ] else ...[
+                      Expanded(
+                        child: SizedBox(
+                          height: 32,
+                          child: FilledButton(
+                            onPressed: onOpenWorkspace,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: BmsColors.primaryBlue,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                            ),
+                            child: const Text('Open Workspace',
+                                style: TextStyle(fontSize: 12)),
+                          ),
+                        ),
+                      ),
+                    ],
                     if (onEdit != null) ...[
                       const SizedBox(width: 6),
                       IconButton(
@@ -349,7 +462,9 @@ class BusinessPortfolioCard extends StatelessWidget {
                         onPressed: onEdit,
                       ),
                     ],
-                    if (onInvite != null) ...[
+                    if (onToggleEnabled != null && onRemove != null)
+                      BusinessMoreMenu(isEnabled: isEnabled, onToggleEnabled: onToggleEnabled!, onRemove: onRemove!),
+                    if (showAdministrator && onInvite != null) ...[
                       IconButton(
                         icon: const Icon(Icons.person_add_outlined, size: 18),
                         tooltip: 'Invite Administrator',

@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Patch, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Patch, UseGuards } from '@nestjs/common';
+import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
+import { RoleName } from '../common/enums/role.enum';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CommunicationService } from './communication.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -16,7 +18,10 @@ export class CommunicationController {
   }
 
   @Patch('simulation')
-  setSimulation(@Body('enabled') enabled: boolean) {
+  setSimulation(@Body('enabled') enabled: boolean, @CurrentUser() user: AuthUser) {
+    if (user.activeAssignment.role === RoleName.VIEWER) {
+      throw new ForbiddenException('Residents cannot change simulation settings');
+    }
     return this.service.setSimulationMode(Boolean(enabled));
   }
 }

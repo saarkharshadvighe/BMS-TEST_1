@@ -1,3 +1,4 @@
+require('./helpers/test-env.cjs'); // in-memory mail transport; never reaches Mailpit
 // Isolated HTTP regression: real login controller, validation pipe and service;
 // in-memory repositories keep the development database untouched.
 require('reflect-metadata');

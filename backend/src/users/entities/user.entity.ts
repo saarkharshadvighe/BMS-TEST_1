@@ -19,6 +19,13 @@ export class User extends BaseAuditEntity {
   @Column({ name: 'password_hash' })
   passwordHash: string;
 
+  @Column({ name: 'email_verified', default: true })
+  emailVerified: boolean;
+
+  /** Set for accounts created with a temporary password; cleared by POST /auth/change-password. */
+  @Column({ name: 'must_change_password', default: false })
+  mustChangePassword: boolean;
+
   @OneToMany(() => UserRoleAssignment, (assignment) => assignment.user)
   assignments: UserRoleAssignment[];
 }

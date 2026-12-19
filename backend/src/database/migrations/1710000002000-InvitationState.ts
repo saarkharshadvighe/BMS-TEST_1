@@ -16,6 +16,7 @@ export class InvitationState1710000002000 implements MigrationInterface {
         await queryRunner.addColumn('invitations', new TableColumn({ name, type, isNullable: nullable, default: defaultValue }));
       }
     };
+    const hasStatus = !!table.findColumnByName('status');
     await add('status', 'varchar', false, "'Legacy Unknown'");
     await add('accepted_at', 'datetime');
     await add('revoked_at', 'datetime');
@@ -24,9 +25,11 @@ export class InvitationState1710000002000 implements MigrationInterface {
     await add('revoked_by_user_id', 'varchar');
 
     // Conservative backfill: used_at is intentionally not interpreted.
-    await queryRunner.query(`UPDATE invitations SET status = 'Legacy Unknown', state_changed_at = used_at WHERE used_at IS NOT NULL`);
-    await queryRunner.query(`UPDATE invitations SET status = 'Pending', state_changed_at = CURRENT_TIMESTAMP WHERE used_at IS NULL AND expires_at > CURRENT_TIMESTAMP`);
-    await queryRunner.query(`UPDATE invitations SET status = 'Expired', expired_at = expires_at, state_changed_at = expires_at WHERE used_at IS NULL AND expires_at <= CURRENT_TIMESTAMP`);
+    if (!hasStatus) {
+      await queryRunner.query(`UPDATE invitations SET status = 'Legacy Unknown', state_changed_at = used_at WHERE used_at IS NOT NULL`);
+      await queryRunner.query(`UPDATE invitations SET status = 'Pending', state_changed_at = CURRENT_TIMESTAMP WHERE used_at IS NULL AND expires_at > CURRENT_TIMESTAMP`);
+      await queryRunner.query(`UPDATE invitations SET status = 'Expired', expired_at = expires_at, state_changed_at = expires_at WHERE used_at IS NULL AND expires_at <= CURRENT_TIMESTAMP`);
+    }
     const refreshed = await queryRunner.getTable('invitations');
     const statusColumn = refreshed?.findColumnByName('status');
     if (statusColumn && statusColumn.default !== "'Pending'") {

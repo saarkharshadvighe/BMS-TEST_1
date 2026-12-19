@@ -1,3 +1,4 @@
+require('./helpers/test-env.cjs'); // in-memory mail transport; never reaches Mailpit
 require('reflect-metadata');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');

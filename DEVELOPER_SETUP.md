@@ -40,11 +40,11 @@ The backend does **not** read `.env` by itself. `npm run start:local` loads it f
 |---|---|---|
 | `PORT` | `3000` | API port. Swagger is at `http://localhost:3000/api/docs`. |
 | `SQLITE_DB_PATH` | `saark_bms.sqlite` | Database file, relative to `backend/`. |
-| `JWT_SECRET` | *(set your own)* | Token signing secret. The code falls back to a published development value if this is unset, so always set it. |
+| `JWT_SECRET` | *(required, set your own)* | Token signing secret. There is no fallback: the backend refuses to start without it and prints which variable is missing. |
 | `FRONTEND_URL` | `http://127.0.0.1:8080` | Base URL used in invitation and activation email links. It must match where the Flutter app runs. |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `127.0.0.1` / `1025` / `false` | Mailpit. |
 | `SMTP_USER` / `SMTP_PASS` | *(empty)* | Only for a real SMTP server. Never commit them. |
-| `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | `no-reply@bms.local` / `SAARK BMS (Local)` | Sender shown in local emails. Always set `MAIL_FROM_ADDRESS`, so the code's built-in fallback sender is never used. |
+| `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | `no-reply@bms.local` / `SAARK BMS (Local)` | Sender shown in local emails. `MAIL_FROM_ADDRESS` is **required** (no fallback; the backend refuses to start without it). |
 
 CORS is open (`app.enableCors()`), so the Flutter dev server can call the API from any local port.
 
@@ -54,7 +54,7 @@ The application runs with `synchronize: false`, and the foundation migrations on
 
 - refuses to run if the target database already contains tables, so it can never reset an existing database;
 - refuses to run when `NODE_ENV=production`;
-- builds the schema, applies and records the five foundation migrations, and adds their indexes;
+- builds the schema, applies and records all ten registered migrations, and adds their indexes;
 - optionally creates your first Super Admin from environment variables. Nothing is stored in code, and nothing is printed.
 
 ```powershell
@@ -68,9 +68,9 @@ Remove-Item Env:DEV_SUPERADMIN_PASSWORD, Env:DEV_SUPERADMIN_EMAIL
 Optional variables: `DEV_SUPERADMIN_USERNAME` (defaults to the part before `@`) and `DEV_SUPERADMIN_NAME`. If you set `SQLITE_DB_PATH` to something other than the default, set it in the same PowerShell session before running `db:init`.
 
 > Don't copy another developer's `saark_bms.sqlite`. It contains their users and records.
-> If you already have a database from an older checkout, don't run `db:init` on it. Back it up, then run `npm run migration:foundation`.
+> If you already have a database from an older checkout, don't run `db:init` on it. Follow [the Stage 2 runbook](docs/STAGE_2_OPERATIONS.md) to verify a consistent disposable backup before any separately approved live migration.
 
-**What happens on first backend start:** the built-in `SeedService` adds the role rows. Because no Distributor exists yet, it also adds one sample network: a SAARK distributor, "ABC Organisation", "Green Valley Society", "Tower A" and one sample device. It does **not** create another Super Admin, because yours already exists.
+**First backend start** adds missing role definitions. Normal startup creates no distributor. The small sample network requires both development mode and explicit opt-in as described in [the Stage 2 runbook](docs/STAGE_2_OPERATIONS.md). Use only disposable databases for demo fixtures.
 
 ### Optional: fictional demo data
 
@@ -161,7 +161,7 @@ cd ..\frontend; flutter analyze; flutter test; flutter build web
 cd ..; git diff --check
 ```
 
-Backend tests run against temporary databases. Only `creation-workflow-e2e.test.cjs` copies `backend/saark_bms.sqlite`, and it never modifies the original file, so complete step 4 first.
+Database tests create worker-private temporary fixtures. Build the backend before testing. No local development database is required.
 
 ## 10. Known issues and troubleshooting
 
@@ -173,6 +173,8 @@ Backend tests run against temporary databases. Only `creation-workflow-e2e.test.
 | Activation link opens the wrong host or port | `FRONTEND_URL` doesn't match where Flutter runs. Restart the backend after changing it. |
 | "could not be delivered" on invite or registration | Mailpit isn't running on 1025. |
 | `.env` values seem ignored | Start with `npm run start:local`, not `npm run start:prod`. |
+| Backend exits with `Missing required environment variable(s)` | Set the named variables (`JWT_SECRET`, `MAIL_FROM_ADDRESS`) in `backend/.env` and start with `npm run start:local`. |
+| Log says `Refusing to seed the first Super Admin` | The database has no users and `DEV_SUPERADMIN_PASSWORD` (12+ characters) is not set. Set it, or create the account with `npm run db:init`. |
 | New Society shows Society code "-" | Known bug: codes are generated only at backend start. Restart the backend. |
 | npm warns that sqlite3 install scripts are "not yet covered by allowScripts" | Harmless with the prebuilt binary. If `require('sqlite3')` fails, run `npm rebuild sqlite3`. |
 

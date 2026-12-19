@@ -11,8 +11,11 @@ import {
   AuthAssignment,
   AuthWorkspace,
 } from '../common/decorators/current-user.decorator';
+import { businessAccessBlock } from '../common/helpers/business-lifecycle.helper';
+import { jwtSecret } from '../common/config/required-env';
 
-export const JWT_SECRET = process.env.JWT_SECRET || 'saark-bms-dev-secret-2026';
+// No fallback secret: JWT_SECRET is required (see common/config/required-env.ts).
+
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -26,7 +29,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: JWT_SECRET,
+      secretOrKey: jwtSecret(),
     });
   }
 
@@ -87,6 +90,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       );
     }
 
+    // The business was disabled or removed after sign-in: end the session.
+    const businessBlock = await businessAccessBlock((this.userRepo as any).manager, assignment);
+    if (businessBlock) throw new UnauthorizedException(businessBlock);
+
     if (portal === 'residential') {
       const approvedMembership = await this.membershipRepo.findOne({
         where: {
@@ -133,6 +140,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       username: user.username,
       email: user.email,
       fullName: user.fullName,
+      // Enforced by JwtAuthGuard: only /auth/me and /auth/change-password
+      // are usable while a temporary password is active.
+      mustChangePassword: user.mustChangePassword === true,
       activeAssignment,
       assignments: [activeAssignment],
       workspace,

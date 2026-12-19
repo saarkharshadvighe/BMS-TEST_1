@@ -14,7 +14,7 @@ import { toSafeMembership } from './membership-response';
 import * as crypto from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { ResidentMembership } from './entities/resident-membership.entity';
-import { Society } from '../societies/entities/society.entity';
+import { Society, generateSocietyCode } from '../societies/entities/society.entity';
 import { Tower } from '../towers/entities/tower.entity';
 import { Flat } from '../flats/entities/flat.entity';
 import { User } from '../users/entities/user.entity';
@@ -23,6 +23,8 @@ import { RoleName } from '../common/enums/role.enum';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { RESIDENT_PASSWORD_MIN, assertPasswordPolicy } from '../common/helpers/password-policy';
+import { resolveNetworkBrandName } from '../common/helpers/network.helper';
 
 @Injectable()
 export class ResidentialService implements OnModuleInit {
@@ -46,7 +48,7 @@ export class ResidentialService implements OnModuleInit {
     const societies = await this.socRepo.find({ where: { deletedAt: IsNull() } });
     for (const s of societies) {
       if (!s.societyCode) {
-        s.societyCode = `SOC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+        s.societyCode = generateSocietyCode();
         await this.socRepo.save(s);
       }
     }
@@ -60,9 +62,14 @@ export class ResidentialService implements OnModuleInit {
     if (!code || !code.trim()) {
       throw new BadRequestException('Society code is required');
     }
-    const soc = await this.socRepo.findOne({
-      where: { societyCode: code.trim().toUpperCase(), deletedAt: IsNull(), isEnabled: true },
-    });
+    // Case-insensitive and trimmed: existing societies use several code
+    // formats (SOC-XXXXXX, DEMO-012, ...), stored in any case.
+    const soc = await this.socRepo
+      .createQueryBuilder('s')
+      .where('UPPER(TRIM(s.societyCode)) = :code', { code: code.trim().toUpperCase() })
+      .andWhere('s.deletedAt IS NULL')
+      .andWhere('s.isEnabled = :enabled', { enabled: true })
+      .getOne();
     if (!soc) throw new NotFoundException('Invalid or inactive society code');
 
     const towersCount = await this.towerRepo.count({
@@ -230,6 +237,8 @@ export class ResidentialService implements OnModuleInit {
       ...toSafeMembership(mem),
       societyName: soc?.name ?? '-',
       towerName: tower?.name ?? '-',
+      // The society office number for the resident's "Call society office" button.
+      societyContactNumber: soc?.contactNumber?.trim() || null,
     };
   }
 
@@ -408,5 +417,86 @@ export class ResidentialService implements OnModuleInit {
       updatedValues: { status: saved.status, rejectionReason: saved.rejectionReason },
     });
     return toSafeMembership(saved);
+  }
+
+  /**
+   * Society Head adds a resident directly to a flat of its OWN society: creates
+   * the account with a temporary password (hash only, mustChangePassword=true),
+   * an approved membership and the resident assignment, then emails the login
+   * details. Self-registration with the society code is unchanged.
+   */
+  async addResidentDirect(
+    user: AuthUser,
+    dto: { fullName?: string; email?: string; mobile?: string; flatId?: string; residentType?: string; temporaryPassword?: string },
+  ) {
+    const societyId = user.activeAssignment?.role === RoleName.SOCIETY_ADMIN ? user.activeAssignment.societyId : null;
+    if (!societyId) throw new ForbiddenException('Only the Society Head adds residents directly');
+    const fullName = dto?.fullName?.trim();
+    const email = dto?.email?.trim().toLowerCase();
+    const mobile = dto?.mobile?.trim() ?? '';
+    if (!fullName || !email || !dto?.flatId) throw new BadRequestException('Full name, email and flat are required');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new BadRequestException('Enter a valid email address');
+    if (!/^\d{10}$/.test(mobile)) throw new BadRequestException('Mobile must be 10 digits');
+    assertPasswordPolicy(dto.temporaryPassword, RESIDENT_PASSWORD_MIN);
+    const residentType = ['Owner', 'Tenant', 'Family Member'].includes(dto.residentType ?? '') ? dto.residentType! : 'Owner';
+
+    const flat = await this.flatRepo.findOne({ where: { id: dto.flatId, deletedAt: IsNull() } });
+    const tower = flat ? await this.towerRepo.findOne({ where: { id: flat.towerId, deletedAt: IsNull() } }) : null;
+    if (!flat || !tower || tower.societyId !== societyId) throw new ForbiddenException('This flat is not in your society');
+    const society = await this.socRepo.findOne({ where: { id: societyId, deletedAt: IsNull() } });
+    if (!society) throw new NotFoundException('Society not found');
+    if (await this.userRepo.findOne({ where: { email } })) {
+      throw new ConflictException('An account with this email already exists. Ask the resident to join with the society code instead.');
+    }
+
+    const passwordHash = await bcrypt.hash(dto.temporaryPassword, 10);
+    const created = await this.dataSource.transaction(async (m) => {
+      const resident = await m.save(m.create(User, {
+        fullName, email, username: email, contactNumber: mobile, passwordHash,
+        emailVerified: true, mustChangePassword: true, isEnabled: true,
+        createdBy: user.username, updatedBy: user.username,
+      } as any)) as unknown as User;
+      const membership = await m.save(m.create(ResidentMembership, {
+        userId: resident.id, societyId, towerId: tower.id, flatId: flat.id,
+        floorNumber: flat.floorNumber, flatNumber: flat.flatNumber, residentType,
+        emailVerified: true, status: 'Approved', approvedBy: user.username, approvedAt: new Date(),
+        createdBy: user.username,
+      } as any)) as unknown as ResidentMembership;
+      await m.save(m.create(UserRoleAssignment, {
+        userId: resident.id, role: RoleName.VIEWER, societyId, towerId: tower.id, flatId: flat.id,
+        floorNumber: flat.floorNumber, flatNumber: flat.flatNumber, residentType, isEnabled: true,
+      } as any));
+      await m.update(Flat, { id: flat.id }, { occupancyStatus: 'Occupied' });
+      return { resident, membership };
+    });
+
+    const { brandName, distributorId } = await resolveNetworkBrandName(this.dataSource.manager, { societyId });
+    const mailRes = await this.mail.sendResidentCredentialsEmail({
+      to: email,
+      fullName,
+      societyName: society.name,
+      flatLabel: `${tower.name} · Flat ${flat.flatNumber}`,
+      temporaryPassword: dto.temporaryPassword,
+      brandName: distributorId ? brandName : 'SAARK Living',
+    });
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'ADD_RESIDENT',
+      entityType: 'resident_membership',
+      entityId: created.membership.id,
+      societyId,
+      updatedValues: { residentUserId: created.resident.id, flatId: flat.id, residentType, emailStatus: mailRes.sent ? 'sent' : 'failed' },
+    });
+    return {
+      membershipId: created.membership.id,
+      residentUserId: created.resident.id,
+      fullName,
+      email,
+      flatId: flat.id,
+      flatNumber: flat.flatNumber,
+      towerName: tower.name,
+      emailStatus: mailRes.sent ? 'sent' : 'failed',
+    };
   }
 }

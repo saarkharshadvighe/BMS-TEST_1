@@ -16,6 +16,7 @@ import { OrganisationPublicController } from './organisation-public.controller';
 import { OrganisationOnboardingService } from './organisation-onboarding.service';
 import { Invitation } from '../distributor-applications/entities/invitation.entity';
 import { MailService } from '../mail/mail.service';
+import { BusinessLifecycleModule } from '../business-lifecycle/business-lifecycle.module';
 
 @Module({
   imports: [TypeOrmModule.forFeature([
@@ -30,7 +31,7 @@ import { MailService } from '../mail/mail.service';
     User,
     UserRoleAssignment,
     Invitation,
-  ])],
+  ]), BusinessLifecycleModule],
   controllers: [OrganisationsController, OrganisationPublicController],
   providers: [OrganisationsService, OrganisationOnboardingService, MailService],
   exports: [OrganisationsService],

@@ -1,8 +1,7 @@
+require('./helpers/test-env.cjs');
 require('reflect-metadata');
 
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const dbPath = require('./helpers/isolated-db.cjs').useIsolatedDatabase('creation');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const sqlite3 = require('sqlite3');
@@ -18,7 +17,7 @@ const builderOrganisationId = 'e2e-builder-organisation';
 const parentBuilderId = 'e2e-parent-builder';
 
 let app;
-let dbPath;
+
 let baseUrl;
 let sqlite;
 
@@ -52,9 +51,6 @@ async function getRequest(route) {
 }
 
 before(async () => {
-  dbPath = path.join(os.tmpdir(), `saark-creation-e2e-${process.pid}.sqlite`);
-  fs.copyFileSync(path.join(process.cwd(), 'saark_bms.sqlite'), dbPath);
-  process.env.SQLITE_DB_PATH = dbPath;
   sqlite = new sqlite3.Database(dbPath);
 
   const fixtureNow = new Date().toISOString();
@@ -88,8 +84,7 @@ before(async () => {
 
 after(async () => {
   if (app) await app.close();
-  if (sqlite) sqlite.close();
-  if (dbPath) fs.rmSync(dbPath, { force: true });
+  if (sqlite) await new Promise((resolve, reject) => sqlite.close(e => e ? reject(e) : resolve()));
 });
 
 test('real HTTP creation preserves child relationships and rejects unsafe fallback', async () => {
@@ -108,18 +103,10 @@ test('real HTTP creation preserves child relationships and rejects unsafe fallba
     email: orgInviteEmail,
     mobile: '9999999999',
   });
-  assert.equal(orgInvitation.status, 201);
-  const persistedOrgInvitation = await get('select distributor_id, organisation_id, role, status from invitations where email = ?', [orgInviteEmail]);
-  assert.deepEqual(persistedOrgInvitation, {
-    distributor_id: distributorId,
-    organisation_id: childOrg.payload.id,
-    role: 'organisation_admin',
-    status: 'Pending',
-  });
-  const duplicateOrgInvitation = await request(`/organisations/${childOrg.payload.id}/invite-administrator`, {
-    fullName: 'Child Organisation Admin Duplicate', email: orgInviteEmail, mobile: '9999999998',
-  });
-  assert.equal(duplicateOrgInvitation.status, 409);
+  // Sub-organisations have no login (owner rule, 2026-12-19): no administrator invitation is created.
+  assert.equal(orgInvitation.status, 400);
+  assert.match(orgInvitation.payload.message, /no login/);
+  assert.equal(await get('select id from invitations where email = ?', [orgInviteEmail]), undefined);
   const duplicateOrg = await request('/organisations', {
     name: childOrg.payload.name,
     parentOrganisationId,
@@ -156,15 +143,10 @@ test('real HTTP creation preserves child relationships and rejects unsafe fallba
   const builderInvitation = await request(`/builders/${childBuilder.payload.id}/invite-administrator`, {
     fullName: 'Child Builder Admin', email: builderInviteEmail, mobile: '9999999997',
   });
-  assert.equal(builderInvitation.status, 201);
-  const persistedBuilderInvitation = await get('select distributor_id, organisation_id, builder_id, role, status from invitations where email = ?', [builderInviteEmail]);
-  assert.deepEqual(persistedBuilderInvitation, {
-    distributor_id: distributorId,
-    organisation_id: builderOrganisationId,
-    builder_id: childBuilder.payload.id,
-    role: 'subbuilder_admin',
-    status: 'Pending',
-  });
+  // Sub-builders have no login (owner rule, 2026-12-19): no administrator invitation is created.
+  assert.equal(builderInvitation.status, 400);
+  assert.match(builderInvitation.payload.message, /no login/);
+  assert.equal(await get('select id from invitations where email = ?', [builderInviteEmail]), undefined);
 
   const unclassifiedChildBuilder = await request('/builders', {
     name: `E2E Unclassified Child Builder ${Date.now()}`,

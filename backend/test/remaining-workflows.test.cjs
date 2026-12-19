@@ -1,3 +1,5 @@
+require('./helpers/test-env.cjs'); // in-memory mail transport; never reaches Mailpit
+const fixture = require('./helpers/isolated-db.cjs').useIsolatedDatabase('foundation');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const sqlite3 = require('sqlite3');
@@ -13,8 +15,7 @@ const bcrypt = require('bcryptjs');
 const admin = (role, extra = {}) => ({ userId: 'admin-1', username: 'admin', email: 'admin@test', fullName: 'Admin', activeAssignment: { id: 'a1', role, distributorId: 'dist-1', organisationId: null, builderId: null, societyId: null, towerId: null, flatId: null, ...extra }, assignments: [] , workspace: { portal: 'distributor', assignmentId: 'a1' } });
 
 test('remaining foundation tables and invitation Society scope exist', async (t) => {
-  if (!process.env.REMAINING_FOUNDATION_DB) return t.skip('Run against the isolated proposed-migration copy');
-  const db = new sqlite3.Database(process.env.REMAINING_FOUNDATION_DB, sqlite3.OPEN_READONLY);
+  const db = new sqlite3.Database(fixture, sqlite3.OPEN_READONLY);
   const tables = await new Promise((resolve, reject) => db.all("SELECT name FROM sqlite_master WHERE type='table'", (e, rows) => e ? reject(e) : resolve(rows.map((r) => r.name))));
   for (const table of ['maintenance_tasks', 'maintenance_task_assignments', 'maintenance_task_progress', 'maintenance_task_completions', 'society_head_appointments', 'society_notices', 'equipment_lifecycle_history']) assert.ok(tables.includes(table), table);
   const columns = await new Promise((resolve, reject) => db.all('PRAGMA table_info(invitations)', (e, rows) => e ? reject(e) : resolve(rows.map((r) => r.name))));

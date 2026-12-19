@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { AuditLog } from './entities/audit-log.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { businessScopeSql } from '../common/helpers/network.helper';
 
 @Injectable()
 export class AuditLogsService {
@@ -82,11 +83,16 @@ export class AuditLogsService {
           uid: user.userId,
           complaintType: 'complaint',
         });
-      } else if (user.activeAssignment.role === 'distributor_admin' && distIds.length === 1) {
-        const distributorId = distIds[0];
+      } else if (businessScopeSql(user.activeAssignment)) {
+        // Business administrators: activity anywhere in their own branch (the
+        // Distributor's whole network by real chain), never siblings. A builder
+        // admin's assignment also carries organisationId, which previously
+        // exposed the whole organisation's activity.
+        const scope = businessScopeSql(user.activeAssignment)!;
+        const distributorClause = user.activeAssignment.role === 'distributor_admin' ? 'log.distributorId = :scopeId OR ' : '';
         qb.andWhere(
-          '(log.distributorId = :distributorId OR log.organisationId IN (SELECT o.id FROM organisations o WHERE o.distributor_id = :distributorId AND o.deleted_at IS NULL) OR log.societyId IN (SELECT s.id FROM societies s LEFT JOIN organisations o ON o.id = s.organisation_id WHERE s.deleted_at IS NULL AND (s.distributor_id = :distributorId OR o.distributor_id = :distributorId)))',
-          { distributorId },
+          `(${distributorClause}log.organisationId IN (${scope.organisations}) OR log.societyId IN (${scope.societies}) OR log.entityId IN (${scope.builders}))`,
+          scope.params,
         );
       } else if (socIds.length > 0) {
         qb.andWhere('log.societyId IN (:...socIds)', { socIds });

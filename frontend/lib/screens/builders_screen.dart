@@ -3,9 +3,11 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/builder_shell.dart';
 import '../widgets/business_dashboard_kit.dart';
+import '../widgets/business_onboarding_dialog.dart';
 import '../widgets/business_portfolio_kit.dart';
 import 'builder_form_screen.dart';
-import 'administrator_invitation_screen.dart';
+import '../widgets/business_lifecycle_actions.dart';
+import '../widgets/add_business_page.dart';
 
 class BuildersScreen extends StatefulWidget {
   final String? organisationId;
@@ -68,30 +70,55 @@ class _BuildersScreenState extends State<BuildersScreen> {
     }
   }
 
+  /// Fixed business type when the signed-in admin owns this list: an
+  /// Organisation admin's Builders, or a lead Builder admin's Sub-builders.
+  /// Adding then pushes the full-page Add flow (same as the Quick Actions).
+  String? get _ownListType {
+    final ws = context.read<AuthProvider>().workspace;
+    final role = ws?['role'];
+    if (role == 'organisation_admin' &&
+        widget.parentBuilderId == null &&
+        widget.organisationId != null &&
+        ws?['organisationId']?.toString() == widget.organisationId) {
+      return 'BUILDER';
+    }
+    if (role == 'builder_admin' &&
+        widget.parentBuilderId != null &&
+        ws?['builderId']?.toString() == widget.parentBuilderId) {
+      return 'SUB_BUILDER';
+    }
+    return null;
+  }
+
+  Future<void> _add() async {
+    final type = _ownListType;
+    if (type != null) {
+      final created = await openAddBusinessPage(context, type);
+      if (created && mounted) _load();
+      return;
+    }
+    // Distributor / Super Admin directories (and a parent viewing a child
+    // workspace) keep the directory form with its parent choices.
+    await _openForm();
+  }
+
+  /// Edit, and Add from the Distributor / Super Admin directories.
   Future<void> _openForm([Map<String, dynamic>? existing]) async {
-    final auth = context.read<AuthProvider>();
-    final isOrganisationWorkspace = auth.activePortal == 'organisation';
-    final workspace = auth.workspace;
-    final workspaceOrganisationId = workspace == null
-        ? null
-        : workspace['organisationId']?.toString();
-    final lockedOrgId = widget.organisationId ??
-        (isOrganisationWorkspace
-            ? workspaceOrganisationId
-            : null);
     final leadBuilders = _builders
         .whereType<Map>()
         .where((b) => b['parentBuilderId'] == null)
         .where((b) => _builders.where((child) => child is Map && child['parentBuilderId']?.toString() == b['id']?.toString()).length < 5)
         .toList();
 
-    final saved = await Navigator.of(context).push<bool>(
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    final saved = await navigator.push<Object?>(
       MaterialPageRoute(
         builder: (_) => BuilderFormScreen(
           existing: existing,
           organisations: _organisations,
           leadBuilders: leadBuilders,
-          lockedOrganisationId: lockedOrgId,
+          lockedOrganisationId: widget.organisationId,
           lockedParentBuilderId: widget.parentBuilderId,
           lockedOrganisationName: widget.organisationName,
           lockedParentBuilderName: widget.parentBuilderName,
@@ -99,12 +126,16 @@ class _BuildersScreenState extends State<BuildersScreen> {
         ),
       ),
     );
-    if (saved == true && mounted) {
-      _load();
-    }
+    if (saved == null || saved == false || !mounted) return;
+    if (existing == null) showBusinessCreated(navigator, messenger, saved);
+    _load();
   }
 
-  Widget _field(TextEditingController controller, String label, {bool required = false}) => Padding(padding: const EdgeInsets.only(bottom: 10), child: TextFormField(controller: controller, decoration: InputDecoration(labelText: label), validator: required ? (v) => v == null || v.trim().isEmpty ? 'Required' : null : null));
+  /// Only the Distributor workspace (and Super Admin) invites administrators.
+  bool get _canInviteAdministrators {
+    final auth = context.read<AuthProvider>();
+    return auth.isSuperAdmin || auth.workspace?['role'] == 'distributor_admin';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -153,8 +184,11 @@ class _BuildersScreenState extends State<BuildersScreen> {
                       children: [
                         Text(
                           widget.showSubBuilders
-                              ? 'Sub-builders Directory'
-                              : 'Builders Directory',
+                              ? 'Sub-builders'
+                              : widget.organisationId != null
+                                  ? 'Builders'
+                                  : 'Builders Directory',
+                          key: const ValueKey('directory-title'),
                           style: const TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w700,
@@ -162,17 +196,23 @@ class _BuildersScreenState extends State<BuildersScreen> {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        const Text(
-                          'Manage builders and sub-builders.',
-                          style: TextStyle(
+                        Text(
+                          widget.showSubBuilders
+                              ? '${_builders.length} of 5 sub-builders'
+                              : 'Manage builders and sub-builders.',
+                          key: const ValueKey('directory-count'),
+                          style: const TextStyle(
                               fontSize: 12.5, color: BmsColors.secondaryText),
                         ),
                       ],
                     ),
                   ),
                   if (canCreate)
-                    FilledButton.icon(
-                      onPressed: canCreate && parentHasCapacity ? _openForm : null,
+                    Tooltip(
+                      message: parentHasCapacity ? '' : 'Maximum of 5 direct sub-builders reached',
+                      child: FilledButton.icon(
+                      key: const ValueKey('directory-add'),
+                      onPressed: canCreate && parentHasCapacity ? _add : null,
                       style: FilledButton.styleFrom(
                         backgroundColor: BmsColors.activeTeal,
                         shape: RoundedRectangleBorder(
@@ -183,22 +223,25 @@ class _BuildersScreenState extends State<BuildersScreen> {
                       label: Text(widget.showSubBuilders
                           ? 'Add Sub-builder'
                           : 'Add Builder'),
-                    ),
+                    )),
                 ],
               ),
               const SizedBox(height: 12),
               Row(
                 children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 76,
-                      child: BmsStatCard(
-                        label: 'Builders',
-                        value: '$parentCount',
+                  // A Sub-builders page lists one type: no "Builders: 0" card.
+                  if (!widget.showSubBuilders) ...[
+                    Expanded(
+                      child: SizedBox(
+                        height: 76,
+                        child: BmsStatCard(
+                          label: 'Builders',
+                          value: '$parentCount',
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
+                    const SizedBox(width: 10),
+                  ],
                   Expanded(
                     child: SizedBox(
                       height: 76,
@@ -247,18 +290,18 @@ class _BuildersScreenState extends State<BuildersScreen> {
                       ),
                     ),
                   ),
-                  ChoiceChip(
+                  if (!widget.showSubBuilders) ChoiceChip(
                     label: const Text('All', style: TextStyle(fontSize: 11.5)),
                     selected: _typeFilter == 'all',
                     onSelected: (_) => setState(() => _typeFilter = 'all'),
                   ),
-                  ChoiceChip(
+                  if (!widget.showSubBuilders) ChoiceChip(
                     label: const Text('Builders',
                         style: TextStyle(fontSize: 11.5)),
                     selected: _typeFilter == 'parent',
                     onSelected: (_) => setState(() => _typeFilter = 'parent'),
                   ),
-                  ChoiceChip(
+                  if (!widget.showSubBuilders) ChoiceChip(
                     label: const Text('Sub-builders',
                         style: TextStyle(fontSize: 11.5)),
                     selected: _typeFilter == 'sub',
@@ -317,6 +360,14 @@ class _BuildersScreenState extends State<BuildersScreen> {
                           parentName: b['parentBuilderName']?.toString() ??
                               b['organisationName']?.toString(),
                           isEnabled: b['isEnabled'] == true,
+                          // Only the Distributor (or Super Admin) invites administrators,
+                          // and only lead businesses have a login.
+                          showAdministrator: _canInviteAdministrators && !isSub,
+                          adminStatus: b['adminStatus']?.toString(),
+                          adminName: b['adminName']?.toString(),
+                          adminEmail: b['adminEmail']?.toString(),
+                          inviteeEmail: b['inviteeEmail']?.toString(),
+                          sentAt: b['sentAt']?.toString(),
                           isBuilder: true,
                           isChildEntity: isSub,
                           variant: index,
@@ -338,9 +389,25 @@ class _BuildersScreenState extends State<BuildersScreen> {
                                 isSubBuilder: isSub,
                               ),
                             ),
-                          ),
+                          ).then((_) => _load()),
                           onInvite: () => _invite(b),
+                          onResend: b['latestInvitationId'] != null
+                              ? () => _resend(
+                                    b['latestInvitationId'].toString(),
+                                    b['inviteeEmail']?.toString() ?? '',
+                                  )
+                              : null,
                           onEdit: () => _openForm(b),
+                          onToggleEnabled: canManageBusiness(context.read<AuthProvider>(), BusinessKind.builder, b)
+                              ? () async {
+                                  if (await toggleBusinessEnabled(context, kind: BusinessKind.builder, item: b)) await _load();
+                                }
+                              : null,
+                          onRemove: canManageBusiness(context.read<AuthProvider>(), BusinessKind.builder, b)
+                              ? () async {
+                                  if (await removeBusiness(context, kind: BusinessKind.builder, item: b)) await _load();
+                                }
+                              : null,
                           onOpenChild: (child) => Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) => BuilderShell(
@@ -363,12 +430,37 @@ class _BuildersScreenState extends State<BuildersScreen> {
     );
   }
 
+  Future<void> _resend(String invitationId, String email) async {
+    try {
+      final res = await context
+          .read<AuthProvider>()
+          .api
+          .post('/admin/invitations/$invitationId/resend', {});
+      if (!mounted) return;
+      final sent = (res as Map)['emailSendStatus'] == 'sent';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(sent
+              ? 'Invitation sent to $email.'
+              : ((res['mailError']?.toString()) ?? 'Failed to resend invitation.')),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
+  }
+
   Future<void> _invite(Map<String, dynamic> builder) async {
-    final sent = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => AdministratorInvitationScreen(
-      workspaceName: builder['name']?.toString() ?? 'Builder',
-      roleLabel: builder['parentBuilderId'] != null ? 'Sub-builder Administrator' : 'Builder Administrator',
-      endpoint: '/builders/${builder['id']}/invite-administrator',
-    )));
-    if (sent == true && mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Invitation sent')));
+    await showDialog<bool>(
+      context: context,
+      builder: (_) => BusinessOnboardingDialog(
+        existingOnly: true,
+        initialExistingBusinessId: builder['id']?.toString(),
+      ),
+    );
+    if (mounted) _load(); // reload on any close: the dialog may have created records
   }
 }

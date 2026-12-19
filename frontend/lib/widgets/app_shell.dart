@@ -7,6 +7,7 @@ import 'society_workspace_shell.dart';
 import 'distributor_shell.dart';
 import 'builder_shell.dart';
 import '../screens/residential_dashboard_screen.dart';
+import '../screens/force_password_change_screen.dart';
 import 'organisation_shell.dart';
 
 Widget? buildAuthorizedWorkspaceShell({
@@ -56,6 +57,10 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final branding = context.watch<BrandingProvider>();
+    // A temporary password must be replaced before any workspace loads.
+    if (auth.isAuthenticated && auth.mustChangePassword) {
+      return const ForcePasswordChangeScreen();
+    }
     if (auth.isAuthenticated && !branding.ready) {
       if (!branding.hasError) return const Scaffold(body: Center(child: CircularProgressIndicator()));
       return Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [

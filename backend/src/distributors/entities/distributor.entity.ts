@@ -55,6 +55,9 @@ export class Distributor extends BaseAuditEntity {
   @Column({ name: 'organisations_limit', type: 'integer', default: 10 })
   organisationsLimit: number;
 
+  @Column({ name: 'allow_join_requests', default: true })
+  allowJoinRequests: boolean;
+
   @OneToMany(() => Organisation, (org) => org.distributor)
   organisations: Organisation[];
 }

@@ -2,9 +2,13 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { assertRequiredEnv } from './common/config/required-env';
 
 async function bootstrap() {
+  // Fail fast, before touching the database, if required secrets are missing.
+  assertRequiredEnv();
   const app = await NestFactory.create(AppModule);
+  // TODO(production): Read allowed CORS origins from environment variable.
   app.enableCors();
   app.useGlobalPipes(
     new ValidationPipe({

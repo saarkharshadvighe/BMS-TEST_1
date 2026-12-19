@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/directory_page_kit.dart';
 import '../widgets/society_workspace_shell.dart';
+import '../widgets/add_resident_direct_dialog.dart';
 
 class ResidentsScreen extends StatefulWidget {
   final String? societyId;
@@ -186,6 +187,7 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
     }
     if (!mounted) return;
     final isDistributor = context.read<AuthProvider>().activePortal == 'distributor';
+    final isSocietyHead = context.read<AuthProvider>().activePortal == 'society_head';
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -193,7 +195,9 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
         content: SizedBox(
           width: 460,
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Residents join an existing flat themselves, so their identity and email are verified:'),
+            Text(isSocietyHead
+                ? 'Residents can join their flat themselves (you approve the request), or you can add them directly with a temporary password.'
+                : 'Residents join an existing flat themselves, so their identity and email are verified:'),
             const SizedBox(height: 10),
             const Text('1.  Open "Join a Society" on the sign-in page.\n2.  Enter the Society joining code, then choose tower and flat.\n3.  Verify the email address with the code sent by email.\n4.  The Society Head approves the request.', style: TextStyle(height: 1.5)),
             const SizedBox(height: 14),
@@ -212,6 +216,17 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          if (societyId != null && isSocietyHead)
+            FilledButton.icon(
+              key: const ValueKey('residents-add-direct'),
+              icon: const Icon(Icons.person_add_alt_1, size: 16),
+              label: const Text('Add resident directly'),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                final added = await showAddResidentDirectDialog(context, societyId: societyId, societyName: name ?? 'Society');
+                if (added && mounted) _load();
+              },
+            ),
           if (societyId != null && isDistributor && widget.societyId == null)
             FilledButton(
               onPressed: () async {

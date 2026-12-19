@@ -12,6 +12,18 @@ export class Invitation extends BaseAuditEntity {
   @Column({ nullable: true })
   mobile: string;
 
+  @Column({ nullable: true })
+  designation: string;
+
+  @Column({ name: 'email_send_status', nullable: true })
+  emailSendStatus: string | null;
+
+  @Column({ name: 'last_sent_at', nullable: true })
+  lastSentAt: Date | null;
+
+  @Column({ name: 'is_replacement', type: 'boolean', default: false })
+  isReplacement: boolean;
+
   @Column({ name: 'distributor_id' })
   distributorId: string;
 

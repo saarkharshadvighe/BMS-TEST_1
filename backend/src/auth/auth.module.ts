@@ -7,15 +7,16 @@ import { ResidentMembership } from '../residential/entities/resident-membership.
 import { StaffAssignment } from '../staff/entities/staff-assignment.entity';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
-import { JwtStrategy, JWT_SECRET } from './jwt.strategy';
+import { JwtStrategy } from './jwt.strategy';
+import { jwtSecret } from '../common/config/required-env';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, ResidentMembership, StaffAssignment]),
     PassportModule,
-    JwtModule.register({
-      secret: JWT_SECRET,
-      signOptions: { expiresIn: '24h' },
+    // Read when the module is created, so a missing JWT_SECRET fails clearly.
+    JwtModule.registerAsync({
+      useFactory: () => ({ secret: jwtSecret(), signOptions: { expiresIn: '24h' } }),
     }),
   ],
   controllers: [AuthController],

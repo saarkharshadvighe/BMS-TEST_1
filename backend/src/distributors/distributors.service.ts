@@ -12,6 +12,7 @@ import { Organisation } from '../organisations/entities/organisation.entity';
 import { Society } from '../societies/entities/society.entity';
 import { RoleName } from '../common/enums/role.enum';
 import { AuthUser } from '../common/decorators/current-user.decorator';
+import { resolveNetworkDistributorId } from '../common/helpers/network.helper';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 
@@ -33,6 +34,17 @@ export class DistributorsService {
       logoUrl: dist.logoUrl || null, primaryColor: dist.primaryColor || null };
   }
 
+  /** Distributor of an organisation, or of its parent organisation (sub-organisations). */
+  private async organisationNetwork(organisationId?: string | null): Promise<string | null> {
+    if (!organisationId) return null;
+    const org = await this.orgRepo.findOne({ where: { id: organisationId, deletedAt: IsNull() } });
+    if (!org) return null;
+    if (org.distributorId) return org.distributorId;
+    if (!org.parentOrganisationId) return null;
+    const parent = await this.orgRepo.findOne({ where: { id: org.parentOrganisationId, deletedAt: IsNull() } });
+    return parent?.distributorId ?? null;
+  }
+
   async workspaceBranding(user: AuthUser) {
     if (ScopeHelper.isSuperAdmin(user)) return { distributorId: null, companyName: 'SAARK', bmsDisplayName: 'SAARK BMS', logoUrl: null, primaryColor: null };
     const a = user.activeAssignment;
@@ -42,13 +54,25 @@ export class DistributorsService {
     } else if (a.societyId) {
       const society = await this.societyRepo.findOne({ where: { id: a.societyId, deletedAt: IsNull() } });
       if (!society) throw new NotFoundException('Workspace society not found');
-      const org = await this.orgRepo.findOne({ where: { id: society.organisationId, deletedAt: IsNull() } });
-      if (!org || org.distributorId !== society.distributorId) throw new ForbiddenException('Workspace hierarchy is inconsistent');
-      distributorId = org.distributorId;
+      // Societies sit under an Organisation/Sub-organisation OR a Builder/Sub-builder;
+      // follow the real chain to the Distributor (null → independent → SAARK).
+      distributorId = society.distributorId ?? (await resolveNetworkDistributorId(this.repo.manager, { societyId: society.id }));
+    } else if (a.builderId) {
+      // Builders and Sub-builders: own distributor, else the parent builder's,
+      // else the owning organisation's (or its parent's). Independent → SAARK.
+      const m = this.repo.manager;
+      const builder: any = await m.findOne('Builder', { where: { id: a.builderId, deletedAt: IsNull() } });
+      if (!builder) throw new NotFoundException('Workspace builder not found');
+      const parent: any = !builder.distributorId && builder.parentBuilderId
+        ? await m.findOne('Builder', { where: { id: builder.parentBuilderId, deletedAt: IsNull() } })
+        : null;
+      distributorId = builder.distributorId ?? parent?.distributorId ?? null;
+      const orgId = builder.organisationId ?? parent?.organisationId ?? null;
+      if (!distributorId && orgId) distributorId = await this.organisationNetwork(orgId);
     } else if (a.organisationId) {
       const org = await this.orgRepo.findOne({ where: { id: a.organisationId, deletedAt: IsNull() } });
       if (!org) throw new NotFoundException('Workspace organisation not found');
-      distributorId = org.distributorId;
+      distributorId = org.distributorId ?? (await this.organisationNetwork(org.parentOrganisationId));
     } else {
       throw new ForbiddenException('Workspace branding cannot be resolved');
     }

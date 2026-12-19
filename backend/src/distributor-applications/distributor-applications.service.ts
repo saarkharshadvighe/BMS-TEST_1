@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   GoneException,
   Injectable,
   NotFoundException,
@@ -24,6 +25,7 @@ import { Organisation } from '../organisations/entities/organisation.entity';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { Society } from '../societies/entities/society.entity';
 import { SocietyHeadAppointment } from '../societies/entities/society-head-appointment.entity';
+import { resolveNetworkBrandName } from '../common/helpers/network.helper';
 
 @Injectable()
 export class DistributorApplicationsService {
@@ -123,6 +125,12 @@ export class DistributorApplicationsService {
     if (!invitation) throw new NotFoundException('Invitation not found');
     await this.assertInvitationAccess(user, invitation);
     if (invitation.usedAt || invitation.status === 'Accepted' || invitation.status === 'Revoked') throw new BadRequestException('Only pending invitations can be resent');
+    // Organisation / Builder workspaces do not invite anyone except their own
+    // Staff & Technicians; administrator invitations come from the Distributor.
+    if ([RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN].includes(user.activeAssignment?.role as RoleName)
+      && ![RoleName.STAFF, RoleName.TECHNICIAN].includes(invitation.role as RoleName)) {
+      throw new ForbiddenException('Only the Distributor workspace sends administrator invitations');
+    }
     invitation.status = 'Revoked';
     invitation.revokedAt = new Date();
     invitation.stateChangedAt = invitation.revokedAt;
@@ -131,8 +139,15 @@ export class DistributorApplicationsService {
     const rawToken = crypto.randomBytes(24).toString('hex');
     const next = this.invRepo.create({ tokenHash: this.hashToken(rawToken), email: invitation.email, mobile: invitation.mobile, distributorId: invitation.distributorId, organisationId: invitation.organisationId, builderId: invitation.builderId, societyId: invitation.societyId, companyName: invitation.companyName, role: invitation.role, expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), createdBy: user.username });
     await this.invRepo.save(next);
-    const mailRes = await this.mailService.sendOrganisationInvitationEmail({ to: next.email, fullName: next.companyName, organisationName: next.companyName, workspaceName: next.companyName, role: next.role, token: rawToken });
-    return { id: next.id, email: next.email, role: next.role, status: mailRes.sent ? 'Captured in Test Inbox' : 'Delivery Failed', mailError: mailRes.error };
+    const dist = next.distributorId
+        ? await this.dataSource.getRepository(Distributor).findOne({ where: { id: next.distributorId } })
+        : null;
+    const inviterBrand = dist?.bmsDisplayName || dist?.name || 'SAARK BMS';
+    const mailRes = await this.mailService.sendOrganisationInvitationEmail({ to: next.email, fullName: next.companyName, organisationName: next.companyName, workspaceName: next.companyName, brandName: inviterBrand, role: next.role, token: rawToken });
+    const emailSendStatus = mailRes.sent ? 'sent' : 'failed';
+    const lastSentAt = mailRes.sent ? new Date() : null;
+    await this.invRepo.update(next.id, { emailSendStatus, lastSentAt });
+    return { id: next.id, email: next.email, role: next.role, emailSendStatus, lastSentAt, status: mailRes.sent ? 'Captured in Test Inbox' : 'Delivery Failed', mailError: mailRes.error };
   }
 
   private hashToken(token: string): string {
@@ -452,6 +467,7 @@ export class DistributorApplicationsService {
       if (inv.status !== 'Expired') { inv.status = 'Expired'; inv.expiredAt = inv.expiresAt; inv.stateChangedAt = inv.expiresAt; await this.invRepo.save(inv); }
       throw new BadRequestException('Invitation has expired');
     }
+    const network = await this.invitationNetwork(inv);
     return {
       companyName: inv.companyName,
       email: inv.email,
@@ -460,8 +476,33 @@ export class DistributorApplicationsService {
       distributorId: inv.distributorId,
       organisationId: inv.role === RoleName.ORGANISATION_ADMIN ? inv.organisationId ?? inv.distributorId : undefined,
       builderId: inv.builderId ?? undefined,
-      societyId: inv.societyId ?? undefined,
+      societyId: (inv.role === RoleName.SOCIETY_ADMIN ? inv.societyId ?? inv.distributorId : inv.societyId) ?? undefined,
+      // Lets the activation page send network businesses to the Distributor
+      // portal and independent ones to the Organisation/Builder portal, and
+      // show the network's brand (the Distributor's, or SAARK BMS).
+      inDistributorNetwork: !!network.distributorId,
+      brandName: network.brandName,
     };
+  }
+
+  /** Distributor network and brand of the invited workspace, resolved through its real parent chain. */
+  private async invitationNetwork(inv: Invitation): Promise<{ distributorId: string | null; brandName: string }> {
+    const m = this.dataSource.manager;
+    const role = inv.role as RoleName;
+    // Society Head invitations historically store the target society in distributorId.
+    const start = role === RoleName.SOCIETY_ADMIN
+      ? { societyId: inv.societyId ?? inv.distributorId }
+      : role === RoleName.STAFF || role === RoleName.TECHNICIAN
+        ? { societyId: inv.societyId, builderId: inv.builderId, organisationId: inv.organisationId }
+        : role === RoleName.ORGANISATION_ADMIN
+          ? { organisationId: inv.organisationId ?? inv.distributorId }
+          : role === RoleName.BUILDER_ADMIN || role === RoleName.SUBBUILDER_ADMIN
+            ? { builderId: inv.builderId, organisationId: inv.organisationId }
+            : {};
+    const resolved = await resolveNetworkBrandName(m, start);
+    if (resolved.distributorId || !inv.distributorId || role === RoleName.SOCIETY_ADMIN) return resolved;
+    // Otherwise distributorId names the Distributor itself (if such a Distributor exists).
+    return resolveNetworkBrandName(m, { distributorId: (await m.findOne(Distributor, { where: { id: inv.distributorId } }))?.id ?? null });
   }
 
   async activateInvitation(token: string, password: string, authUser?: AuthUser | null) {
@@ -590,6 +631,32 @@ export class DistributorApplicationsService {
       if (isSocAdmin) {
         await manager.save(manager.create(SocietyHeadAppointment, { societyId: targetSocietyId, userId: user.id, invitationId: inv.id, status: 'Active', appointedByUserId: issuer.id }));
       }
+      if (inv.isReplacement && isOrgAdmin && targetOrganisationId) {
+        await manager
+          .getRepository(UserRoleAssignment)
+          .createQueryBuilder()
+          .update(UserRoleAssignment)
+          .set({ isEnabled: false })
+          .where('organisation_id = :orgId AND role = :role AND user_id != :userId AND is_enabled = true AND deleted_at IS NULL', {
+            orgId: targetOrganisationId,
+            role: inv.role,
+            userId: user.id,
+          })
+          .execute();
+      }
+      if (inv.isReplacement && isBuilderAdmin && inv.builderId) {
+        await manager
+          .getRepository(UserRoleAssignment)
+          .createQueryBuilder()
+          .update(UserRoleAssignment)
+          .set({ isEnabled: false })
+          .where('builder_id = :builderId AND role = :role AND user_id != :userId AND is_enabled = true AND deleted_at IS NULL', {
+            builderId: inv.builderId,
+            role: inv.role,
+            userId: user.id,
+          })
+          .execute();
+      }
       inv.usedAt = new Date();
       inv.status = 'Accepted';
       inv.acceptedAt = inv.usedAt;
@@ -618,4 +685,5 @@ export class DistributorApplicationsService {
       };
     });
   }
+
 }

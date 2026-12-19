@@ -50,22 +50,33 @@ class ApiClient {
     return _handleResponse(res);
   }
 
-  Future<dynamic> delete(String path) async {
+  Future<dynamic> delete(String path, [Map<String, dynamic>? body]) async {
     final res = await http.delete(
       Uri.parse('${AppConstants.apiBaseUrl}$path'),
       headers: _headers,
+      body: body == null ? null : jsonEncode(body),
     );
     return _handleResponse(res);
   }
 
   dynamic _handleResponse(http.Response res) {
-    final decoded = res.body.isNotEmpty ? jsonDecode(res.body) : null;
+    dynamic decoded;
+    try {
+      decoded = res.body.isNotEmpty ? jsonDecode(res.body) : null;
+    } on FormatException {
+      if (res.statusCode >= 200 && res.statusCode < 300) rethrow;
+      decoded = null;
+    }
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return decoded;
     }
-    final msg = (decoded is Map && decoded['message'] != null)
-        ? decoded['message'].toString()
-        : 'Request failed (${res.statusCode})';
+    final raw = decoded is Map ? decoded['message'] : null;
+    // Validation errors arrive as a list of messages.
+    final msg = raw is List && raw.isNotEmpty
+        ? raw.join('. ')
+        : (raw != null && raw.toString().isNotEmpty
+            ? raw.toString()
+            : 'Request failed (${res.statusCode})');
     throw ApiException(res.statusCode, msg, decoded);
   }
 }

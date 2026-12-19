@@ -1,25 +1,29 @@
 import 'reflect-metadata';
+import { existsSync } from 'fs';
 import { DataSource } from 'typeorm';
-import { BuilderSocietyFoundation1710000000000 } from '../src/database/migrations/1710000000000-BuilderSocietyFoundation';
-import { InvitationBuilderScope1710000001000 } from '../src/database/migrations/1710000001000-InvitationBuilderScope';
-import { InvitationState1710000002000 } from '../src/database/migrations/1710000002000-InvitationState';
-import { StaffAndProjectHandoverFoundation1710000003000 } from '../src/database/migrations/1710000003000-StaffAndProjectHandoverFoundation';
-import { OperationsAndInvitationScopeFoundation1710000004000 } from '../src/database/migrations/1710000004000-OperationsAndInvitationScopeFoundation';
-
-const database = process.env.SQLITE_DB_PATH || 'saark_bms.sqlite';
-const dataSource = new DataSource({ type: 'sqlite', database, migrations: [BuilderSocietyFoundation1710000000000, InvitationBuilderScope1710000001000, InvitationState1710000002000, StaffAndProjectHandoverFoundation1710000003000, OperationsAndInvitationScopeFoundation1710000004000], synchronize: false });
+import { history, migrate, migrations } from '../src/database/migration-registry';
 
 async function main() {
-  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_PRODUCTION_MIGRATION !== 'true') throw new Error('Migration refuses production without explicit ALLOW_PRODUCTION_MIGRATION=true');
-  await dataSource.initialize();
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_PRODUCTION_MIGRATION !== 'true') {
+    throw new Error('Migration refuses production without explicit ALLOW_PRODUCTION_MIGRATION=true');
+  }
+  const database = process.env.SQLITE_DB_PATH || 'saark_bms.sqlite';
+  if (!existsSync(database)) throw new Error('Database absent. Use db:init for a new dev database.');
+  const ds = await new DataSource({ type: 'sqlite', database, migrations, synchronize: false }).initialize();
   try {
-    if (process.argv.includes('--revert')) {
-      await dataSource.undoLastMigration({ transaction: 'all' });
-      console.log('Reverted the last migration.');
+    if (process.argv.includes('--show')) {
+      console.log('Pending migrations:', await history(ds.createQueryRunner()));
+    } else if (process.argv.includes('--revert')) {
+      await history(ds.createQueryRunner());
+      const [last] = await ds.query('SELECT timestamp FROM migrations ORDER BY id DESC LIMIT 1');
+      const [newest] = await ds.query('SELECT MAX(timestamp) AS timestamp FROM migrations');
+      if (!last || last.timestamp !== newest.timestamp) {
+        throw new Error('Unsafe revert order. Restore a verified backup instead.');
+      }
+      await ds.undoLastMigration({ transaction: 'all' });
     } else {
-      const migrations = await dataSource.runMigrations({ transaction: 'all' });
-      console.log(`Applied ${migrations.length} migration(s).`);
+      console.log('Schema verified. Migrations applied:', (await migrate(ds)).length);
     }
-  } finally { await dataSource.destroy(); }
+  } finally { await ds.destroy(); }
 }
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+main().catch(error => { console.error(error.message.split(' -- PARAMETERS:')[0]); process.exitCode = 1; });

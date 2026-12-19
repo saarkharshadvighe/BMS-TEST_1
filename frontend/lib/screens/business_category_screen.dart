@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'builder_portal_screen.dart';
 import 'distributor_portal_screen.dart';
 import 'organisation_portal_screen.dart';
 
@@ -79,7 +80,7 @@ class BusinessCategoryScreen extends StatelessWidget {
                         onTap: () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) => const DistributorPortalScreen(forBuilder: true),
+                              builder: (_) => const BuilderPortalScreen(),
                             ),
                           );
                         },

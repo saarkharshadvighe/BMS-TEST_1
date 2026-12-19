@@ -4,6 +4,7 @@ import '../providers/auth_provider.dart';
 import '../widgets/directory_page_kit.dart';
 import '../widgets/society_workspace_shell.dart';
 import 'society_form_screen.dart';
+import '../widgets/appoint_society_head_dialog.dart';
 
 class SocietiesScreen extends StatefulWidget {
   final String? builderId;
@@ -441,6 +442,7 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Close'),
           ),
+          if (SocietyPermissions(context.read<AuthProvider>().workspace?['role']?.toString() ?? '').appointHead)
           FilledButton.icon(
             style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFF0D9488)),
@@ -473,7 +475,7 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
     final String? label;
     VoidCallback? onPressed;
     if (active) {
-      label = !perms.replaceOrRevokeHead || isSelf ? null : replacementLive ? 'Replacement Pending' : 'Replace Head';
+      label = !perms.appointHead || isSelf ? null : replacementLive ? 'Replacement Pending' : 'Replace Head';
       if (!replacementLive) onPressed = () => _openAppointHeadDialog(s, replace: true);
     } else if (invitePending) {
       label = perms.appointHead || perms.manageInvitations ? 'Invitation Pending' : null; // duplicate appointment blocked
@@ -495,6 +497,12 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
         DpIconAction(tooltip: replacement != null && active ? 'Resend replacement invitation' : 'Resend Society Head invitation', icon: Icons.mail_outline, onPressed: () => _resendHeadInvitation(inviteId)),
         DpIconAction(tooltip: replacement != null && active ? 'Revoke replacement invitation' : 'Revoke Society Head invitation', icon: Icons.highlight_off, onPressed: () => _confirmThen('Revoke invitation', 'Revoke this pending Society Head invitation? Its activation link will stop working.', () => _revokeHeadInvitation(inviteId))),
       ],
+      if (active && perms.appointHead && !isSelf)
+        DpIconAction(
+          tooltip: 'Reset Society Head password',
+          icon: Icons.lock_reset,
+          onPressed: () => _resetHeadPassword(s, head),
+        ),
       if (active && perms.replaceOrRevokeHead && !isSelf)
         DpIconAction(
           tooltip: 'Revoke Society Head',
@@ -555,102 +563,25 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
     catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not revoke invitation: $e'))); }
   }
 
-  void _openAppointHeadDialog(Map<String, dynamic> s, {bool replace = false}) {
-    final nameCtrl = TextEditingController();
-    final emailCtrl = TextEditingController();
-    final mobileCtrl = TextEditingController();
-    bool sending = false;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(replace ? 'Replace Society Head' : 'Appoint Society Head'),
-          content: SizedBox(
-            width: 440,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Assigned Society: ${s['name']}',
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                const Text('Assigned Role: Society Head',
-                    style: TextStyle(color: Color(0xFF0D9488))),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Full Name *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: emailCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Personal Login Email *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: mobileCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Mobile Number',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF0D9488)),
-              onPressed: sending
-                  ? null
-                  : () async {
-                      setDlg(() => sending = true);
-                      try {
-                        final res = await context
-                            .read<AuthProvider>()
-                            .api
-                            .post('/societies/${s['id']}/${replace ? 'replace-head' : 'appoint-head'}', {
-                          'fullName': nameCtrl.text.trim(),
-                          'email': emailCtrl.text.trim(),
-                          'mobile': mobileCtrl.text.trim(),
-                        });
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (mounted) await _load(); // refresh Head status for the directory row
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Invitation sent (${(res as Map)['invitationStatus']}). Check Mailpit at http://127.0.0.1:8025',
-                              ),
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        setDlg(() => sending = false);
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(
-                                content: Text('Failed: $e'),
-                                backgroundColor: Colors.red),
-                          );
-                        }
-                      }
-                    },
-              child: Text(sending ? 'Sending...' : 'Send Invitation'),
-            ),
-          ],
-        ),
-      ),
+  /// Credentials-based appointment (name, email, mobile, temporary password).
+  /// The temporary password is shown once after a successful appointment.
+  Future<void> _openAppointHeadDialog(Map<String, dynamic> s, {bool replace = false}) async {
+    final done = await showAppointSocietyHeadDialog(
+      context,
+      societyId: s['id'].toString(),
+      societyName: s['name']?.toString() ?? 'Society',
+      replace: replace,
     );
+    if (done && mounted) await _load(); // refresh Head status for the directory row
+  }
+
+  Future<void> _resetHeadPassword(Map<String, dynamic> s, Map<String, dynamic>? head) async {
+    final done = await resetSocietyHeadPassword(
+      context,
+      societyId: s['id'].toString(),
+      societyName: s['name']?.toString() ?? 'Society',
+      headName: head?['fullName']?.toString(),
+    );
+    if (done && mounted) await _load();
   }
 }

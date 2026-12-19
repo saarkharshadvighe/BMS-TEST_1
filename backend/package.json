@@ -16,6 +16,8 @@
     "seed:demo:cleanup": "node -r ts-node/register scripts/seed-demo-data.ts --cleanup --confirm-demo-cleanup",
     "migration:foundation": "node -r ts-node/register scripts/migrate.ts",
     "migration:foundation:revert": "node -r ts-node/register scripts/migrate.ts --revert",
+    "migration:show": "node -r ts-node/register scripts/migrate.ts --show",
+    "migration:run": "node -r ts-node/register scripts/migrate.ts",
     "test": "node --test test/*.test.cjs",
     "preview:local": "npm run build && cd ../frontend && flutter build web --output=build/preview --dart-define=API_BASE_URL=http://localhost:3001 --no-pub --no-web-resources-cdn && cd ../backend && node scripts/preview-local.cjs"
   },

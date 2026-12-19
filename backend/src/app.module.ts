@@ -46,6 +46,9 @@ import { HierarchyModule } from './hierarchy/hierarchy.module';
 import { AuditLogsModule } from './audit-logs/audit-logs.module';
 import { CommunicationModule } from './communication/communication.module';
 import { DistributorApplicationsModule } from './distributor-applications/distributor-applications.module';
+import { BusinessOnboardingModule } from './business-onboarding/business-onboarding.module';
+import { JoinRequest } from './business-onboarding/entities/join-request.entity';
+import { EmailVerificationCode } from './business-onboarding/entities/email-verification-code.entity';
 import { BuildersModule } from './builders/builders.module';
 import { ProjectsModule } from './projects/projects.module';
 import { ComplaintsModule } from './complaints/complaints.module';
@@ -58,6 +61,8 @@ import { SeedService } from './database/seed.service';
       type: 'sqlite',
       database: process.env.SQLITE_DB_PATH || 'saark_bms.sqlite',
       entities: [
+        JoinRequest,
+        EmailVerificationCode,
         Distributor,
         Organisation,
         Society,
@@ -113,6 +118,7 @@ import { SeedService } from './database/seed.service';
     HierarchyModule,
     CommunicationModule,
     DistributorApplicationsModule,
+    BusinessOnboardingModule,
     BuildersModule,
     ProjectsModule,
     ComplaintsModule,

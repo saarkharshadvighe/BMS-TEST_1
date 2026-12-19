@@ -16,6 +16,12 @@ export class HierarchyController {
     return this.service.getTree(user);
   }
 
+  /** Network tree with counts, rooted at the signed-in business (Distributor / Organisation / Builder). */
+  @Get('network')
+  getNetwork(@CurrentUser() user: AuthUser) {
+    return this.service.getNetwork(user);
+  }
+
   @Get('stats')
   getStats(@CurrentUser() user: AuthUser) {
     return this.service.getStats(user);

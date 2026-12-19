@@ -41,7 +41,9 @@ class DpPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
+    // Material (not a bare ColoredBox) so text fields and ink work even when
+    // a page is opened as its own route outside a Scaffold.
+    return Material(
       color: DpColors.pageBg,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(28, 26, 28, 32),

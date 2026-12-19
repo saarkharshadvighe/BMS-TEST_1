@@ -176,7 +176,9 @@ Future<void> showAddUserWithScopeDialog(
         FilledButton(
           onPressed: () {
             Navigator.pop(ctx);
-            Navigator.of(context).push(MaterialPageRoute(builder: (_) => const InvitationsScreen()));
+            Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => Scaffold(appBar: AppBar(title: const Text('Invitations')), body: const InvitationsScreen()),
+            ));
           },
           child: const Text('Open Invitations'),
         ),

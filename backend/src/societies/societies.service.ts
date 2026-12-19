@@ -6,24 +6,27 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, MoreThan, Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 import { Society } from './entities/society.entity';
 import { Organisation } from '../organisations/entities/organisation.entity';
 import { Tower } from '../towers/entities/tower.entity';
 import { Device } from '../devices/entities/device.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
+import { resolveNetworkBrandName } from '../common/helpers/network.helper';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { Invitation } from '../distributor-applications/entities/invitation.entity';
 import { MailService } from '../mail/mail.service';
 import { RoleName } from '../common/enums/role.enum';
 import { Builder } from '../builders/entities/builder.entity';
-import * as crypto from 'crypto';
 import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
 import { ResidentMembership } from '../residential/entities/resident-membership.entity';
 import { Flat } from '../flats/entities/flat.entity';
 import { User } from '../users/entities/user.entity';
 import { SocietyHeadAppointment } from './entities/society-head-appointment.entity';
+import { assertInBranch, assignmentCoversChain, businessScopeSql, resolveBranchChain } from '../common/helpers/network.helper';
+import { ADMIN_PASSWORD_MIN, assertPasswordPolicy, generateTemporaryPassword } from '../common/helpers/password-policy';
+import * as bcrypt from 'bcryptjs';
 
 @Injectable()
 export class SocietiesService {
@@ -72,32 +75,13 @@ export class SocietiesService {
     }
 
     if (!ScopeHelper.isSuperAdmin(user)) {
-      const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
-      const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
-      const builderIds = user.assignments.map((a) => a.builderId).filter(Boolean);
+      const scope = businessScopeSql(user.activeAssignment);
       if (socIds.length > 0) {
         qb.andWhere('s.id IN (:...socIds)', { socIds });
-      } else if (builderIds.length > 0) {
-        if (user.activeAssignment.role === RoleName.BUILDER_ADMIN) {
-          qb.andWhere('(s.builderId IN (:...builderIds) OR s.builderId IN (SELECT id FROM builders WHERE parent_builder_id IN (:...builderIds) AND deleted_at IS NULL))', { builderIds });
-        } else {
-          qb.andWhere('s.builderId IN (:...builderIds)', { builderIds });
-        }
-      } else if (orgIds.length > 0) {
-        const activeOrg = await this.orgRepo.findOne({
-          where: { id: orgIds[0], deletedAt: IsNull() },
-        });
-        if (activeOrg?.parentOrganisationId) {
-          qb.andWhere('s.organisationId IN (:...orgIds)', { orgIds });
-        } else {
-          qb.andWhere(
-            '(s.organisationId IN (:...orgIds) OR s.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id IN (:...orgIds) AND deleted_at IS NULL))',
-            { orgIds },
-          );
-        }
-      } else if (distIds.length > 0) {
-        qb.andWhere('s.distributorId IN (:...distIds)', { distIds });
+      } else if (scope) {
+        // Own business and everything below it (Distributor: whole network by real chain).
+        qb.andWhere(`s.id IN (${scope.societies})`, scope.params);
       } else {
         return [];
       }
@@ -150,19 +134,7 @@ export class SocietiesService {
   async findOne(user: AuthUser, id: string) {
     const soc = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!soc) throw new NotFoundException('Society not found');
-    const socOrg = soc.organisationId ? await this.orgRepo.findOne({
-      where: { id: soc.organisationId, deletedAt: IsNull() },
-    }) : null;
-    const socBuilder = soc.builderId ? await this.builderRepo.findOne({ where: { id: soc.builderId, deletedAt: IsNull() } }) : null;
-    if (user.activeAssignment?.role === RoleName.SOCIETY_ADMIN) {
-      ScopeHelper.assertSocietyAccess(user, soc.id);
-    } else if (socBuilder) {
-      ScopeHelper.assertBuilderAccess(user, socBuilder.id, socBuilder.distributorId, socBuilder.organisationId, socBuilder.parentBuilderId);
-    } else if (soc.organisationId) {
-      ScopeHelper.assertOrganisationNetworkAccess(user, soc.organisationId, socOrg?.parentOrganisationId, soc.distributorId);
-    } else {
-      ScopeHelper.assertSocietyAccess(user, soc.id, undefined, soc.distributorId);
-    }
+    await this.assertSocietyBranch(user, soc);
     const towersCount = await this.towerRepo.count({
       where: { societyId: soc.id, deletedAt: IsNull() },
     });
@@ -180,7 +152,9 @@ export class SocietiesService {
     if (dto.builderId) {
       const builder = await this.builderRepo.findOne({ where: { id: dto.builderId, deletedAt: IsNull() } });
       if (!builder) throw new NotFoundException('Parent builder not found');
-      ScopeHelper.assertBuilderAccess(user, builder.id, builder.distributorId, builder.organisationId, builder.parentBuilderId);
+      // The parent may be the caller's own builder or any sub-business in its branch.
+      await this.assertParentInBranch(user, { builderId: builder.id }, () =>
+        ScopeHelper.assertBuilderAccess(user, builder.id, builder.distributorId, builder.organisationId, builder.parentBuilderId));
       const dup = await this.repo.findOne({ where: { builderId: builder.id, name: dto.name, deletedAt: IsNull() } });
       if (dup) throw new ConflictException(`Society "${dto.name}" already exists for this builder`);
       const saved = await this.repo.save(this.repo.create({ ...dto, organisationId: null, builderId: builder.id, distributorId: builder.distributorId, createdBy: user.username, updatedBy: user.username }));
@@ -197,12 +171,8 @@ export class SocietiesService {
       throw new ForbiddenException('Society distributor must match its parent organisation');
     }
 
-    ScopeHelper.assertOrganisationNetworkAccess(
-      user,
-      org.id,
-      org.parentOrganisationId,
-      org.distributorId,
-    );
+    await this.assertParentInBranch(user, { organisationId: org.id }, () =>
+      ScopeHelper.assertOrganisationNetworkAccess(user, org.id, org.parentOrganisationId, org.distributorId));
 
     const dup = await this.repo.findOne({
       where: { organisationId: org.id, name: dto.name, deletedAt: IsNull() },
@@ -237,12 +207,7 @@ export class SocietiesService {
   async update(user: AuthUser, id: string, dto: Partial<Society>) {
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('Society not found');
-    const existingOrg = existing.organisationId ? await this.orgRepo.findOne({
-      where: { id: existing.organisationId, deletedAt: IsNull() },
-    }) : null;
-    const existingBuilder = existing.builderId ? await this.builderRepo.findOne({ where: { id: existing.builderId, deletedAt: IsNull() } }) : null;
-    if (existingBuilder) ScopeHelper.assertBuilderAccess(user, existingBuilder.id, existingBuilder.distributorId, existingBuilder.organisationId, existingBuilder.parentBuilderId);
-    else if (existing.organisationId) ScopeHelper.assertOrganisationNetworkAccess(user, existing.organisationId, existingOrg?.parentOrganisationId, existing.distributorId);
+    await this.assertSocietyBranch(user, existing);
 
     const parentChanged =
       (dto.organisationId !== undefined && dto.organisationId !== existing.organisationId) ||
@@ -290,98 +255,228 @@ export class SocietiesService {
     return saved;
   }
 
+  /**
+   * Society access for reads and edits: the caller's own branch (Distributor
+   * network, Organisation incl. sub-organisations, their builders and
+   * sub-builders, Builder incl. sub-builders) or the Society Head's own society.
+   */
+  private async assertSocietyBranch(user: AuthUser, soc: Society) {
+    try {
+      // Direct parent rules (unchanged).
+      if (user.activeAssignment?.role === RoleName.SOCIETY_ADMIN) ScopeHelper.assertSocietyAccess(user, soc.id);
+      else if (soc.builderId) {
+        const b = await this.builderRepo.findOne({ where: { id: soc.builderId, deletedAt: IsNull() } });
+        ScopeHelper.assertBuilderAccess(user, soc.builderId, b?.distributorId ?? soc.distributorId, b?.organisationId, b?.parentBuilderId);
+      } else if (soc.organisationId) {
+        const o = await this.orgRepo.findOne({ where: { id: soc.organisationId, deletedAt: IsNull() } });
+        ScopeHelper.assertOrganisationNetworkAccess(user, soc.organisationId, o?.parentOrganisationId, soc.distributorId);
+      } else {
+        ScopeHelper.assertSocietyAccess(user, soc.id, undefined, soc.distributorId);
+      }
+    } catch (denied) {
+      // Deeper branch: e.g. an Organisation admin and a society under a builder
+      // of its sub-organisation, or under a sub-builder. Real stored chain only.
+      const manager = (this.repo as any).manager;
+      if (!manager) throw denied;
+      const chain = await resolveBranchChain(manager, { societyId: soc.id });
+      if (!assignmentCoversChain(user.activeAssignment, chain)) throw denied;
+    }
+  }
+
+  /**
+   * "Belongs to" for a new society: the caller itself or any of its subs.
+   * Direct-parent rule first (unchanged), then the real stored branch chain.
+   */
+  private async assertParentInBranch(user: AuthUser, target: { organisationId?: string; builderId?: string }, direct: () => void) {
+    try {
+      direct();
+    } catch (denied) {
+      const manager = (this.repo as any).manager;
+      if (!manager) throw denied;
+      const chain = await resolveBranchChain(manager, target);
+      if (!assignmentCoversChain(user.activeAssignment, chain)) throw denied;
+    }
+  }
+
+  /**
+   * Only Organisation admins (societies of itself, its sub-organisations, its
+   * builders and their sub-builders), Builder admins (itself and its
+   * sub-builders) and Super Admin appoint Society Heads.
+   */
+  private async assertCanAppointHead(user: AuthUser, soc: Society) {
+    const role = user.activeAssignment?.role;
+    if (![RoleName.SUPER_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN].includes(role as RoleName)) {
+      throw new ForbiddenException('Society Heads are appointed by the builder or organisation');
+    }
+    await assertInBranch(this.repo.manager, user, { societyId: soc.id }, 'This society is outside your branch');
+  }
+
+  /**
+   * Appoints a Society Head with credentials (no invitation link): creates the
+   * user with the given temporary password (hash only), a society_admin
+   * assignment for THIS society only and mustChangePassword=true, then emails
+   * the login email, temporary password, society name/code and login URL.
+   * One active Head per society: an existing Head is only replaced when
+   * `replace` is confirmed. The password is never logged or returned.
+   */
   async appointHead(
     user: AuthUser,
     societyId: string,
-    dto: { fullName: string; email: string; mobile?: string },
-    allowReplacement = false,
+    dto: { fullName?: string; email?: string; mobile?: string; temporaryPassword?: string; replace?: boolean },
   ) {
-    if (!dto.fullName || !dto.email) {
-      throw new BadRequestException('Full name and email are required');
-    }
-    const soc = await this.repo.findOne({
-      where: { id: societyId, deletedAt: IsNull() },
-    });
+    const fullName = dto?.fullName?.trim();
+    const email = dto?.email?.trim().toLowerCase();
+    const mobile = dto?.mobile?.trim() ?? '';
+    if (!fullName || !email) throw new BadRequestException('Full name and email are required');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new BadRequestException('Enter a valid email address');
+    if (mobile && !/^\d{10}$/.test(mobile)) throw new BadRequestException('Mobile must be 10 digits');
+    assertPasswordPolicy(dto.temporaryPassword, ADMIN_PASSWORD_MIN);
+    const soc = await this.repo.findOne({ where: { id: societyId, deletedAt: IsNull() } });
     if (!soc) throw new NotFoundException('Society not found');
-    const activeHead = await this.assignmentRepo.findOne({
-      where: { societyId, role: RoleName.SOCIETY_ADMIN, deletedAt: IsNull() },
-    });
-    if (activeHead && !allowReplacement) throw new ConflictException('This Society already has an active Society Head');
-    const pendingInvitation = await this.invRepo.findOne({
-      where: { distributorId: societyId, role: RoleName.SOCIETY_ADMIN, status: 'Pending', usedAt: IsNull(), expiresAt: MoreThan(new Date()) },
-      order: { createdAt: 'DESC' },
-    });
-    if (pendingInvitation) throw new ConflictException('A Society Head invitation is already pending');
-    const socOrg = soc.organisationId ? await this.orgRepo.findOne({
-      where: { id: soc.organisationId, deletedAt: IsNull() },
-    }) : null;
-    const socBuilder = soc.builderId ? await this.builderRepo.findOne({ where: { id: soc.builderId, deletedAt: IsNull() } }) : null;
-    if (socBuilder) ScopeHelper.assertBuilderAccess(user, socBuilder.id, socBuilder.distributorId, socBuilder.organisationId, socBuilder.parentBuilderId);
-    else if (soc.organisationId) ScopeHelper.assertOrganisationNetworkAccess(user, soc.organisationId, socOrg?.parentOrganisationId, soc.distributorId);
+    await this.assertCanAppointHead(user, soc);
 
-    const rawToken = crypto.randomBytes(24).toString('hex');
-    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const activeHeads = await this.assignmentRepo.find({
+      where: { societyId, role: RoleName.SOCIETY_ADMIN, isEnabled: true, deletedAt: IsNull() },
+    });
+    if (activeHeads.length && dto.replace !== true) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: 'HEAD_EXISTS',
+        message: 'This society already has an active Society Head. Confirm to replace them.',
+      });
+    }
+    if (await this.userRepo.findOne({ where: { email } })) {
+      throw new ConflictException('An account with this email already exists. Use a different email for the Society Head.');
+    }
 
-    const invitation = await this.invRepo.save(
-      this.invRepo.create({
-        tokenHash,
-        email: dto.email.trim().toLowerCase(),
-        mobile: dto.mobile?.trim() ?? '',
-        distributorId: soc.id, // stores target societyId for SOCIETY_ADMIN
-        societyId: soc.id,
-        companyName: dto.fullName.trim(),
-        role: RoleName.SOCIETY_ADMIN,
-        expiresAt,
+    const passwordHash = await bcrypt.hash(dto.temporaryPassword, 10);
+    const head = await this.repo.manager.transaction(async (m) => {
+      const now = new Date();
+      for (const old of activeHeads) {
+        old.isEnabled = false;
+        old.deletedAt = now;
+        old.updatedBy = user.username;
+        await m.save(old);
+      }
+      if (activeHeads.length) {
+        await m.update(SocietyHeadAppointment, { societyId, status: 'Active' }, { status: 'Replaced', revokedByUserId: user.userId, revokedAt: now });
+      }
+      // Old invitation links for this society can no longer create a second Head.
+      await m.update(
+        Invitation,
+        { societyId, role: RoleName.SOCIETY_ADMIN, status: 'Pending', usedAt: IsNull() },
+        { status: 'Revoked', revokedAt: now, stateChangedAt: now, revokedByUserId: user.userId },
+      );
+      const created = await m.save(m.create(User, {
+        fullName,
+        email,
+        username: email,
+        contactNumber: mobile || null,
+        passwordHash,
+        emailVerified: true,
+        mustChangePassword: true,
+        isEnabled: true,
         createdBy: user.username,
-      }),
-    );
-
-
-    const mailRes = await this.mailService.sendSocietyHeadInvitationEmail({
-      to: dto.email.trim().toLowerCase(),
-      fullName: dto.fullName.trim(),
-      societyName: soc.name,
-      societyCode: soc.societyCode || '-',
-      token: rawToken,
+        updatedBy: user.username,
+      } as any));
+      await m.save(m.create(UserRoleAssignment, {
+        userId: (created as any).id,
+        role: RoleName.SOCIETY_ADMIN,
+        societyId: soc.id,
+        distributorId: soc.distributorId,
+        organisationId: soc.organisationId,
+        builderId: soc.builderId,
+        isEnabled: true,
+        createdBy: user.username,
+      } as any));
+      await m.save(m.create(SocietyHeadAppointment, { societyId: soc.id, userId: (created as any).id, invitationId: null, status: 'Active', appointedByUserId: user.userId }));
+      return created as unknown as User;
     });
 
+    const mailRes = await this.sendHeadCredentials(soc, head, dto.temporaryPassword, false);
     await this.auditLogsService.log({
       userId: user.userId,
       userName: user.username,
-      actionType: 'APPOINT_SOCIETY_HEAD',
+      actionType: activeHeads.length ? 'REPLACE_SOCIETY_HEAD' : 'APPOINT_SOCIETY_HEAD',
       entityType: 'society',
       entityId: soc.id,
+      distributorId: soc.distributorId ?? undefined,
+      organisationId: soc.organisationId ?? undefined,
       societyId: soc.id,
-      updatedValues: {
-        email: dto.email.trim().toLowerCase(),
-        invitationStatus: mailRes.sent ? 'Captured in Test Inbox' : 'Delivery Failed',
-      },
+      updatedValues: { headUserId: head.id, email, replacedHeads: activeHeads.length, emailStatus: mailRes.sent ? 'sent' : 'failed' },
     });
-
     return {
       societyId: soc.id,
       societyName: soc.name,
-      email: dto.email.trim().toLowerCase(),
-      invitationStatus: mailRes.sent ? 'Captured in Test Inbox' : 'Delivery Failed',
+      societyCode: soc.societyCode ?? null,
+      headUserId: head.id,
+      fullName,
+      email,
+      replaced: activeHeads.length > 0,
+      emailStatus: mailRes.sent ? 'sent' : 'failed',
+      mailError: mailRes.error,
+      loginUrl: this.mailService.societyHeadLoginUrl(),
+    };
+  }
+
+  /**
+   * Issues a new temporary password for the society's active Head, emails it
+   * and sets mustChangePassword. The password is returned once, in this
+   * response only (shown in a one-time dialog); it is never logged.
+   */
+  async resetHeadPassword(user: AuthUser, societyId: string) {
+    const soc = await this.repo.findOne({ where: { id: societyId, deletedAt: IsNull() } });
+    if (!soc) throw new NotFoundException('Society not found');
+    await this.assertCanAppointHead(user, soc);
+    const assignment = await this.assignmentRepo.findOne({ where: { societyId, role: RoleName.SOCIETY_ADMIN, isEnabled: true, deletedAt: IsNull() } });
+    if (!assignment) throw new BadRequestException('This society has no active Society Head');
+    const head = await this.userRepo.findOne({ where: { id: assignment.userId, deletedAt: IsNull() } });
+    if (!head) throw new NotFoundException('Society Head account not found');
+    const temporaryPassword = generateTemporaryPassword();
+    head.passwordHash = await bcrypt.hash(temporaryPassword, 10);
+    head.mustChangePassword = true;
+    head.updatedBy = user.username;
+    await this.userRepo.save(head);
+    const mailRes = await this.sendHeadCredentials(soc, head, temporaryPassword, true);
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'RESET_SOCIETY_HEAD_PASSWORD',
+      entityType: 'society',
+      entityId: soc.id,
+      distributorId: soc.distributorId ?? undefined,
+      organisationId: soc.organisationId ?? undefined,
+      societyId: soc.id,
+      updatedValues: { headUserId: head.id, emailStatus: mailRes.sent ? 'sent' : 'failed' },
+    });
+    return {
+      societyId: soc.id,
+      headUserId: head.id,
+      email: head.email,
+      temporaryPassword,
+      emailStatus: mailRes.sent ? 'sent' : 'failed',
       mailError: mailRes.error,
     };
+  }
+
+  private async sendHeadCredentials(soc: Society, head: User, temporaryPassword: string, reset: boolean) {
+    // Inside a Distributor network the email carries only that Distributor's brand.
+    const { brandName, distributorId } = await resolveNetworkBrandName(this.repo.manager, { societyId: soc.id });
+    return this.mailService.sendSocietyHeadCredentialsEmail({
+      to: head.email,
+      fullName: head.fullName,
+      societyName: soc.name,
+      societyCode: soc.societyCode || '-',
+      temporaryPassword,
+      brandName: distributorId ? brandName : undefined,
+      reset,
+    });
   }
 
   async getHeadStatus(user: AuthUser, societyId: string) {
     const soc = await this.repo.findOne({ where: { id: societyId, deletedAt: IsNull() } });
     if (!soc) throw new NotFoundException('Society not found');
-    const socOrg = soc.organisationId ? await this.orgRepo.findOne({ where: { id: soc.organisationId, deletedAt: IsNull() } }) : null;
-    const socBuilder = soc.builderId ? await this.builderRepo.findOne({ where: { id: soc.builderId, deletedAt: IsNull() } }) : null;
-    if (user.activeAssignment?.role === RoleName.SOCIETY_ADMIN) {
-      ScopeHelper.assertSocietyAccess(user, soc.id);
-    } else if (socBuilder) {
-      ScopeHelper.assertBuilderAccess(user, socBuilder.id, socBuilder.distributorId, socBuilder.organisationId, socBuilder.parentBuilderId);
-    } else if (soc.organisationId) {
-      ScopeHelper.assertOrganisationNetworkAccess(user, soc.organisationId, socOrg?.parentOrganisationId, soc.distributorId);
-    } else {
-      ScopeHelper.assertSocietyAccess(user, soc.id, undefined, soc.distributorId);
-    }
+    await this.assertSocietyBranch(user, soc);
     const assignment = await this.assignmentRepo.findOne({ where: { societyId, role: RoleName.SOCIETY_ADMIN, deletedAt: IsNull() } });
     if (assignment) {
       const head = await this.userRepo.findOne({ where: { id: assignment.userId, deletedAt: IsNull() } });
@@ -430,10 +525,8 @@ export class SocietiesService {
     }));
   }
 
-  async replaceHead(user: AuthUser, societyId: string, dto: { fullName: string; email: string; mobile?: string }) {
-    const status = await this.getHeadStatus(user, societyId);
-    if (status.status === 'Invitation pending') throw new ConflictException('A replacement invitation is already pending');
-    // Keep the current Head active until the replacement accepts the invitation.
-    return this.appointHead(user, societyId, dto, true);
+  /** Kept for older clients: same as appointHead with the replacement confirmed. */
+  async replaceHead(user: AuthUser, societyId: string, dto: { fullName: string; email: string; mobile?: string; temporaryPassword?: string }) {
+    return this.appointHead(user, societyId, { ...dto, replace: true });
   }
 }

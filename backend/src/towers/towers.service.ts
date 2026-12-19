@@ -18,6 +18,7 @@ import { ScopeHelper } from '../common/helpers/scope.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { RoleName } from '../common/enums/role.enum';
 import { ResidentMembership } from '../residential/entities/resident-membership.entity';
+import { businessScopeSql } from '../common/helpers/network.helper';
 
 @Injectable()
 export class TowersService {
@@ -61,23 +62,13 @@ export class TowersService {
     }
 
     if (!ScopeHelper.isSuperAdmin(user)) {
-      const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
-      const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
-      const builderIds = user.assignments.map((a) => a.builderId).filter(Boolean);
+      const scope = businessScopeSql(user.activeAssignment);
       if (socIds.length > 0) {
         qb.andWhere('s.id IN (:...socIds)', { socIds });
-      } else if (builderIds.length > 0) {
-        qb.andWhere(user.activeAssignment.role === RoleName.BUILDER_ADMIN
-          ? '(s.builderId IN (:...builderIds) OR s.builderId IN (SELECT id FROM builders WHERE parent_builder_id IN (:...builderIds) AND deleted_at IS NULL))'
-          : 's.builderId IN (:...builderIds)', { builderIds });
-      } else if (orgIds.length > 0) {
-        qb.andWhere(
-          '(s.organisationId IN (:...orgIds) OR s.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id IN (:...orgIds) AND deleted_at IS NULL))',
-          { orgIds },
-        );
-      } else if (distIds.length > 0) {
-        qb.andWhere('s.distributorId IN (:...distIds)', { distIds });
+      } else if (scope) {
+        // Own business and everything below it (Distributor: whole network by real chain).
+        qb.andWhere(`s.id IN (${scope.societies})`, scope.params);
       } else {
         return [];
       }

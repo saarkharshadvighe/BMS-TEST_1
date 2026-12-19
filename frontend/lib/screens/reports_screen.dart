@@ -13,7 +13,10 @@ import '../widgets/directory_page_kit.dart';
 /// A failed source shows "—" (unavailable), never a false zero.
 class ReportsScreen extends StatefulWidget {
   final ValueChanged<String>? onNavigate;
-  const ReportsScreen({super.key, this.onNavigate});
+  /// False for Organisation/Builder workspaces: network-wide Distributor
+  /// totals are not shown outside the Distributor workspace.
+  final bool distributorScope;
+  const ReportsScreen({super.key, this.onNavigate, this.distributorScope = true});
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
 }
@@ -214,14 +217,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return DpPage(
       eyebrow: 'Activity & Reports',
       title: 'Workspace Reports',
-      subtitle: 'A live snapshot of everything in your distributor network',
+      subtitle: widget.distributorScope
+          ? 'A live snapshot of everything in your distributor network'
+          : 'A live snapshot of everything in your workspace',
       actions: [DpRefreshButton(onPressed: _loading ? null : _load)],
       children: [
         if (_loading)
           const DpLoading()
         else ...[
           _grid([
-            _metric('Distributors', _num(_summary?['distributors']), Icons.hub_outlined),
+            if (widget.distributorScope)
+              _metric('Distributors', _num(_summary?['distributors']), Icons.hub_outlined),
             _metric('Organisations', _orgs?.length, Icons.corporate_fare_outlined),
             _metric('Societies', _societies?.length, Icons.apartment_outlined, link: 'Open societies', tab: 'societies'),
             _metric('Towers', _towers?.length, Icons.domain_outlined),

@@ -1,5 +1,112 @@
 # SAARK BMS master checklist
 
+## Remove / disable businesses and restored Network Hierarchy (2026-12-19, latest)
+
+- [x] Resident redesign recovery check: already completed by a later agent; re-verified, nothing broken.
+- [x] Disable / Enable Organisation, Builder and subs (authority per role, own business and outside branch refused). Disabled admins cannot sign in and existing sessions are rejected; "Disabled" badge. Implemented, backend- and widget-tested.
+- [x] Remove (soft delete) only when no sub-businesses and no societies; blockers listed; type-the-name confirm; admin assignments disabled, pending invitations revoked, audit log, 5-child slot freed; hidden from lists, counts and hierarchy. Implemented, backend- and widget-tested.
+- [x] ⋮ menu on cards and on the child-workspace (detail) top bar. Implemented and widget-tested (card); detail-view menu not widget-tested.
+- [x] Original column Network Hierarchy restored for Distributor, Organisation and Builder using the scoped network tree, with "Open workspace". Implemented and widget-tested (Organisation scope).
+- [ ] Authenticated browser walkthrough of remove/disable/hierarchy. Pending.
+
+## Stage 2 • database stabilization and secure packaging (2026-12-19)
+
+- [x] Ten ordered SQLite migrations with rollback on schema mismatch. Eight disposable upgrades preserved all existing records and passed repeat execution.
+- [x] No automatic distributor during normal startup. Explicit development fixture and restart behavior tested.
+- [x] Independent synthetic test databases. Backend build and two parallel runs passed 107/107 with zero skips. Flutter passed 117/117 and web built. Analyzer has 7 warnings and 157 info findings, zero errors.
+- [x] Reviewed source allowlist and deterministic export validated. See [the runbook](docs/STAGE_2_OPERATIONS.md).
+- [ ] Separate approval for live deployment, backup restore rehearsal, authenticated manual QA and historical exposure handling. Do not approve the existing synthetic application.
+
+## Resident water and issue reporting (2026-12-19)
+
+- [x] Resident Home, Water and Report: labelled demo source, missing/offline states, read-only pumps, reduced motion, gauge semantics, contrast checks and navigation at 360 and 430 px.
+- [x] Latest report snapshot, category and location, Issues success path, scoped complaints and published notices. Resident device and simulation writes denied in HTTP tests.
+- [x] Backend build and tests, Flutter analysis (zero errors), widget suite and web build. Browser reached Residential sign-in.
+- [ ] Real-account browser walkthrough and physical phone dial/photo-picker checks remain unverified. Photo upload and live IoT integration are out of scope.
+
+## Final onboarding rules (2026-12-19, final)
+
+- [x] Only the Distributor invites administrators; Organisation/Builder workspaces have no invite buttons, Invite Admin action, Administrators/Invitations menu or "awaiting administrator" row; backend 403 for org/builder callers. Implemented, backend- and widget-tested.
+- [x] Sub-organisations / Sub-builders have no login: invites return 400, no new sub admin accounts; parents add/edit subs and their societies (Belongs to dropdown, `PATCH /builders/:id`, branch checks). Implemented and backend-tested.
+- [x] Society Head appointed with name, email, mobile and temporary password (Generate + confirm); one-time password dialog with Copy; credentials email with login URL; one active Head (Replace confirm); Reset password. Implemented, backend- and widget-tested.
+- [x] Forced "Set your new password" on first sign-in; backend 403 until changed (migration 1710000008000). Implemented and tested.
+- [x] Society Head adds a resident directly with a temporary password. Implemented and backend-tested (UI not widget-tested).
+- [x] Resident home: My Flat, Motors & Pumps (read-only), Raise an Issue, My Issues, Profile/Logout; distributor brand or SAARK Living. Implemented and widget-tested.
+- [x] Invitations page "No Material widget found" fixed; admin/invite action removed from tower/flat screens; sub cards hide the Sub-builders stat. Implemented and tested.
+- [ ] Superseded: the earlier Invite Administrator item listing Sub-organisations/Sub-builders (now lead businesses only).
+- [ ] Authenticated browser and Mailpit verification of the full click path. Pending.
+
+## Add / invite Organisation and Builder blocker (2026-12-19, later)
+
+- [x] Invite Administrator: selectable rows with visible selection, all own Organisations, Sub-organisations, Builders and Sub-builders with type labels, type filter, search, plain status words, automatic replacement note and flag. Implemented and widget-tested.
+- [x] Add Organisation / Builder / Sub-organisation / Sub-builder: success snackbar, list refresh, "Invite administrator now" with pre-selection, server error shown next to Save. Implemented and widget-tested.
+- [x] Backend create (Distributor, Org admin, Builder admin) and invite for each business type return 201 using the in-memory mail transport. Out-of-scope invites are refused. Implemented and backend-tested.
+- [ ] Authenticated browser and Mailpit verification. Pending.
+
+## Full-page Add, network scope, Society Head activation, test mail (2026-12-19)
+
+- [x] Add Sub-organisation / Builder / Sub-builder use the Distributor's full-page form from both list pages and Quick Actions; parent locked and read-only; usage line; disabled at limit. Implemented and widget-tested.
+- [x] Fixed-type dialog mode removed; Invite Administrator unchanged. Implemented.
+- [x] Backend own-scope creation (parent from JWT, 403 for other parents, limit 5). Implemented and backend-tested.
+- [x] Distributor sees its whole network by real chain; Organisation sees its own branch incl. its Builders' societies; other Distributors see nothing (societies, towers, complaints, users, resident counts, audit logs). Implemented and backend-tested.
+- [x] `GET /hierarchy/network` tree with counts; Network Hierarchy page with node detail; Overview breakdown table. Implemented and tested.
+- [x] Role-fitting titles, counts and chips on the Sub-organisations, Builders and Sub-builders pages. Implemented and widget-tested.
+- [x] Society Head activation link opens the activation page and routes to the Society Head portal; no way back into the previous user's workspace. Implemented and regression-tested.
+- [x] Society Head email, activation page and workspace branding follow the Distributor network. Implemented and tested.
+- [x] Backend tests use an in-memory mail transport (nothing reaches Mailpit). Implemented and tested.
+- [ ] Authenticated browser and Mailpit verification of the above. Pending.
+
+## Directory Add buttons (2026-12-18)
+
+- [x] Own Sub-organisations / Builders / Sub-builders lists: Add opens the fixed-type onboarding dialog and the list reloads on close. Implemented and widget-tested.
+- [x] At the limit, Add is disabled with a reason tooltip. Implemented.
+- [ ] Authenticated browser verification. Pending.
+
+## Org/Builder white-label and menus (2026-12-18)
+- [x] A–D sidebar header shows the Distributor's brand (network) or SAARK BMS (independent) with "{Business} · {Type}".
+- [x] Workspace branding resolves for Builders, Sub-builders and parent-linked Sub-organisations (backend test).
+- [x] Projects, Project Handover and Invitations removed from A–D menus, quick actions, stat cards and Attention rows; direct routes redirect to Overview.
+- [x] Onboarding dialog: fixed type for "Add …" actions with limit line; disabled at the limit with the reason; Invite Administrator is existing-business only.
+- [ ] Authenticated browser check with a real distributor logo and colour.
+
+## Join request decisions (2026-12-18)
+- [x] Approve: no invitation row or invitation email; user created from the stored password hash; approval email sent.
+- [x] Reject: rejection email with business name and reason, under the Distributor brand.
+- [ ] Pending invitation rows from approvals made before this fix remain (clean-up needs approval).
+
+## Portal separation and join requests (2026-12-18)
+- [x] Organisation/Builder portals only for independent businesses; network members refused with the Distributor message (resolved through parents).
+- [x] Activation "Sign in" routes network businesses to the Distributor portal, independent ones to their own portal.
+- [x] Distributor "Join requests" sidebar item with pending badge; Overview "Join requests (N)" (shown at 0); not visible to Org/Builder admins.
+- [x] Approve sends the approval email; join request list no longer exposes password hashes.
+- [x] Lists reload after any close of BusinessOnboardingDialog (7 call sites).
+- [x] Organisation sign-up plain validation messages; sign-up form no longer clipped.
+- [ ] Join rejection email not sent (not requested).
+- [ ] Browser/Mailpit verification of approve → email → sign-in.
+
+## Pre-push safety (2026-12-18, approved)
+- [x] `backend/saark_bms.sqlite.bak` untracked (local file kept); `.gitignore` covers `*.sqlite`, `*.sqlite.bak`, `*.bak`, `.env`.
+- [x] No default Super Admin password in source; seed refused without `DEV_SUPERADMIN_PASSWORD`; Swagger example cleaned.
+- [x] `JWT_SECRET` and `MAIL_FROM_ADDRESS` required (fail fast, no fallbacks); documented in `.env.example` and `DEVELOPER_SETUP.md`.
+- [x] Society code generated on creation (works immediately); test added.
+- [x] Login-flow tests updated to the approved Builder portal and 3-tab Distributor portal; post-activation sign-in returns to the workspace again.
+- [ ] Owner: create `backend/.env` from `.env.example` before restarting the backend.
+- [ ] `.bak` file still exists in earlier Git history (no history rewrite).
+
+## Organisation / Builder role dashboards (2026-12-18)
+- [x] Single role config (`business_role_config.dart`) drives sidebar, allowed tabs and quick actions for Distributor, Organisation, Sub-organisation, Builder and Sub-builder.
+- [x] A–D use the refined Distributor-style shell and Overview (hero, stat cards, Quick Actions, Attention Required), scoped to their own subtree.
+- [x] Header "Partner of {Parent}" for own admin; "Viewing … as …" banner when opened by a parent; readable role labels.
+- [x] A–D Settings: read-only business profile and branding; Reports hide the Distributors total.
+- [x] Network admin sign-in via the Distributor portal issues the role's own portal (fixes 401 on every call).
+- [x] Complaints scoped for Builder/Sub-builder and Organisation sub-tree.
+- [x] Backend authority test: A–D refused distributor-only and equipment-write endpoints and other businesses (5/5).
+- [x] DB-writing test suites isolated to a temporary database copy.
+- [ ] Administrators, Staff, Lifecycle History, Residents and Reports are not filtered to the child when a parent views a child workspace.
+- [ ] Clean-up of earlier test rows in the developer database (needs approval and a backup).
+- [x] `business_login_flow_test.dart` updated to the approved portals (all Flutter tests pass).
+- [ ] Authenticated browser verification for each role (Incognito) and Mailpit.
+
 ## Pre-push readiness audit (2026-12-16)
 - [x] Fresh-clone reproduction in isolation (no owner database used); root causes confirmed (missing schema bootstrap, local-only accounts and demo data, undocumented environment and Mailpit, machine-specific test fixture).
 - [x] `npm run db:init` safe initialiser (new databases only; Super Admin from environment variables); schema parity with the migrated database verified.

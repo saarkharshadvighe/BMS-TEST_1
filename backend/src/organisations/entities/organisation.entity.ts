@@ -36,6 +36,18 @@ export class Organisation extends BaseAuditEntity {
   @Column({ nullable: true })
   contact: string;
 
+  @Column({ nullable: true })
+  email: string;
+
+  @Column({ nullable: true })
+  city: string;
+
+  @Column({ nullable: true })
+  state: string;
+
+  @Column({ nullable: true })
+  gstin: string;
+
   @Column({ name: 'device_limit', type: 'integer', default: 100 })
   deviceLimit: number;
 

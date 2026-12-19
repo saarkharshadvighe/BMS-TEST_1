@@ -23,8 +23,17 @@ build/
 *.key
 *.jks
 *.keystore
-# Local database backups
+# Local databases and backups (never commit user records)
 *.sqlite*.bak
+*.sqlite.bak
+*.bak
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 backend/.demo-credentials*
 
 *.tsbuildinfo
+
+# Local dev-data inventory (contains names/emails) and personal tag hints
+backend/scripts/dev-data-inventory.txt
+backend/scripts/*.local.json

@@ -58,11 +58,14 @@ export class OrganisationOnboardingService {
   }
 
   async inviteAdministrator(user: AuthUser, organisationId: string, dto: any) {
-    if (![RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN].includes(user.activeAssignment.role as RoleName)) {
-      throw new ForbiddenException('Only an authorised organisation administrator may send invitations');
+    if (![RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN].includes(user.activeAssignment.role as RoleName)) {
+      throw new ForbiddenException('Only the Distributor workspace sends administrator invitations');
     }
     const org = await this.orgRepo.findOne({ where: { id: organisationId, deletedAt: IsNull() } });
     if (!org) throw new NotFoundException('Organisation not found');
+    if (org.parentOrganisationId) {
+      throw new BadRequestException('Sub-organisations have no login: they are managed by their parent organisation.');
+    }
     if (!ScopeHelper.isSuperAdmin(user)) {
       if (user.activeAssignment.role === RoleName.DISTRIBUTOR_ADMIN && org.distributorId !== user.activeAssignment.distributorId) throw new ForbiddenException('Organisation is outside the active distributor');
       if (user.activeAssignment.role === RoleName.ORGANISATION_ADMIN && org.id !== user.activeAssignment.organisationId && org.parentOrganisationId !== user.activeAssignment.organisationId) throw new ForbiddenException('Organisation is outside your organisation network');

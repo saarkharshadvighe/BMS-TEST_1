@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../widgets/business_onboarding_dialog.dart';
 import '../widgets/directory_page_kit.dart';
 import 'administrator_invitation_screen.dart';
 
@@ -187,7 +188,18 @@ class _InvitationsScreenState extends State<InvitationsScreen> {
       subtitle: 'Invitations sent to new administrators and their status',
       actions: [
         DpRefreshButton(onPressed: _loading ? null : _load),
-        DpPrimaryButton(key: const ValueKey('invite-administrator'), label: 'Invite Administrator', icon: Icons.mail_outline, onPressed: () async { if (await startAdministratorInvitation(context)) _load(); }),
+        DpPrimaryButton(
+          key: const ValueKey('invite-administrator'),
+          label: 'Invite Administrator',
+          icon: Icons.mail_outline,
+          onPressed: () async {
+            await showDialog<bool>(
+              context: context,
+              builder: (_) => const BusinessOnboardingDialog(existingOnly: true),
+            );
+            if (mounted) _load(); // reload on any close: the dialog may have created records
+          },
+        ),
       ],
       children: [
         DpSummaryRow(cards: [
@@ -238,7 +250,16 @@ class _InvitationsScreenState extends State<InvitationsScreen> {
                   final busy = _busy.contains(i['id'].toString());
                   return <Widget>[
                     DpPersonCell(name: i['email']?.toString() ?? '—', subtitle: i['companyName']?.toString(), avatarBg: DpColors.indigoSoft, avatarFg: DpColors.indigo),
-                    DpChip(i['role']?.toString() ?? '—', tone: DpTone.indigo),
+                    DpChip(
+                      switch (i['role']?.toString()) {
+                        'organisation_admin' => 'Organisation administrator',
+                        'builder_admin' => 'Builder administrator',
+                        'subbuilder_admin' => 'Sub-builder administrator',
+                        'distributor_admin' => 'Distributor administrator',
+                        _ => 'Business administrator',
+                      },
+                      tone: DpTone.indigo,
+                    ),
                     DpStatusPill(label, tone: tone),
                     Row(mainAxisSize: MainAxisSize.min, children: [
                       // Accepted and revoked invitations can never be resent.

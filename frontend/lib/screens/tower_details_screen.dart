@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
-import '../widgets/contextual_users_sheet.dart';
 import '../widgets/status_badge.dart';
 import 'flat_details_screen.dart';
 
@@ -427,23 +426,8 @@ class _TowerDetailsScreenState extends State<TowerDetailsScreen>
                   onChanged: (v) => setState(() => _residentSearch = v),
                 ),
               ),
-              const SizedBox(width: 12),
-              FilledButton.icon(
-                onPressed: () async {
-                  await showAddUserWithScopeDialog(
-                    context,
-                    scopeLabel:
-                        '${widget.society?['name'] ?? ''} > ${widget.tower['name']}',
-                    distributorId: widget.distributor?['id'],
-                    organisationId: widget.organisation?['id'],
-                    societyId: widget.society?['id'],
-                    towerId: widget.tower['id'],
-                  );
-                  _loadAll();
-                },
-                icon: const Icon(Icons.person_add, size: 16),
-                label: const Text('Add Resident'),
-              ),
+              // Towers and flats never have administrators; residents join with the
+              // society code or are added by the Society Head.
             ],
           ),
         ),

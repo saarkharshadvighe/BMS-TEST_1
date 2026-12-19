@@ -20,6 +20,7 @@ import { UserRoleAssignment } from '../users/entities/user-role-assignment.entit
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { RoleName } from '../common/enums/role.enum';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import { computeBusinessAdminStatus } from '../common/helpers/admin-status.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 
 @Injectable()
@@ -152,10 +153,41 @@ export class OrganisationsService {
         const parent = organisation.parentOrganisationId
           ? await this.repo.findOne({ where: { id: organisation.parentOrganisationId, deletedAt: IsNull() } })
           : null;
+        const activeAssignment = await this.repo.manager
+          .getRepository('UserRoleAssignment')
+          .findOne({
+            where: { organisationId: organisation.id, role: RoleName.ORGANISATION_ADMIN, isEnabled: true, deletedAt: IsNull() },
+          });
+        const activeUser = activeAssignment?.userId
+          ? await this.repo.manager
+              .getRepository('User')
+              .findOne({ where: { id: activeAssignment.userId, deletedAt: IsNull() } })
+          : null;
+        const latestPending = await this.repo.manager
+          .getRepository('Invitation')
+          .findOne({
+            where: { organisationId: organisation.id, status: 'Pending', usedAt: IsNull(), deletedAt: IsNull() },
+            order: { createdAt: 'DESC' },
+          });
+        const adminMeta = computeBusinessAdminStatus({
+          isEnabled: organisation.isEnabled !== false,
+          activeAdmin: activeUser ? { fullName: activeUser.fullName, email: activeUser.email } : null,
+          latestPendingInvitation: latestPending
+            ? {
+                id: latestPending.id,
+                email: latestPending.email,
+                emailSendStatus: latestPending.emailSendStatus,
+                lastSentAt: latestPending.lastSentAt,
+                createdAt: latestPending.createdAt,
+                expiresAt: latestPending.expiresAt,
+              }
+            : null,
+        });
         return {
           ...organisation,
           parentOrganisationName: parent?.name ?? null,
           devicesCount: await this.getDeviceCount(organisation.id),
+          ...adminMeta,
         };
       }),
     );

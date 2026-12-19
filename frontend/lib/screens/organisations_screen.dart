@@ -6,6 +6,8 @@ import '../widgets/business_portfolio_kit.dart';
 import '../widgets/organisation_shell.dart';
 import 'organisation_form_screen.dart';
 import 'administrator_invitation_screen.dart';
+import '../widgets/business_lifecycle_actions.dart';
+import '../widgets/add_business_page.dart';
 
 class OrganisationsScreen extends StatefulWidget {
   final String? parentOrganisationId;
@@ -63,6 +65,27 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
     }
   }
 
+  /// The signed-in Organisation admin's own Sub-organisations list: adding
+  /// pushes the full-page Add flow (same as the Quick Action).
+  bool get _ownSubOrganisationList {
+    final ws = context.read<AuthProvider>().workspace;
+    return ws?['role'] == 'organisation_admin' &&
+        widget.parentOrganisationId != null &&
+        ws?['organisationId']?.toString() == widget.parentOrganisationId;
+  }
+
+  Future<void> _add() async {
+    if (_ownSubOrganisationList) {
+      final created = await openAddBusinessPage(context, 'SUB_ORGANISATION');
+      if (created && mounted) await _load();
+      return;
+    }
+    // Distributor / Super Admin directories (and a parent viewing a child
+    // workspace) keep the directory form with its parent choices.
+    await _openForm();
+  }
+
+  /// Edit, and Add from the Distributor / Super Admin directories.
   Future<void> _openForm([Map<String, dynamic>? existing]) async {
     final auth = context.read<AuthProvider>();
     final isDistributorWorkspace = auth.activePortal == 'distributor';
@@ -80,7 +103,9 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
               (o) => o?['id']?.toString() == parentId,
               orElse: () => null,
             );
-    final saved = await Navigator.of(context).push<bool>(
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    final saved = await navigator.push<Object?>(
       MaterialPageRoute(
         builder: (_) => OrganisationFormScreen(
           existing: existing,
@@ -96,7 +121,15 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
         ),
       ),
     );
-    if (saved == true && mounted) await _load();
+    if (saved == null || saved == false || !mounted) return;
+    if (existing == null) showBusinessCreated(navigator, messenger, saved);
+    await _load();
+  }
+
+  /// Only the Distributor workspace (and Super Admin) invites administrators.
+  bool get _canInviteAdministrators {
+    final auth = context.read<AuthProvider>();
+    return auth.isSuperAdmin || auth.workspace?['role'] == 'distributor_admin';
   }
 
   @override
@@ -126,6 +159,8 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
             widget.showSubOrganisations) ||
         auth.activePortal == 'distributor' ||
         isPlatformAdmin;
+    // Inside an Organisation workspace this page lists one type only.
+    final subOnly = widget.showSubOrganisations || widget.parentOrganisationId != null;
     final parentHasCapacity = widget.parentOrganisationId == null ||
         _items.where((o) => o is Map && o['parentOrganisationId']?.toString() == widget.parentOrganisationId).length < 5;
 
@@ -148,9 +183,10 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Business Portfolio Explorer — Organisations',
-                          style: TextStyle(
+                        Text(
+                          subOnly ? 'Sub-organisations' : 'Business Portfolio Explorer — Organisations',
+                          key: const ValueKey('directory-title'),
+                          style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.w700,
                             color: BmsColors.primaryText,
@@ -158,7 +194,10 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Total: ${_items.length} • Organisations: $parentCount • Sub-organisations: $subCount',
+                          subOnly
+                              ? '${_items.length} of 5 sub-organisations'
+                              : 'Total: ${_items.length} • Organisations: $parentCount • Sub-organisations: $subCount',
+                          key: const ValueKey('directory-count'),
                           style: const TextStyle(
                               fontSize: 12, color: BmsColors.secondaryText),
                         ),
@@ -171,8 +210,11 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                     onPressed: () => setState(() => _gridView = !_gridView),
                   ),
                   const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: canAdd && parentHasCapacity ? () => _openForm() : null,
+                  Tooltip(
+                    message: parentHasCapacity ? '' : 'Maximum of 5 direct sub-organisations reached',
+                    child: FilledButton.icon(
+                    key: const ValueKey('directory-add'),
+                    onPressed: canAdd && parentHasCapacity ? _add : null,
                     style: FilledButton.styleFrom(
                       backgroundColor: BmsColors.activeTeal,
                       shape: RoundedRectangleBorder(
@@ -184,7 +226,7 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                             auth.activePortal == 'organisation'
                         ? 'Add Sub-organisation'
                         : 'Add Organisation'),
-                  ),
+                  )),
                 ],
               ),
               const SizedBox(height: 10),
@@ -199,7 +241,7 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                     child: TextField(
                       onChanged: (v) => setState(() => _search = v),
                       decoration: InputDecoration(
-                        hintText: 'Search organisations...',
+                        hintText: subOnly ? 'Search sub-organisations...' : 'Search organisations...',
                         hintStyle: const TextStyle(fontSize: 12),
                         prefixIcon: const Icon(Icons.search, size: 16),
                         contentPadding:
@@ -211,18 +253,18 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                       ),
                     ),
                   ),
-                  ChoiceChip(
+                  if (!subOnly) ChoiceChip(
                     label: const Text('All', style: TextStyle(fontSize: 11.5)),
                     selected: _typeFilter == 'all',
                     onSelected: (_) => setState(() => _typeFilter = 'all'),
                   ),
-                  ChoiceChip(
+                  if (!subOnly) ChoiceChip(
                     label: const Text('Organisations',
                         style: TextStyle(fontSize: 11.5)),
                     selected: _typeFilter == 'parent',
                     onSelected: (_) => setState(() => _typeFilter = 'parent'),
                   ),
-                  ChoiceChip(
+                  if (!subOnly) ChoiceChip(
                     label: const Text('Sub-organisations',
                         style: TextStyle(fontSize: 11.5)),
                     selected: _typeFilter == 'sub',
@@ -261,10 +303,12 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
           child: _loading
               ? const Center(child: CircularProgressIndicator())
               : filtered.isEmpty
-                  ? const BmsHonestState(
+                  ? BmsHonestState(
                       icon: Icons.corporate_fare_outlined,
-                      title: 'No Organisations Found',
-                      message: 'No organisations match your current filter.',
+                      title: subOnly ? 'No Sub-organisations Yet' : 'No Organisations Found',
+                      message: subOnly
+                          ? 'Sub-organisations you add appear here (up to 5).'
+                          : 'No organisations match your current filter.',
                     )
                   : LayoutBuilder(
                       builder: (ctx, constraints) {
@@ -299,6 +343,14 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                               parentName: o['parentOrganisationName']?.toString() ??
                                   o['distributorName']?.toString(),
                               isEnabled: o['isEnabled'] == true,
+                              // Only the Distributor (or Super Admin) invites administrators,
+                              // and only lead businesses have a login.
+                              showAdministrator: _canInviteAdministrators && !isSub,
+                              adminStatus: o['adminStatus']?.toString(),
+                              adminName: o['adminName']?.toString(),
+                              adminEmail: o['adminEmail']?.toString(),
+                              inviteeEmail: o['inviteeEmail']?.toString(),
+                              sentAt: o['sentAt']?.toString(),
                               isChildEntity: isSub,
                               variant: i,
                               childCount: children.length,
@@ -316,9 +368,25 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                                     isSubOrganisation: isSub,
                                   ),
                                 ),
-                              ),
+                              ).then((_) => _load()),
                               onEdit: () => _openForm(o),
+                              onToggleEnabled: canManageBusiness(context.read<AuthProvider>(), BusinessKind.organisation, o)
+                                  ? () async {
+                                      if (await toggleBusinessEnabled(context, kind: BusinessKind.organisation, item: o)) await _load();
+                                    }
+                                  : null,
+                              onRemove: canManageBusiness(context.read<AuthProvider>(), BusinessKind.organisation, o)
+                                  ? () async {
+                                      if (await removeBusiness(context, kind: BusinessKind.organisation, item: o)) await _load();
+                                    }
+                                  : null,
                               onInvite: () => _invite(o),
+                              onResend: o['latestInvitationId'] != null
+                                  ? () => _resend(
+                                        o['latestInvitationId'].toString(),
+                                        o['inviteeEmail']?.toString() ?? '',
+                                      )
+                                  : null,
                               onOpenChild: (child) => Navigator.of(context).push(
                                 MaterialPageRoute(
                                   builder: (_) => OrganisationShell(
@@ -337,6 +405,29 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
         ),
       ],
     );
+  }
+
+  Future<void> _resend(String invitationId, String email) async {
+    try {
+      final res = await context
+          .read<AuthProvider>()
+          .api
+          .post('/admin/invitations/$invitationId/resend', {});
+      if (!mounted) return;
+      final sent = (res as Map)['emailSendStatus'] == 'sent';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(sent
+              ? 'Invitation sent to $email.'
+              : ((res['mailError']?.toString()) ?? 'Failed to resend invitation.')),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+    }
   }
 
   Future<void> _invite(Map<String, dynamic> org) async {

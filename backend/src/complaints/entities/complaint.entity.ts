@@ -38,4 +38,12 @@ export class Complaint extends BaseAuditEntity {
 
   @Column({ name: 'resolution_notes', nullable: true })
   resolutionNotes: string;
+
+  /** Resident report: "My flat" | "Common area" (optional). */
+  @Column({ type: 'varchar', nullable: true })
+  location: string | null;
+
+  /** Water readings shown to the resident when the report was sent (JSON text, optional). */
+  @Column({ name: 'sensor_snapshot', type: 'text', nullable: true })
+  sensorSnapshot: string | null;
 }

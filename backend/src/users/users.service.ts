@@ -20,6 +20,7 @@ import { Society } from '../societies/entities/society.entity';
 import { ResidentMembership } from '../residential/entities/resident-membership.entity';
 import { Flat } from '../flats/entities/flat.entity';
 import { Tower } from '../towers/entities/tower.entity';
+import { businessScopeSql } from '../common/helpers/network.helper';
 
 @Injectable()
 export class UsersService {
@@ -63,18 +64,18 @@ export class UsersService {
       if (user.activeAssignment.role === RoleName.VIEWER) {
         qb.andWhere('a.flatId = :activeFlatId', { activeFlatId: user.activeAssignment.flatId });
       } else {
-      const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
-      const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);
-      const builderIds = user.assignments.map((a) => a.builderId).filter(Boolean);
+      const scope = businessScopeSql(user.activeAssignment);
       if (socIds.length > 0) {
         qb.andWhere('a.societyId IN (:...socIds)', { socIds });
-      } else if (builderIds.length > 0) {
-        qb.andWhere('a.builderId IN (:...builderIds)', { builderIds });
-      } else if (orgIds.length > 0) {
-        qb.andWhere('a.organisationId IN (:...orgIds)', { orgIds });
-      } else if (distIds.length > 0) {
-        qb.andWhere('a.distributorId IN (:...distIds)', { distIds });
+      } else if (scope) {
+        // Assignments anywhere in the own branch: its businesses and societies
+        // (Society Heads, residents, staff), never siblings or other networks.
+        const distributorClause = user.activeAssignment.role === RoleName.DISTRIBUTOR_ADMIN ? 'a.distributorId = :scopeId OR ' : '';
+        qb.andWhere(
+          `(${distributorClause}a.organisationId IN (${scope.organisations}) OR a.builderId IN (${scope.builders}) OR a.societyId IN (${scope.societies}))`,
+          scope.params,
+        );
       } else {
         qb.andWhere('u.id = :uid', { uid: user.userId });
       }
@@ -108,21 +109,12 @@ export class UsersService {
       const a = user.activeAssignment;
       switch (a.role) {
         case RoleName.DISTRIBUTOR_ADMIN:
-          return a.distributorId ? {
-            clause: '(s.distributorId = :scopeId OR s.organisationId IN (SELECT id FROM organisations WHERE distributor_id = :scopeId AND deleted_at IS NULL) OR s.builderId IN (SELECT id FROM builders WHERE distributor_id = :scopeId AND deleted_at IS NULL))',
-            params: { scopeId: a.distributorId },
-          } : 'none';
         case RoleName.ORGANISATION_ADMIN:
-          return a.organisationId ? {
-            clause: '(s.organisationId = :scopeId OR s.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id = :scopeId AND deleted_at IS NULL) OR s.builderId IN (SELECT id FROM builders WHERE deleted_at IS NULL AND (organisation_id = :scopeId OR organisation_id IN (SELECT id FROM organisations WHERE parent_organisation_id = :scopeId AND deleted_at IS NULL))))',
-            params: { scopeId: a.organisationId },
-          } : 'none';
         case RoleName.BUILDER_ADMIN:
-        case RoleName.SUBBUILDER_ADMIN:
-          return a.builderId ? {
-            clause: '(s.builderId = :scopeId OR s.builderId IN (SELECT id FROM builders WHERE parent_builder_id = :scopeId AND deleted_at IS NULL))',
-            params: { scopeId: a.builderId },
-          } : 'none';
+        case RoleName.SUBBUILDER_ADMIN: {
+          const scope = businessScopeSql(a);
+          return scope ? { clause: `s.id IN (${scope.societies})`, params: scope.params } : 'none';
+        }
         default:
           return a.societyId ? { clause: 's.id = :scopeId', params: { scopeId: a.societyId } } : 'none';
       }
@@ -176,6 +168,11 @@ export class UsersService {
     }
 
     ScopeHelper.assertCanAssignRole(user, dto.role as RoleName);
+    // Sub-organisations and Sub-builders have no login: existing accounts are
+    // left as they are, but no new ones are created.
+    if (dto.role === RoleName.SUBBUILDER_ADMIN) {
+      throw new BadRequestException('Sub-builders have no login: they are managed by their parent builder.');
+    }
 
     let assignmentDistributorId = dto.distributorId || null;
     let assignmentOrganisationId = dto.organisationId || null;
@@ -186,6 +183,9 @@ export class UsersService {
         where: { id: dto.organisationId, deletedAt: IsNull() },
       });
       if (!organisation) throw new NotFoundException('Organisation not found');
+      if (organisation.parentOrganisationId) {
+        throw new BadRequestException('Sub-organisations have no login: they are managed by their parent organisation.');
+      }
       if (!ScopeHelper.isSuperAdmin(user)) {
         if (user.activeAssignment.role === RoleName.DISTRIBUTOR_ADMIN &&
             organisation.distributorId !== user.activeAssignment.distributorId) {

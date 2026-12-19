@@ -1,4 +1,4 @@
-import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
@@ -14,6 +14,8 @@ import { RoleName } from '../common/enums/role.enum';
 
 @Injectable()
 export class SeedService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(SeedService.name);
+
   constructor(
     @InjectRepository(Distributor) private readonly distRepo: Repository<Distributor>,
     @InjectRepository(Organisation) private readonly orgRepo: Repository<Organisation>,
@@ -25,6 +27,46 @@ export class SeedService implements OnApplicationBootstrap {
     @InjectRepository(UserRoleAssignment)
     private readonly assignmentRepo: Repository<UserRoleAssignment>,
   ) {}
+
+  /**
+   * First Super Admin for an EMPTY database only. The password is never in
+   * source: it comes from DEV_SUPERADMIN_PASSWORD (see .env.example). Without
+   * it, seeding is refused with a clear message and no account is created.
+   */
+  private async seedSuperAdmin() {
+    const password = process.env.DEV_SUPERADMIN_PASSWORD;
+    if (!password || password.length < 12) {
+      this.logger.error(
+        'Refusing to seed the first Super Admin: set DEV_SUPERADMIN_PASSWORD (at least 12 characters) ' +
+          'in backend/.env (see .env.example), or create one with `npm run db:init`. No account was created.',
+      );
+      return;
+    }
+    const email = process.env.DEV_SUPERADMIN_EMAIL?.trim().toLowerCase() || 'superadmin@saark.in';
+    const username = process.env.DEV_SUPERADMIN_USERNAME?.trim() || 'superadmin';
+    const passwordHash = await bcrypt.hash(password, 10);
+    const superAdmin = await this.userRepo.save(
+      this.userRepo.create({
+        fullName: process.env.DEV_SUPERADMIN_NAME?.trim() || 'SAARK Super Admin',
+        email,
+        username,
+        contactNumber: '+91-9000000000',
+        passwordHash,
+        isEnabled: true,
+        createdBy: 'system',
+        updatedBy: 'system',
+      }),
+    );
+    await this.assignmentRepo.save(
+      this.assignmentRepo.create({
+        userId: superAdmin.id,
+        role: RoleName.SUPER_ADMIN,
+        createdBy: 'system',
+        updatedBy: 'system',
+      }),
+    );
+    this.logger.log('Seeded the first Super Admin from DEV_SUPERADMIN_* environment variables.');
+  }
 
   async onApplicationBootstrap() {
     for (const roleName of Object.values(RoleName)) {
@@ -41,36 +83,18 @@ export class SeedService implements OnApplicationBootstrap {
 
     const userCount = await this.userRepo.count();
     if (userCount === 0) {
-      const passwordHash = await bcrypt.hash('Saark@123', 10);
-      const superAdmin = await this.userRepo.save(
-        this.userRepo.create({
-          fullName: 'SAARK Super Admin',
-          email: 'superadmin@saark.in',
-          username: 'superadmin',
-          contactNumber: '+91-9000000000',
-          passwordHash,
-          isEnabled: true,
-          createdBy: 'system',
-          updatedBy: 'system',
-        }),
-      );
-      await this.assignmentRepo.save(
-        this.assignmentRepo.create({
-          userId: superAdmin.id,
-          role: RoleName.SUPER_ADMIN,
-          createdBy: 'system',
-          updatedBy: 'system',
-        }),
-      );
+      await this.seedSuperAdmin();
     }
 
+    // Standalone demo-data scripts remain opt-in. Never populate a real network at startup.
+    if (process.env.NODE_ENV !== 'development' || process.env.ENABLE_DEMO_FIXTURES !== 'true') return;
     const distCount = await this.distRepo.count();
     if (distCount === 0) {
-      const saark = await this.distRepo.save(
+      const demoDistributor = await this.distRepo.save(
         this.distRepo.create({
-          name: 'Saark Exploration Private Limited',
-          ownerName: 'SAARK Administration',
-          address: 'SAARK Tech Park',
+          name: 'Sample Facilities Demo',
+          ownerName: 'Demo Administrator',
+          address: 'Demo Tech Park',
           city: 'Pune',
           state: 'Maharashtra',
           pincode: '411001',
@@ -78,11 +102,11 @@ export class SeedService implements OnApplicationBootstrap {
           organisationsLimit: 25,
           primaryColor: '#0F172A',
           secondaryColor: '#0D9488',
-          theme: 'saark-navy',
-          website: 'https://saark.in',
+          theme: 'demo-navy',
+          website: 'https://demo.invalid',
           contactAdmin: '+91-9000000001',
           contactSupport: '+91-9000000002',
-          contactEmail: 'support@saark.in',
+          contactEmail: 'support@demo.invalid',
           createdBy: 'system',
           updatedBy: 'system',
         }),
@@ -90,7 +114,7 @@ export class SeedService implements OnApplicationBootstrap {
 
       const org = await this.orgRepo.save(
         this.orgRepo.create({
-          distributorId: saark.id,
+          distributorId: demoDistributor.id,
           name: 'ABC Organisation',
           address: '100 Business Bay, Pune',
           pincode: '411002',
@@ -105,7 +129,7 @@ export class SeedService implements OnApplicationBootstrap {
 
       const soc = await this.socRepo.save(
         this.socRepo.create({
-          distributorId: saark.id,
+          distributorId: demoDistributor.id,
           organisationId: org.id,
           name: 'Green Valley Society',
           address: 'Baner Road',

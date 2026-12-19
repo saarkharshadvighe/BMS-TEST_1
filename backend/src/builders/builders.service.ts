@@ -19,6 +19,8 @@ import { AuthUser } from '../common/decorators/current-user.decorator';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RoleName } from '../common/enums/role.enum';
+import { computeBusinessAdminStatus } from '../common/helpers/admin-status.helper';
+import { assertInBranch, businessScopeSql } from '../common/helpers/network.helper';
 import { Invitation } from '../distributor-applications/entities/invitation.entity';
 import { MailService } from '../mail/mail.service';
 import * as crypto from 'crypto';
@@ -70,10 +72,10 @@ export class BuildersService {
       if (a.role === RoleName.DISTRIBUTOR_ADMIN && a.distributorId) {
         qb.andWhere('b.distributorId = :scopeDist', { scopeDist: a.distributorId });
       } else if (a.role === RoleName.ORGANISATION_ADMIN && a.organisationId) {
-        qb.andWhere(
-          '(b.organisationId = :scopeOrg OR b.organisationId IN (SELECT id FROM organisations WHERE parent_organisation_id = :scopeOrg AND deleted_at IS NULL))',
-          { scopeOrg: a.organisationId },
-        );
+        // Own organisation, its sub-organisations, their builders and those
+        // builders' sub-builders (same subtree as the societies list).
+        const scope = businessScopeSql(a)!;
+        qb.andWhere(`b.id IN (${scope.builders.replace(/:scopeId/g, ':scopeOrg')})`, { scopeOrg: a.organisationId });
       } else if ((a.role === RoleName.BUILDER_ADMIN || a.role === RoleName.SUBBUILDER_ADMIN) && a.builderId) {
         if (a.role === RoleName.BUILDER_ADMIN) {
           qb.andWhere('(b.id = :scopeBuilder OR b.parentBuilderId = :scopeBuilder)', { scopeBuilder: a.builderId });
@@ -101,10 +103,42 @@ export class BuildersService {
       const organisation = builder.organisationId && this.orgRepo
         ? await this.orgRepo.findOne({ where: { id: builder.organisationId, deletedAt: IsNull() } })
         : null;
+      const role = builder.parentBuilderId ? RoleName.SUBBUILDER_ADMIN : RoleName.BUILDER_ADMIN;
+      const activeAssignment = await this.repo.manager
+        .getRepository('UserRoleAssignment')
+        .findOne({
+          where: { builderId: builder.id, role, isEnabled: true, deletedAt: IsNull() },
+        });
+      const activeUser = activeAssignment?.userId
+        ? await this.repo.manager
+            .getRepository('User')
+            .findOne({ where: { id: activeAssignment.userId, deletedAt: IsNull() } })
+        : null;
+      const latestPending = await this.repo.manager
+        .getRepository('Invitation')
+        .findOne({
+          where: { builderId: builder.id, status: 'Pending', usedAt: IsNull(), deletedAt: IsNull() },
+          order: { createdAt: 'DESC' },
+        });
+      const adminMeta = computeBusinessAdminStatus({
+        isEnabled: (builder as any).isEnabled !== false,
+        activeAdmin: activeUser ? { fullName: activeUser.fullName, email: activeUser.email } : null,
+        latestPendingInvitation: latestPending
+          ? {
+              id: latestPending.id,
+              email: latestPending.email,
+              emailSendStatus: latestPending.emailSendStatus,
+              lastSentAt: latestPending.lastSentAt,
+              createdAt: latestPending.createdAt,
+              expiresAt: latestPending.expiresAt,
+            }
+          : null,
+      });
       return {
         ...builder,
         parentBuilderName: parent?.name ?? null,
         organisationName: organisation?.name ?? null,
+        ...adminMeta,
       };
     }));
   }
@@ -123,6 +157,9 @@ export class BuildersService {
     const builder = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!builder) throw new NotFoundException('Builder not found');
     ScopeHelper.assertBuilderAccess(user, builder.id, builder.distributorId, builder.organisationId, builder.parentBuilderId);
+    if (builder.parentBuilderId) {
+      throw new BadRequestException('Sub-builders have no login: they are managed by their parent builder.');
+    }
     if (!dto?.email || !dto?.fullName) throw new BadRequestException('Full name and email are required');
     const email = dto.email.trim().toLowerCase();
     const activeInvite = await this.invitationRepo!.findOne({ where: { email, builderId: builder.id, status: 'Pending', deletedAt: IsNull() } });
@@ -141,6 +178,11 @@ export class BuildersService {
   /** Creates a builder inside the active workspace's network. */
   async create(user: AuthUser, dto: Partial<Builder>) {
     if (!dto?.name?.trim()) throw new BadRequestException('Builder name is required');
+    // A lead Builder admin always creates direct Sub-builders of its own builder
+    // (scope from the JWT); a different parent is refused below with 403.
+    if (user.activeAssignment?.role === RoleName.BUILDER_ADMIN && !ScopeHelper.isSuperAdmin(user) && !dto.parentBuilderId) {
+      dto = { ...dto, parentBuilderId: user.activeAssignment.builderId, isSubBuilder: true } as any;
+    }
     const wantsSubBuilder = (dto as any).isSubBuilder === true;
     if (wantsSubBuilder && !dto.parentBuilderId) {
       throw new BadRequestException('A parent builder is required to create a sub-builder');
@@ -162,10 +204,14 @@ export class BuildersService {
         }
         distributorId = a.distributorId; // always the active distributor
       } else if (a.role === RoleName.ORGANISATION_ADMIN) {
+        // Own organisation or one of its sub-organisations (scope from the JWT).
         if (organisationId && organisationId !== a.organisationId) {
-          throw new ForbiddenException('Cannot create a builder outside your organisation');
+          const target = await this.orgRepo?.findOne({ where: { id: organisationId, deletedAt: IsNull() } });
+          if (!target || target.parentOrganisationId !== a.organisationId) {
+            throw new ForbiddenException('Cannot create a builder outside your organisation');
+          }
         }
-        organisationId = a.organisationId;
+        organisationId = organisationId ?? a.organisationId;
       } else if (a.role === RoleName.BUILDER_ADMIN) {
         if (!parentBuilderId || parentBuilderId !== a.builderId) {
           throw new ForbiddenException('Builder administrators may only create direct sub-builders');
@@ -199,12 +245,15 @@ export class BuildersService {
         throw new BadRequestException('Only one Sub-builder level is permitted');
       }
       if (!isSuper) {
-        const sameNetwork =
-          (a.role === RoleName.DISTRIBUTOR_ADMIN && parent.distributorId === a.distributorId) ||
-          (a.role === RoleName.ORGANISATION_ADMIN && parent.organisationId === a.organisationId) ||
-          (a.role === RoleName.BUILDER_ADMIN && parent.id === a.builderId);
-        if (!sameNetwork) {
-          throw new ForbiddenException('Parent builder is outside your network');
+        if (a.role === RoleName.ORGANISATION_ADMIN) {
+          await assertInBranch(this.repo.manager, user, { builderId: parent.id }, 'Parent builder is outside your network');
+        } else {
+          const sameNetwork =
+            (a.role === RoleName.DISTRIBUTOR_ADMIN && parent.distributorId === a.distributorId) ||
+            (a.role === RoleName.BUILDER_ADMIN && parent.id === a.builderId);
+          if (!sameNetwork) {
+            throw new ForbiddenException('Parent builder is outside your network');
+          }
         }
       }
       const count = await this.repo.count({
@@ -246,6 +295,40 @@ export class BuildersService {
       entityId: saved.id,
       distributorId: saved.distributorId ?? undefined,
       organisationId: saved.organisationId ?? undefined,
+      updatedValues: saved,
+    });
+    return saved;
+  }
+
+  /**
+   * Edits a builder's details. The caller must own the builder's branch: the
+   * Distributor (its network), an Organisation admin (builders under itself
+   * or its sub-organisations, and their sub-builders) or a Builder admin
+   * (itself and its sub-builders). The hierarchy itself is not changed here.
+   */
+  async update(user: AuthUser, id: string, dto: any) {
+    const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (!existing) throw new NotFoundException('Builder not found');
+    await assertInBranch(this.repo.manager, user, { builderId: existing.id }, 'Builder is outside your branch');
+    for (const field of ['distributorId', 'organisationId', 'parentBuilderId'] as const) {
+      if (dto?.[field] !== undefined && dto[field] !== (existing as any)[field]) {
+        throw new ForbiddenException('A builder\'s parent cannot be changed here');
+      }
+    }
+    if (dto?.name !== undefined && !String(dto.name).trim()) throw new BadRequestException('Builder name is required');
+    const prev = { ...existing };
+    for (const f of EDITABLE_FIELDS) if (dto?.[f] !== undefined) (existing as any)[f] = typeof dto[f] === 'string' ? dto[f].trim() : dto[f];
+    existing.updatedBy = user.username;
+    const saved = await this.repo.save(existing);
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'UPDATE',
+      entityType: 'builder',
+      entityId: saved.id,
+      distributorId: saved.distributorId ?? undefined,
+      organisationId: saved.organisationId ?? undefined,
+      previousValues: prev,
       updatedValues: saved,
     });
     return saved;

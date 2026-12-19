@@ -3,11 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as bcrypt from 'bcryptjs';
 import { DataSource } from 'typeorm';
-import { BuilderSocietyFoundation1710000000000 } from '../src/database/migrations/1710000000000-BuilderSocietyFoundation';
-import { InvitationBuilderScope1710000001000 } from '../src/database/migrations/1710000001000-InvitationBuilderScope';
-import { InvitationState1710000002000 } from '../src/database/migrations/1710000002000-InvitationState';
-import { StaffAndProjectHandoverFoundation1710000003000 } from '../src/database/migrations/1710000003000-StaffAndProjectHandoverFoundation';
-import { OperationsAndInvitationScopeFoundation1710000004000 } from '../src/database/migrations/1710000004000-OperationsAndInvitationScopeFoundation';
+import { migrate, migrations, entities } from '../src/database/migration-registry';
 import { User } from '../src/users/entities/user.entity';
 import { UserRoleAssignment } from '../src/users/entities/user-role-assignment.entity';
 import { RoleName } from '../src/common/enums/role.enum';
@@ -33,30 +29,6 @@ import { RoleName } from '../src/common/enums/role.enum';
 
 const MARKER = 'dev-db-init';
 const database = path.resolve(process.env.SQLITE_DB_PATH || 'saark_bms.sqlite');
-const migrations = [
-  BuilderSocietyFoundation1710000000000,
-  InvitationBuilderScope1710000001000,
-  InvitationState1710000002000,
-  StaffAndProjectHandoverFoundation1710000003000,
-  OperationsAndInvitationScopeFoundation1710000004000,
-];
-
-// Indexes the foundation migrations add only when they create the table
-// themselves; the entity-built schema already has the tables, so add them here.
-const migrationIndexes: Array<[string, string, string[]]> = [
-  ['IDX_equipment_history_device_created', 'equipment_lifecycle_history', ['device_id', 'created_at']],
-  ['IDX_handover_history_entity', 'project_handover_history', ['entity_type', 'entity_id']],
-  ['IDX_handover_requests_project_status', 'project_handover_requests', ['project_id', 'status']],
-  ['IDX_head_appointments_society_status', 'society_head_appointments', ['society_id', 'status']],
-  ['IDX_invitations_society', 'invitations', ['society_id']],
-  ['IDX_maintenance_tasks_society_status', 'maintenance_tasks', ['society_id', 'status']],
-  ['IDX_society_notices_society_status', 'society_notices', ['society_id', 'status']],
-  ['IDX_staff_assignments_society', 'staff_assignments', ['society_id']],
-  ['IDX_staff_assignments_user', 'staff_assignments', ['user_id']],
-  ['IDX_task_assignments_task', 'maintenance_task_assignments', ['task_id']],
-  ['IDX_task_completions_task', 'maintenance_task_completions', ['task_id']],
-  ['IDX_task_progress_task_created', 'maintenance_task_progress', ['task_id', 'created_at']],
-];
 
 async function existingTableCount(): Promise<number> {
   if (!fs.existsSync(database) || fs.statSync(database).size === 0) return 0;
@@ -116,19 +88,13 @@ async function main() {
   const source = new DataSource({
     type: 'sqlite',
     database,
-    entities: [path.join(__dirname, '..', 'src', '**', '*.entity.{ts,js}')],
+    entities,
     migrations,
     synchronize: false,
   });
   await source.initialize();
   try {
-    await source.synchronize();
-    // The foundation migrations are idempotent: on the entity-built schema they
-    // skip existing columns, add missing role rows and record themselves.
-    await source.runMigrations({ transaction: 'all' });
-    for (const [name, table, columns] of migrationIndexes) {
-      await source.query(`CREATE INDEX IF NOT EXISTS "${name}" ON "${table}" (${columns.map((c) => `"${c}"`).join(', ')})`);
-    }
+    await migrate(source, true);
     const recorded = await source.query(`SELECT COUNT(*) AS count FROM migrations`);
     console.log(`Created schema in ${database}; applied ${Number(recorded[0]?.count ?? 0)} foundation migration(s).`);
     await createSuperAdmin(source);
@@ -138,6 +104,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
+  console.error(error instanceof Error ? error.message.split(' -- PARAMETERS:')[0] : 'Initialization failed');
   process.exitCode = 1;
 });

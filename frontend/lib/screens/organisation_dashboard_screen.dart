@@ -4,6 +4,7 @@ import '../providers/auth_provider.dart';
 import '../widgets/builder_shell.dart';
 import '../widgets/business_dashboard_kit.dart';
 import '../widgets/organisation_shell.dart';
+import '../widgets/add_business_page.dart';
 
 class OrganisationDashboardScreen extends StatefulWidget {
   final void Function(String tabKey) onNavigateTab;
@@ -589,16 +590,9 @@ class _OrganisationDashboardScreenState
               label: 'Add Sub-organisation',
               icon: Icons.add,
               onTap: _subOrgsCount < 5
-                  ? () {
-                      final id = widget.organisationId;
-                      if (id != null && widget.onAddSubOrganisation != null) {
-                        widget.onAddSubOrganisation!(
-                          id,
-                          widget.organisationName ?? 'Organisation',
-                        );
-                      } else {
-                        widget.onNavigateTab('organisations');
-                      }
+                  ? () async {
+                      final created = await openAddBusinessPage(context, 'SUB_ORGANISATION');
+                      if (created && mounted) _load();
                     }
                   : null,
               disabledReason: 'Maximum of 5 direct Sub-organisations reached.',
@@ -608,7 +602,10 @@ class _OrganisationDashboardScreenState
           BmsQuickActionButton(
             label: 'Add Builder',
             icon: Icons.add,
-            onTap: () => widget.onNavigateTab('builders'),
+            onTap: () async {
+              final created = await openAddBusinessPage(context, 'BUILDER');
+              if (created && mounted) _load();
+            },
           ),
           const SizedBox(height: 6),
           BmsQuickActionButton(
@@ -621,12 +618,6 @@ class _OrganisationDashboardScreenState
             label: 'Create Project',
             icon: Icons.add,
             onTap: () => widget.onNavigateTab('projects'),
-          ),
-          const SizedBox(height: 6),
-          BmsQuickActionButton(
-            label: 'Invite Administrator',
-            icon: Icons.add,
-            onTap: () => widget.onNavigateTab('invitations'),
           ),
           const SizedBox(height: 6),
           BmsQuickActionButton(

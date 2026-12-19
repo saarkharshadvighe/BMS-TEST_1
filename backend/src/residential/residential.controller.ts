@@ -70,6 +70,16 @@ export class ResidentialController {
     return this.service.approveMembership(user, id);
   }
 
+  /** Society Head: add a resident directly to a flat of its own society (temporary password). */
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(RoleName.SOCIETY_ADMIN)
+  @Post('residents')
+  addResident(@CurrentUser() user: AuthUser, @Body() dto: any) {
+    return this.service.addResidentDirect(user, dto);
+  }
+
+
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(

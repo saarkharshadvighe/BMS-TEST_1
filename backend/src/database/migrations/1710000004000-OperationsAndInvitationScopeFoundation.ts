@@ -1,9 +1,6 @@
 import { MigrationInterface, QueryRunner, Table, TableColumn, TableForeignKey, TableIndex } from 'typeorm';
 
-/**
- * Remaining schema proposal. This migration is intentionally not registered
- * with scripts/migrate.ts until explicitly approved.
- */
+// Operational tables and invitation society scope.
 export class OperationsAndInvitationScopeFoundation1710000004000 implements MigrationInterface {
   name = 'OperationsAndInvitationScopeFoundation1710000004000';
 

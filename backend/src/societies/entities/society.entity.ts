@@ -1,8 +1,14 @@
-import { Entity, Column, ManyToOne, OneToMany, JoinColumn } from 'typeorm';
+import { Entity, Column, ManyToOne, OneToMany, JoinColumn, BeforeInsert } from 'typeorm';
+import * as crypto from 'crypto';
 import { BaseAuditEntity } from '../../common/entities/base.entity';
 import { Organisation } from '../../organisations/entities/organisation.entity';
 import { Tower } from '../../towers/entities/tower.entity';
 import { Builder } from '../../builders/entities/builder.entity';
+
+/** Resident-facing Society code, e.g. SOC-1A2B3C (same format as before). */
+export function generateSocietyCode(): string {
+  return `SOC-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
 
 @Entity('societies')
 export class Society extends BaseAuditEntity {
@@ -25,6 +31,13 @@ export class Society extends BaseAuditEntity {
 
   @Column({ name: 'society_code', nullable: true, unique: true })
   societyCode: string;
+
+  /** Every new Society gets its code on creation, so residents can use it
+   * immediately (previously codes were only filled in at backend start). */
+  @BeforeInsert()
+  assignSocietyCode() {
+    if (!this.societyCode) this.societyCode = generateSocietyCode();
+  }
 
   @Column()
   name: string;

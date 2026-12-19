@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/builder_shell.dart';
 import '../widgets/business_dashboard_kit.dart';
+import '../widgets/add_business_page.dart';
 
 class BuilderDashboardScreen extends StatefulWidget {
   final void Function(String tabKey) onNavigateTab;
@@ -514,7 +515,10 @@ class _BuilderDashboardScreenState extends State<BuilderDashboardScreen> {
           if (!_isSubBuilder)
             FilledButton(
               onPressed: subCount < 5
-                  ? () => widget.onNavigateTab('sub_builders')
+                  ? () async {
+                      final created = await openAddBusinessPage(context, 'SUB_BUILDER');
+                      if (created && mounted) _load();
+                    }
                   : null,
               style: FilledButton.styleFrom(
                 backgroundColor: BmsColors.primaryBlue,
@@ -538,15 +542,6 @@ class _BuilderDashboardScreenState extends State<BuilderDashboardScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
             child: const Text('Add Society', style: TextStyle(fontSize: 12)),
-          ),
-          FilledButton(
-            onPressed: () => widget.onNavigateTab('invitations'),
-            style: FilledButton.styleFrom(
-              backgroundColor: BmsColors.primaryBlue,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            ),
-            child: const Text('Invite Administrator',
-                style: TextStyle(fontSize: 12)),
           ),
           FilledButton(
             onPressed: () => widget.onNavigateTab('infrastructure'),

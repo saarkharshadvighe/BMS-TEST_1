@@ -31,6 +31,16 @@ class AuthProvider extends ChangeNotifier {
   bool get isAuthenticated => _token != null && _user != null;
   bool get isLoading => _loading;
 
+  /// True while the account still uses a temporary password set by an
+  /// administrator (Society Head / directly added resident). The backend
+  /// refuses every other call until it is changed.
+  bool get mustChangePassword => _user?['mustChangePassword'] == true;
+
+  /// Residents (viewer-only accounts) follow the 8-character rule; every
+  /// administrator account follows the 12-character rule.
+  int get passwordMinLength =>
+      assignments.isNotEmpty && assignments.every((a) => a['role'] == 'viewer') ? 8 : 12;
+
   List<dynamic> get assignments => (_user?['assignments'] as List<dynamic>?) ?? [];
 
   String get primaryRole {
@@ -112,6 +122,7 @@ class AuthProvider extends ChangeNotifier {
       });
       _token = res['accessToken'];
       _user = Map<String, dynamic>.from(res['user']);
+      if (res['mustChangePassword'] == true) _user!['mustChangePassword'] = true;
       _workspace = Map<String, dynamic>.from(res['user']['workspace'] as Map);
       api.setToken(_token);
       final prefs = await SharedPreferences.getInstance();
@@ -139,6 +150,18 @@ class AuthProvider extends ChangeNotifier {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  /// Replaces the temporary password; clears [mustChangePassword] on success.
+  Future<void> changePassword(String currentPassword, String newPassword) async {
+    await api.post('/auth/change-password', {
+      'currentPassword': currentPassword,
+      'newPassword': newPassword,
+    });
+    if (_user != null) {
+      _user = {..._user!, 'mustChangePassword': false};
+    }
+    notifyListeners();
   }
 
   Future<void> logout() async {

@@ -26,4 +26,16 @@ export class Builder extends BaseAuditEntity {
 
   @Column({ nullable: true })
   contact: string;
+
+  @Column({ nullable: true })
+  email: string;
+
+  @Column({ nullable: true })
+  address: string;
+
+  @Column({ nullable: true })
+  gstin: string;
+
+  @Column({ nullable: true })
+  rera: string;
 }

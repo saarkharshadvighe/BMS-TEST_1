@@ -41,12 +41,12 @@ export class BuilderSocietyFoundation1710000000000 implements MigrationInterface
       name: 'FK_societies_builder_id', columnNames: ['builder_id'], referencedTableName: 'builders', referencedColumnNames: ['id'], onDelete: 'NO ACTION', onUpdate: 'NO ACTION',
     });
     const societyTable = await queryRunner.getTable('societies');
-    if (societyTable && !societyTable.foreignKeys.some((fk) => fk.name === builderForeignKey.name)) await queryRunner.createForeignKey('societies', builderForeignKey);
+    if (societyTable && !societyTable.foreignKeys.some((fk) => fk.columnNames.length === 1 && fk.columnNames[0] === 'builder_id' && fk.referencedTableName === 'builders')) await queryRunner.createForeignKey('societies', builderForeignKey);
     const assignmentForeignKey = new TableForeignKey({
       name: 'FK_user_role_assignments_builder_id', columnNames: ['builder_id'], referencedTableName: 'builders', referencedColumnNames: ['id'], onDelete: 'NO ACTION', onUpdate: 'NO ACTION',
     });
     const assignmentTable = await queryRunner.getTable('user_role_assignments');
-    if (assignmentTable && !assignmentTable.foreignKeys.some((fk) => fk.name === assignmentForeignKey.name)) await queryRunner.createForeignKey('user_role_assignments', assignmentForeignKey);
+    if (assignmentTable && !assignmentTable.foreignKeys.some((fk) => fk.columnNames.length === 1 && fk.columnNames[0] === 'builder_id' && fk.referencedTableName === 'builders')) await queryRunner.createForeignKey('user_role_assignments', assignmentForeignKey);
 
     const refreshedSocietyIndexes = await queryRunner.getTable('societies');
     if (!refreshedSocietyIndexes?.indices.some((index) => index.name === 'IDX_societies_builder_id')) {

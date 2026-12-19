@@ -12,6 +12,10 @@ import { RoleName } from '../common/enums/role.enum';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
 import { StaffAssignment } from '../staff/entities/staff-assignment.entity';
+import { businessScopeSql } from '../common/helpers/network.helper';
+
+/** Where a resident's reported problem is (optional on the complaint). */
+export const COMPLAINT_LOCATIONS = ['My flat', 'Common area'];
 
 @Injectable()
 export class ComplaintsService {
@@ -39,7 +43,14 @@ export class ComplaintsService {
       .where('c.deletedAt IS NULL')
       .orderBy('c.createdAt', 'DESC');
     if (user.activeAssignment.role === RoleName.VIEWER) {
-      qb.andWhere('c.residentId = :residentId', { residentId: user.userId });
+      const active = user.activeAssignment;
+      if (!active.societyId || !active.flatId || (societyId && societyId !== active.societyId)) {
+        throw new ForbiddenException('Access denied to this property');
+      }
+      qb.andWhere('c.residentId = :residentId', { residentId: user.userId })
+        .andWhere('c.societyId = :societyId AND c.flatId = :flatId', {
+          societyId: active.societyId, flatId: active.flatId,
+        });
     } else if (user.activeAssignment.role === RoleName.SOCIETY_ADMIN) {
       const activeSocietyId = user.activeAssignment.societyId;
       if (societyId && societyId !== activeSocietyId) {
@@ -54,22 +65,32 @@ export class ComplaintsService {
       ScopeHelper.assertSocietyAccess(user, society.id, society.organisationId, society.distributorId);
       qb.andWhere('c.societyId = :societyId', { societyId });
     } else if (!ScopeHelper.isSuperAdmin(user)) {
-      const a = user.activeAssignment;
-      if (a.role === RoleName.ORGANISATION_ADMIN && a.organisationId) {
-        qb.andWhere('c.societyId IN (SELECT s.id FROM societies s WHERE s.organisation_id = :organisationId AND s.deleted_at IS NULL)', { organisationId: a.organisationId });
-      } else if (a.role === RoleName.DISTRIBUTOR_ADMIN && a.distributorId) {
-        qb.andWhere('c.societyId IN (SELECT s.id FROM societies s LEFT JOIN organisations o ON o.id = s.organisation_id WHERE s.distributor_id = :distributorId OR o.distributor_id = :distributorId)', { distributorId: a.distributorId });
-      } else {
-        qb.andWhere('1 = 0');
-      }
+      // Own business and everything below it (Distributor: whole network by
+      // real chain; Organisation: incl. its Builders' societies).
+      const scope = businessScopeSql(user.activeAssignment);
+      if (scope) qb.andWhere(`c.societyId IN (${scope.societies})`, scope.params);
+      else qb.andWhere('1 = 0');
     }
     if (status) qb.andWhere('c.status = :status', { status });
     return qb.getMany();
   }
 
-  async create(user: AuthUser, dto: Partial<Complaint>) {
+  async create(user: AuthUser, dto: Partial<Complaint> & { sensorSnapshot?: unknown }) {
     if (!dto.category || !dto.description) {
       throw new BadRequestException('Category and description are required');
+    }
+    const location = dto.location == null || dto.location === '' ? null : String(dto.location);
+    if (location !== null && !COMPLAINT_LOCATIONS.includes(location)) {
+      throw new BadRequestException(`Location must be one of: ${COMPLAINT_LOCATIONS.join(', ')}`);
+    }
+    let sensorSnapshot: string | null = null;
+    if (dto.sensorSnapshot != null) {
+      const raw = dto.sensorSnapshot;
+      if (typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new BadRequestException('sensorSnapshot must be a JSON object');
+      }
+      sensorSnapshot = JSON.stringify(raw);
+      if (sensorSnapshot.length > 4000) throw new BadRequestException('sensorSnapshot is too large');
     }
     let property = {
       societyId: dto.societyId ?? null,
@@ -88,8 +109,13 @@ export class ComplaintsService {
       property = { societyId: a.societyId, towerId: a.towerId, flatId: a.flatId };
     }
     await this.assertPropertyAccess(user, property.societyId, property.towerId, property.flatId);
+    // Only client-settable fields; status, assignment and escalation are server-owned.
     const entity = this.repo.create({
-      ...dto,
+      category: dto.category,
+      description: dto.description,
+      priority: dto.priority ?? 'Normal',
+      location,
+      sensorSnapshot,
       ...property,
       residentId: user.userId,
       residentName: user.username,

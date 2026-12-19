@@ -50,7 +50,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       final res = await context
           .read<AuthProvider>()
           .api
-          .get('/residential/society-lookup?code=${_codeCtrl.text.trim()}');
+          .get('/residential/society-lookup?code=${Uri.encodeQueryComponent(_codeCtrl.text.trim().toUpperCase())}');
       final soc = Map<String, dynamic>.from(res as Map);
       final towers = await context
           .read<AuthProvider>()
@@ -300,9 +300,11 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                         children: [
                           Expanded(
                             child: TextField(
+                              key: const ValueKey('join-society-code'),
                               controller: _codeCtrl,
+                              textCapitalization: TextCapitalization.characters,
                               decoration: const InputDecoration(
-                                labelText: 'Society Code (e.g. SOC-XXXXXX)',
+                                labelText: 'Society code (ask your Society Head)',
                                 border: OutlineInputBorder(),
                               ),
                             ),

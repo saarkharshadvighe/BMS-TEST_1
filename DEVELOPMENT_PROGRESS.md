@@ -1,5 +1,191 @@
 # SAARK BMS — Development Progress
 
+## Remove / disable businesses and restored Network Hierarchy look (2026-12-19, latest)
+
+Step 0: confirmed that the resident redesign was completed by a later agent, so no new resident code was added. Task A: added business disable/enable/remove endpoints, login and session blocking for disabled or removed businesses, the UI ⋮ menu on cards and the detail view, and type-the-name confirmation. Task B: the Distributor, Organisation and Builder Network Hierarchy pages again use the original column explorer, fed by the scoped `/hierarchy/network` tree. No migration and no database changes. See PROJECT_HANDOVER.md for the files changed.
+
+- Backend: `npm run build` passed; `node --test test/*.test.cjs`: 112 tests, 112 passed, 0 failed, 0 skipped (5 new in business-removal.test.cjs).
+- Frontend: `flutter analyze`: 0 errors, 167 info/warnings (all non-blocking). `flutter test`: 122 passed (5 new lifecycle tests, hierarchy test updated). `flutter build web`: passed.
+- `git diff --check`: passed (line-ending notices only).
+- Not verified: authenticated browser or Mailpit flows. The running :3000 backend needs a restart to pick up the new endpoints.
+
+## Stage 2 • database stabilization and secure packaging (2026-12-19)
+
+Replaced divergent migration lists with a transactional registry. Restored missing Join audit fields and foundation constraints. Fresh CLI initialization recorded ten entries. Both migration aliases subsequently applied zero. Disposable copies with 2, 3, 4, 5, 7, 8, 9 and 10 prior ledger entries converged to the same normalized schema and retained prior history and row values. Versions 2 and 3 here refer to ledger counts. Their historical staff migration added two missing role definitions without changing assignments. A deliberately incompatible column caused rollback.
+
+The startup sample network is now opt-in for development. Test fixtures no longer copy or inherit a developer database. Backend build passed and 107 tests passed twice, with an explicit parent path and without one. Flutter tests passed 117/117, analyzer reported 0 errors, 7 warnings and 157 info findings, and the isolated web build passed. Two allowlisted exports were byte-identical and contained 246 entries. Unsafe path and digest tests rejected the test inputs. No original database migration, staging, commit, branch change, push, credential rotation or history rewrite was performed.
+
+## Resident water and issue reporting (2026-12-19)
+
+Completed resident UI integration, live/null handling, accessible navigation and gauges, session notice indicator, report freshness and scoped backend access. Updated obsolete resident dashboard expectations. No database migration run.
+
+- Nest build passed. Node tests: 103 total, 102 passed, 0 failed, 1 skipped (isolated proposed-migration copy test). Authenticated HTTP tests used a temporary database copy.
+- Flutter analyze --no-pub: 0 errors, 164 info/warnings. Flutter test --no-pub: 117 passed. Flutter web release build passed using local web resources. Git diff --check passed.
+- Widget tests used fixture APIs, including stream changes at 360/430 px, navigation, paused readings, reduced motion and semantics. Browser smoke check: local web root 200, Residential sign-in opened, unauthenticated complaints returned 401. No real-account browser submission, physical phone actions, photo upload or hardware control.
+
+## Final onboarding rules: credentials-based Society Heads, parent-managed subs, simplified resident app (2026-12-19, final)
+
+**Changes:** see PROJECT_HANDOVER.md (same date) for the full list:
+- invite endpoints restricted to Super Admin / Distributor;
+- sub-business invites return 400;
+- branch resolver and `PATCH /builders/:id`;
+- Society Head credentials appointment, replace and reset;
+- `must_change_password` with `POST /auth/change-password` and guard enforcement;
+- `POST /residential/residents`;
+- frontend forced password screen, Appoint Head dialog, Belongs-to dropdown, direct resident add, resident home, `#/society-head` route and footer;
+- Material/invite/stat bug fixes.
+
+**Migration:** `UserMustChangePassword1710000008000` applied to the local dev DB after a backup, and recorded in `migrations`.
+
+**Verification (sequential):**
+- `backend: npm.cmd run build`: OK.
+- `node --test test/*.test.cjs`: 102 tests, 101 pass, 0 fail, 1 skipped (already skipped before). This includes 7 new tests in `society-head-credentials.test.cjs`.
+- `frontend: flutter analyze`: 0 errors (157 info/warnings; the 7 warnings were all there before).
+- `flutter test`: 104/104 pass, including 5 new tests in `final_onboarding_rules_test.dart` and the rewritten `societies_head_actions_test.dart` (5).
+- `flutter build web`: OK.
+- `git diff --check`: clean (line-ending notices only).
+- Not verified: an authenticated browser session and the Mailpit inbox.
+
+## Distributor add / invite blocker fix (2026-12-19, later)
+
+**Reproduction:** real HTTP against a temporary copy of the database, with app-minted sessions for the Bajaj Distributor, an Organisation admin and a Builder admin. Every create and invite endpoint returned 201. The root causes were in the UI (see PROJECT_HANDOVER.md).
+
+**Changes:**
+- Invite dialog step 1 redesign.
+- Add-form error placement, plus a success snackbar with "Invite administrator now".
+- Readable ApiClient validation messages.
+- Scope checks added to invites to existing businesses for Organisation and Builder admins.
+
+**Verification (sequential):**
+- `backend: npm.cmd run build`: OK.
+- `node --test test/*.test.cjs`: 95 tests, 94 pass, 0 fail, 1 skipped.
+- `frontend: flutter analyze`: 0 errors (149 existing info/warnings).
+- `flutter test`: 98/98 pass, including 8 new tests in `business_add_invite_test.dart`.
+- `flutter build web`: OK.
+- `git diff --check`: clean.
+- Not verified: an authenticated browser session and the Mailpit inbox.
+
+## Full-page Add flow, network scope and tree, Society Head activation fix, no test emails (2026-12-19)
+
+- Add flows: `openAddBusinessPage` pushes `OrganisationFormScreen` / `BuilderFormScreen` (new `scopeLine`, `usageLine` and `blockedReason` parameters). It is wired into the list pages, the Quick Actions and the legacy Organisation/Builder dashboards. Dialog fixed-type code removed. `POST /builders` defaults a lead Builder admin's parent from the JWT.
+- Scope: `businessScopeSql` is used by the societies, towers, complaints, users, resident-count and audit-log lists. New `GET /hierarchy/network`. Frontend `NetworkTreeScreen`, `NetworkNodeDetail` and `NetworkBreakdownTable`. Role-fitting list titles and chips.
+- Bug fix: activation route matched by path (`activationRouteFor`); prompt without Cancel; routing by invited role; network brand on the activation page, the Society Head email and Society Head workspace branding (Builder societies).
+- Test mail: `MAIL_TRANSPORT=test` in-memory transport, forced by `test-env.cjs` in every backend test file.
+- Tests added: backend `network-scope.test.cjs` (8); frontend `society_head_activation_test.dart` (8) and rewritten/added Add-page, title and network tests in `business_role_workspace_test.dart` (21 total). One backend expectation was updated on purpose: an Organisation now sees its Builders' equipment issues.
+- Verification:
+  - `npm.cmd run build`: OK.
+  - `node --test test/*.test.cjs`: 94 tests, 93 pass, 0 fail, 1 skipped.
+  - `flutter analyze`: 0 errors (148 info/warning issues).
+  - `flutter test`: 90/90 passed.
+  - `flutter build web`: OK.
+  - `git diff --check`: clean.
+  - No browser or Mailpit verification.
+
+## Directory "Add …" buttons use the onboarding dialog (2026-12-18)
+
+- In the Organisation and Builder workspaces, Add on the admin's own Sub-organisations, Builders and Sub-builders lists now opens `BusinessOnboardingDialog(fixedBusinessType: …)`, and the list reloads on close. Edit, Distributor/Super Admin directories and parent-view still use the existing form screens.
+- Removed the old org-workspace create-form derivation, the dead `_field` helper and an unused import from `builders_screen.dart`.
+- Tests: 3 new widget tests in `business_role_workspace_test.dart` (Sub-organisation with limit text and reload; Builder with reload; Sub-builder).
+- Verification: `flutter analyze` 0 errors (144 existing info/warning issues); `flutter test` 78/78 passed; `git diff --check` clean. Backend not changed or re-run. No browser or Mailpit verification.
+
+## Org/Builder white-label sidebar, trimmed menus, focused onboarding dialog (2026-12-18)
+- Frontend changes:
+  - `business_dashboard_kit.dart`: white-label header params.
+  - `business_role_shell.dart`: brand resolution and Overview redirect; removed screens are no longer routed.
+  - `business_role_config.dart`: child properties/people groups without projects, handover or invitations; quick actions; type titles.
+  - `distributor_dashboard_screen.dart`: child paths, stat cards, attention rows, quick actions with limits and dialog modes.
+  - `business_onboarding_dialog.dart`: `fixedBusinessType`/`existingOnly` modes.
+  - `builders_screen.dart`, `invitations_screen.dart`, `users_screen.dart`, legacy org/builder dashboards: dialog modes.
+  - `test/business_role_workspace_test.dart` rewritten (14 tests).
+- Backend changes:
+  - `distributors.service.ts`: branding resolution for builders and sub-organisations.
+  - `test/business-role-authority.test.cjs`: branding checks.
+- Verification:
+  - Frontend: `flutter analyze` 0 errors (147 info/warning); `flutter test` 75/75 passed.
+  - Backend: `node --test test/*.test.cjs`: 86 tests, 85 passed, 0 failed, 1 skipped.
+  - No commit or push.
+
+## Join request approve without invitation; rejection email (2026-12-18)
+- Changes:
+  - `business-onboarding.service.ts`: `createBusinessRecord` extracted.
+  - `join-requests.service.ts`: transactional approve without invitation; rejection email.
+  - `test/join-requests.test.cjs`: extended, plus a new reject test.
+- Verification: backend `node --test test/*.test.cjs`: 85 tests, 84 passed, 0 failed, 1 skipped. `git diff --check` passed. No commit or push.
+
+## Portal separation, join requests, list refresh, sign-up validation (2026-12-18)
+- Backend changes:
+  - `auth.service.ts`: `networkOf` resolver; independent-only Organisation/Builder portals; Distributor portal uses the same resolver.
+  - `distributor-applications.service.ts`: `inDistributorNetwork` in the verify response.
+  - `join-requests.service.ts`: password hash stripped from the list; approval email sent.
+- Backend tests:
+  - `business-role-authority.test.cjs`: new portal-separation test.
+  - `join-requests.test.cjs`: list without hash; approval email; business and admin created.
+  - `pre-push-safety.test.cjs`: network admin signs in via Distributor.
+- Frontend changes:
+  - `business_role_config.dart`: `join_requests` nav item, Distributor only.
+  - `business_dashboard_kit.dart`: `navBadges`.
+  - `distributor_shell.dart`: pending count and badge.
+  - `join_requests_screen.dart`: `onPendingCount`.
+  - `distributor_dashboard_screen.dart`: Join requests attention row.
+  - `activate_invitation_screen.dart`: network-aware sign-in routing.
+  - 6 screens: reload after any dialog close.
+  - `organisation_portal_screen.dart`: validation and layout.
+  - New `test/distributor_join_and_portals_test.dart` (9 tests).
+- Verification:
+  - Backend: build passed; `node --test test/*.test.cjs`: 84 tests, 83 passed, 0 failed, 1 skipped.
+  - Frontend: `flutter analyze` 0 errors (147 info/warning); `flutter test` 68/68 passed; `flutter build web` passed.
+  - Repository: `git diff --check` passed.
+  - No commit or push.
+
+## Pre-push safety and login-flow test update (2026-12-18)
+- Frontend:
+  - `business_login_flow_test.dart` rewritten for the approved Builder portal and 3-tab Distributor portal.
+  - `activate_invitation_screen.dart` keeps the root route after activation (defect found by the updated test).
+  - `business_role_workspace_test.dart` lint fix.
+- Backend:
+  - New `src/common/config/required-env.ts`.
+  - `JWT_SECRET` and `MAIL_FROM_ADDRESS` fallbacks removed (`jwt.strategy.ts`, `auth.module.ts`, `mail.service.ts`); startup check in `main.ts`.
+  - `seed.service.ts` reads `DEV_SUPERADMIN_*` and refuses without a password.
+  - Swagger password example removed.
+  - `Society` `@BeforeInsert` code generation; `residential.service.ts` uses the shared generator.
+  - New `test/helpers/test-env.cjs` (wired into the isolated-db helper and 3 suites) and `test/pre-push-safety.test.cjs`.
+- Repository:
+  - `git rm --cached backend/saark_bms.sqlite.bak`.
+  - `.gitignore` additions.
+  - `.env.example` and `DEVELOPER_SETUP.md` updated.
+- Verification:
+  - Backend: build passed; `node --test test/*.test.cjs`: 83 tests, 82 passed, 0 failed, 1 skipped.
+  - Frontend:
+    - `flutter analyze`: 0 errors (146 issues: info/warning only).
+    - `flutter test`: 59/59 passed.
+    - `flutter build web`: passed.
+  - Repository: `git diff --check` passed. No `.env`, `.sqlite` or `.bak` file is tracked or untracked-unignored.
+  - No commit or push.
+
+## Organisation / Builder role dashboards (2026-12-18)
+- Pre-task checks:
+  - `flutter analyze`: 0 errors (143 issues).
+  - Backend: 1 failure (`SQLITE_BUSY`) from suites writing to the live developer database. Fixed with `test/helpers/isolated-db.cjs`.
+- Backend changes:
+  - `auth.service.ts`: issued portal for network admins.
+  - `complaints.service.ts`: builder and sub-organisation scope.
+  - New `test/business-role-authority.test.cjs`.
+- Frontend changes:
+  - New `business_role_config.dart` and `business_role_shell.dart`.
+  - `organisation_shell.dart` and `builder_shell.dart` are now wrappers.
+  - `distributor_shell.dart` uses the config and pushes child workspaces from search.
+  - Role-aware `distributor_dashboard_screen.dart` and `settings_screen.dart`; `reports_screen.dart` gains `distributorScope`.
+  - `business_dashboard_kit.dart`: banner, Partner-of line, role label.
+  - New `test/business_role_workspace_test.dart`.
+- Verification:
+  - Backend: `npm run build` passed; `node --test test/*.test.cjs`: 80 tests, 79 passed, 0 failed, 1 skipped.
+  - Frontend:
+    - `flutter analyze`: 0 errors (145 issues; the 2 new ones are the repo-wide `material.dart` deprecation info).
+    - `flutter test`: 57 passed, 2 failed (`business_login_flow_test.dart`; resolved in the follow-up checkpoint above).
+    - `flutter build web`: passed.
+  - Repository: `git diff --check` passed.
+  - Not performed: authenticated browser and Mailpit checks. No commit or push.
+
 ## Pre-push readiness audit (2026-12-16)
 - Reproduced a fresh clone in the scratchpad (tracked and unignored files only, `npm ci`, own database, port 3101) and confirmed it crashed with "no such table": the working tree uses `synchronize: false` and has no base-schema step.
 - Added `backend/scripts/init-dev-db.ts` (`npm run db:init`, guarded), `npm run start:local`, a full `.env.example`, `DEVELOPER_SETUP.md` and README setup updates. Made `creation-workflow-e2e.test.cjs` self-contained. Redacted a personal email address in PROJECT_HANDOVER.md.

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { BuildersService } from './builders.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -7,6 +7,7 @@ import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorat
 import { Roles } from '../common/decorators/roles.decorator';
 import { RoleName } from '../common/enums/role.enum';
 import { CreateBuilderDto } from './dto/create-builder.dto';
+import { BusinessLifecycleService } from '../business-lifecycle/business-lifecycle.service';
 
 @ApiTags('Builders')
 @ApiBearerAuth()
@@ -14,7 +15,7 @@ import { CreateBuilderDto } from './dto/create-builder.dto';
 @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN)
 @Controller('builders')
 export class BuildersController {
-  constructor(private readonly service: BuildersService) {}
+  constructor(private readonly service: BuildersService, private readonly lifecycle?: BusinessLifecycleService) {}
 
   @Get()
   findAll(
@@ -31,6 +32,13 @@ export class BuildersController {
     return this.service.create(user, dto);
   }
 
+  /** Edit a builder or sub-builder inside the caller's own branch. */
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN)
+  @Patch(':id')
+  update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    return this.service.update(user, id, dto);
+  }
+
   @Get(':id')
   findOne(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.findOne(user, id);
@@ -41,9 +49,31 @@ export class BuildersController {
     return this.service.getOverview(user, id);
   }
 
-  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN)
+  // Only the Distributor workspace (and Super Admin) invites administrators.
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN)
   @Post(':id/invite-administrator')
   inviteAdministrator(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
     return this.service.inviteAdministrator(user, id, dto);
+  }
+
+  /** What is still under it (the Remove dialog lists this). */
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN)
+  @Get(':id/removal-check')
+  removalCheck(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.lifecycle!.removalCheck(user, 'builder', id);
+  }
+
+  /** Disable / enable (reversible). Its administrator cannot sign in while disabled. */
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN)
+  @Patch(':id/status')
+  setStatus(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { isEnabled?: unknown }) {
+    return this.lifecycle!.setEnabled(user, 'builder', id, body?.isEnabled);
+  }
+
+  /** Soft delete; refused (409) while sub-businesses or societies remain. */
+  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN)
+  @Delete(':id')
+  remove(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() body: { confirmName?: unknown }) {
+    return this.lifecycle!.remove(user, 'builder', id, body?.confirmName);
   }
 }
