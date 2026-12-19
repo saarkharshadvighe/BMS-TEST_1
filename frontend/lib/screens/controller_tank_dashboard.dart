@@ -343,7 +343,9 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                               ? 'Simulation ON — $connectedCount/8 tank(s) live (3s).'
                               : hwConnected
                                   ? 'Hardware Connected — $connectedCount/8 tank(s) live.'
-                                  : 'Hardware Not Connected — $connectedCount tank(s). Toggle "Live Sim" to preview.',
+                                  : widget.readOnlyMode
+                                      ? 'Hardware Not Connected — $connectedCount tank(s).'
+                                      : 'Hardware Not Connected — $connectedCount tank(s). Toggle "Live Sim" to preview.',
                           style: const TextStyle(fontSize: 12),
                         ),
                       ),

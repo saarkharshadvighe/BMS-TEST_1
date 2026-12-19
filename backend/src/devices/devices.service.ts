@@ -271,19 +271,24 @@ export class DevicesService {
       : null;
 
     if (!tower || !society) throw new NotFoundException('Device parent scope not found');
-    if (
-      user.activeAssignment.role === 'viewer' &&
-      society.id !== user.activeAssignment.societyId &&
-      dev.flatId !== user.activeAssignment.flatId
-    ) {
-      throw new ForbiddenException('Access denied to this device');
+    if (user.activeAssignment.role === 'viewer') {
+      const sameSociety =
+        Boolean(user.activeAssignment.societyId) &&
+        society.id === user.activeAssignment.societyId;
+      const sameFlat =
+        Boolean(user.activeAssignment.flatId) &&
+        dev.flatId === user.activeAssignment.flatId;
+      if (!sameSociety && !sameFlat) {
+        throw new ForbiddenException('Access denied to this device');
+      }
+    } else {
+      ScopeHelper.assertSocietyAccess(
+        user,
+        society.id,
+        society.organisationId,
+        society.distributorId,
+      );
     }
-    ScopeHelper.assertSocietyAccess(
-      user,
-      society.id,
-      society.organisationId,
-      society.distributorId,
-    );
 
     const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
     return {
