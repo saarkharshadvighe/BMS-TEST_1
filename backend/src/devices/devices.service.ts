@@ -213,10 +213,17 @@ export class DevicesService {
     }
 
     if (user.activeAssignment.role === 'viewer') {
-      if (!user.activeAssignment.flatId) return [];
-      qb.andWhere('dev.flatId = :residentFlatId', {
-        residentFlatId: user.activeAssignment.flatId,
-      });
+      if (user.activeAssignment.societyId) {
+        qb.andWhere('s.id = :viewerSocietyId', {
+          viewerSocietyId: user.activeAssignment.societyId,
+        });
+      } else if (user.activeAssignment.flatId) {
+        qb.andWhere('dev.flatId = :residentFlatId', {
+          residentFlatId: user.activeAssignment.flatId,
+        });
+      } else {
+        return [];
+      }
     } else if (!ScopeHelper.isSuperAdmin(user)) {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
@@ -266,6 +273,7 @@ export class DevicesService {
     if (!tower || !society) throw new NotFoundException('Device parent scope not found');
     if (
       user.activeAssignment.role === 'viewer' &&
+      society.id !== user.activeAssignment.societyId &&
       dev.flatId !== user.activeAssignment.flatId
     ) {
       throw new ForbiddenException('Access denied to this device');

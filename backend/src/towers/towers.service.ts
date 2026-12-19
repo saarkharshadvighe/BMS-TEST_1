@@ -51,7 +51,12 @@ export class TowersService {
       qb.andWhere('(t.name LIKE :q OR t.code LIKE :q)', { q: `%${search}%` });
     }
 
-    if (!ScopeHelper.isSuperAdmin(user)) {
+    if (user.activeAssignment?.role === RoleName.VIEWER) {
+      if (!user.activeAssignment.societyId) return [];
+      qb.andWhere('s.id = :viewerSocId', {
+        viewerSocId: user.activeAssignment.societyId,
+      });
+    } else if (!ScopeHelper.isSuperAdmin(user)) {
       const distIds = user.assignments.map((a) => a.distributorId).filter(Boolean);
       const orgIds = user.assignments.map((a) => a.organisationId).filter(Boolean);
       const socIds = user.assignments.map((a) => a.societyId).filter(Boolean);

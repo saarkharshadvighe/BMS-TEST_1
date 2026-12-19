@@ -15,6 +15,7 @@ class ControllerTankDashboard extends StatefulWidget {
   final String? towerName;
   final VoidCallback onBack;
   final Future<void> Function(Map<String, dynamic> device) onEditDevice;
+  final bool readOnlyMode;
 
   const ControllerTankDashboard({
     super.key,
@@ -23,6 +24,7 @@ class ControllerTankDashboard extends StatefulWidget {
     this.towerName,
     required this.onBack,
     required this.onEditDevice,
+    this.readOnlyMode = false,
   });
 
   @override
@@ -269,18 +271,19 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                   if (device != null)
                     StatusBadge.connection(
                         device['connectionStatus'] ?? 'Not Connected'),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('Live Sim', style: TextStyle(fontSize: 12)),
-                      const SizedBox(width: 4),
-                      Switch(
-                        value: simMode,
-                        onChanged: _toggleSimulation,
-                      ),
-                    ],
-                  ),
-                  if (device != null) ...[
+                  if (!widget.readOnlyMode)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Live Sim', style: TextStyle(fontSize: 12)),
+                        const SizedBox(width: 4),
+                        Switch(
+                          value: simMode,
+                          onChanged: _toggleSimulation,
+                        ),
+                      ],
+                    ),
+                  if (device != null && !widget.readOnlyMode) ...[
                     OutlinedButton.icon(
                       onPressed: () =>
                           setState(() => _showRegisterDebug = true),
@@ -422,12 +425,16 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                 return TankCardWidget(
                                   tank: t,
                                   isUpdatingRelay: _updatingSlot == slot,
-                                  onSetRelayMode: (mode) =>
-                                      _setRelayMode(slot, mode),
-                                  onSetRelayCommand: (cmd) =>
-                                      _setRelayCommand(slot, cmd),
-                                  onOpenSettings: () => setState(
-                                      () => _selectedTankForSettings = t),
+                                  onSetRelayMode: widget.readOnlyMode
+                                      ? null
+                                      : (mode) => _setRelayMode(slot, mode),
+                                  onSetRelayCommand: widget.readOnlyMode
+                                      ? null
+                                      : (cmd) => _setRelayCommand(slot, cmd),
+                                  onOpenSettings: widget.readOnlyMode
+                                      ? null
+                                      : () => setState(
+                                          () => _selectedTankForSettings = t),
                                 );
                               },
                             );

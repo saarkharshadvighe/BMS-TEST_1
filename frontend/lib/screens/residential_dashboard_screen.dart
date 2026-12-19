@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/status_badge.dart';
+import 'devices_screen.dart';
 
 class ResidentialDashboardScreen extends StatefulWidget {
   const ResidentialDashboardScreen({super.key});
@@ -133,21 +134,7 @@ class _ResidentialDashboardScreenState
                     ],
                   ),
                 ),
-                ListView.builder(
-                  padding: const EdgeInsets.all(20),
-                  itemCount: _devices.length,
-                  itemBuilder: (_, i) {
-                    final d = _devices[i];
-                    return Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.sensors, color: teal),
-                        title: Text(d['name'] ?? ''),
-                        subtitle: Text(
-                            'Status: ${d['connectionStatus'] ?? 'Not Connected'}'),
-                      ),
-                    );
-                  },
-                ),
+                const DevicesScreen(readOnlyResidentMode: true),
                 Column(
                   children: [
                     Padding(
@@ -211,7 +198,8 @@ class _ResidentialDashboardScreenState
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.sensors), label: 'Equipment'),
+          NavigationDestination(
+              icon: Icon(Icons.water_drop_outlined), label: 'Towers & Tanks'),
           NavigationDestination(
               icon: Icon(Icons.report_problem_outlined), label: 'Complaints'),
           NavigationDestination(

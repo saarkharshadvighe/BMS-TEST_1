@@ -9,7 +9,9 @@ import 'controller_tank_dashboard.dart';
 import 'register_debug_screen.dart';
 
 class DevicesScreen extends StatefulWidget {
-  const DevicesScreen({super.key});
+  final bool readOnlyResidentMode;
+
+  const DevicesScreen({super.key, this.readOnlyResidentMode = false});
 
   @override
   State<DevicesScreen> createState() => _DevicesScreenState();
@@ -225,13 +227,20 @@ class _DevicesScreenState extends State<DevicesScreen> {
     }
   }
 
+  bool get _isViewerReadOnly {
+    if (widget.readOnlyResidentMode) return true;
+    final auth = context.read<AuthProvider>();
+    return auth.activePortal == 'residential' ||
+        (!auth.isSuperAdmin && auth.primaryRole == 'viewer');
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (_debugController != null) {
+    if (_debugController != null && !_isViewerReadOnly) {
       return RegisterDebugScreen(
         deviceId: _debugController!['id'],
         deviceName: (_debugController!['name'] ?? 'Controller').toString(),
@@ -248,20 +257,27 @@ class _DevicesScreenState extends State<DevicesScreen> {
             (s) => s?['id'] == _activeTower?['societyId'],
             orElse: () => null,
           )?['name'];
+      final readOnly = _isViewerReadOnly;
       return ControllerTankDashboard(
         deviceId: _activeController!['id'],
         societyName: socName?.toString(),
         towerName: _activeTower?['name']?.toString(),
+        readOnlyMode: readOnly,
         onBack: () {
-          setState(() => _activeController = null);
+          setState(() {
+            _activeController = null;
+            if (readOnly) {
+              _activeTower = null;
+            }
+          });
           _load();
         },
         onEditDevice: (dev) => _openForm(dev),
       );
     }
 
-    // Level 2: Tower's Connected Controllers / Devices
-    if (_activeTower != null) {
+    // Level 2: Tower's Connected Controllers / Devices (admins/managers only)
+    if (_activeTower != null && !_isViewerReadOnly) {
       return _buildTowerControllersView();
     }
 
@@ -405,8 +421,27 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                       elevation: 2,
                                       clipBehavior: Clip.antiAlias,
                                       child: InkWell(
-                                        onTap: () =>
-                                            setState(() => _activeTower = tower),
+                                        onTap: () {
+                                          if (_isViewerReadOnly) {
+                                            if (towerDevices.isEmpty) {
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                const SnackBar(
+                                                  content: Text(
+                                                      'No tank controllers found for this tower.'),
+                                                ),
+                                              );
+                                              return;
+                                            }
+                                            setState(() {
+                                              _activeTower = tower;
+                                              _activeController =
+                                                  towerDevices.first;
+                                            });
+                                            return;
+                                          }
+                                          setState(() => _activeTower = tower);
+                                        },
                                         child: Padding(
                                           padding: const EdgeInsets.all(16),
                                           child: Column(
