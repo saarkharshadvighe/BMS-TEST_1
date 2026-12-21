@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -9,6 +10,7 @@ import '../widgets/business_portfolio_kit.dart';
 import '../widgets/business_role_config.dart';
 import '../widgets/add_business_page.dart';
 import '../widgets/network_tree.dart';
+import '../widgets/refetch_on_resume.dart';
 
 /// Overview dashboard shared by every business workspace (Distributor,
 /// Organisation, Sub-organisation, Builder, Sub-builder). The role decides the
@@ -38,7 +40,11 @@ class DistributorDashboardScreen extends StatefulWidget {
 }
 
 class _DistributorDashboardScreenState
-    extends State<DistributorDashboardScreen> {
+    extends State<DistributorDashboardScreen> with RefetchOnResume {
+  /// Counts stay current while the Overview is open (e.g. an invited
+  /// administrator activating turns their business Active).
+  static const refreshInterval = Duration(seconds: 60);
+  Timer? _refreshTimer;
   bool loading = true;
   String? error;
   List<dynamic> joinRequests = [];
@@ -62,10 +68,23 @@ class _DistributorDashboardScreenState
   void initState() {
     super.initState();
     load();
+    _refreshTimer = Timer.periodic(refreshInterval, (_) {
+      if (mounted) load(silent: true);
+    });
   }
 
-  Future<void> load() async {
-    if (mounted) {
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Future<void> refetch() => load(silent: true);
+
+  /// [silent] refreshes in place (timer, app focus) without the spinner.
+  Future<void> load({bool silent = false}) async {
+    if (mounted && !silent) {
       setState(() {
         loading = true;
         error = null;
@@ -402,7 +421,16 @@ class _DistributorDashboardScreenState
           padding: const EdgeInsets.all(16),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Quick Actions', style: h(17)),
+        Row(children: [
+          Expanded(child: Text('Quick Actions', style: h(17))),
+          IconButton(
+            key: const ValueKey('overview-refresh'),
+            tooltip: 'Refresh',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.refresh, size: 18),
+            onPressed: loading ? null : load,
+          ),
+        ]),
         const SizedBox(height: 10),
         GridView.count(
             shrinkWrap: true,
@@ -412,7 +440,7 @@ class _DistributorDashboardScreenState
             crossAxisSpacing: 8,
             mainAxisExtent: 48,
             children: [
-              for (final a in businessQuickActionsFor(role)) _quickAction(a),
+              for (final a in _visibleQuickActions) _quickAction(a),
             ])
       ]));
 
@@ -422,6 +450,14 @@ class _DistributorDashboardScreenState
   /// existing businesses only. When a parent is viewing this child workspace
   /// the action opens the child's own list instead (the dialog acts with the
   /// signed-in role's authority, not the child's).
+  /// The Distributor viewing a child workspace (Open workspace) is view only:
+  /// no Add Sub-organisation / Builder / Sub-builder / Society actions.
+  List<BusinessQuickAction> get _visibleQuickActions {
+    final all = businessQuickActionsFor(role);
+    if (!(widget.viewedByParent && context.read<AuthProvider>().isDistributorOversight)) return all;
+    return all.where((a) => a.kind != QuickActionKind.onboardBusiness && a.key != 'add_society').toList();
+  }
+
   Widget _quickAction(BusinessQuickAction a) {
     final opensDialog = a.kind != QuickActionKind.navigate && !widget.viewedByParent;
     if (!opensDialog) return action(a.label, a.icon, a.tab);
@@ -432,10 +468,8 @@ class _DistributorDashboardScreenState
           ? null
           : () async {
               if (a.kind == QuickActionKind.inviteAdministrator) {
-                await showDialog<bool>(
-                  context: context,
-                  builder: (_) => const BusinessOnboardingDialog(existingOnly: true),
-                );
+                // Opens on "New business" for the Distributor.
+                await showInviteAdministratorDialog(context);
                 if (mounted) load(); // reload on any close: the dialog may have created records
                 return;
               }

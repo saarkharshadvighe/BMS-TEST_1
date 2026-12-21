@@ -188,12 +188,13 @@ List<BusinessQuickAction> businessQuickActionsFor(BusinessRole role) {
   // Organisation / Builder workspaces have no project, handover or invite
   // actions: only the Distributor invites administrators.
   return switch (role) {
+    // The Distributor onboards and oversees: it adds an Organisation or
+    // Builder only through Invite Administrator (business + administrator).
     BusinessRole.distributor => const [
-        BusinessQuickAction('add_organisation', 'Add Organisation', Icons.corporate_fare_outlined, QuickActionKind.onboardBusiness, 'organisations', businessType: 'ORGANISATION'),
-        BusinessQuickAction('add_builder', 'Add Builder', Icons.engineering_outlined, QuickActionKind.onboardBusiness, 'builders', businessType: 'BUILDER'),
+        BusinessQuickAction('invite_admin', 'Invite Administrator', Icons.mail_outline, QuickActionKind.inviteAdministrator, 'invitations'),
+        BusinessQuickAction('explore_network', 'Explore Network', Icons.account_tree_outlined, QuickActionKind.navigate, 'hierarchy'),
         BusinessQuickAction('view_equipment', 'View Equipment', Icons.sensors_outlined, QuickActionKind.navigate, 'devices'),
         report,
-        BusinessQuickAction('invite_admin', 'Invite Admin', Icons.mail_outline, QuickActionKind.inviteAdministrator, 'invitations'),
       ],
     BusinessRole.organisation => [
         const BusinessQuickAction('add_sub_organisation', 'Add Sub-organisation', Icons.corporate_fare_outlined, QuickActionKind.onboardBusiness, 'sub_organisations', businessType: 'SUB_ORGANISATION'),

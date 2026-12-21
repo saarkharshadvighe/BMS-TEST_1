@@ -28,6 +28,16 @@ const user = {
   workspace: { portal: 'distributor', assignmentId: 'creation-e2e-assignment', role: 'distributor_admin', distributorId, organisationId: null, builderId: null, societyId: null, towerId: null, flatId: null },
 };
 
+const distributorAssignment = { ...user.activeAssignment };
+/** Switch the signed-in workspace (the overridden JWT guard returns `user`). */
+function actAs(role, scope = {}) {
+  const assignment = role === 'distributor_admin'
+    ? { ...distributorAssignment }
+    : { id: `creation-e2e-${role}`, role, distributorId, organisationId: null, builderId: null, societyId: null, towerId: null, flatId: null, ...scope };
+  user.activeAssignment = assignment;
+  user.workspace = { ...assignment, portal: role === 'distributor_admin' ? 'distributor' : 'organisation', assignmentId: assignment.id };
+}
+
 function run(sql, params = []) {
   return new Promise((resolve, reject) => sqlite.run(sql, params, error => error ? reject(error) : resolve()));
 }
@@ -88,6 +98,19 @@ after(async () => {
 });
 
 test('real HTTP creation preserves child relationships and rejects unsafe fallback', async () => {
+  // The Distributor oversees: it cannot create Sub-organisations or Sub-builders
+  // (owner rule, 2026-12-19). The owning Organisation admin creates them.
+  actAs('distributor_admin');
+  const distributorChildOrg = await request('/organisations', {
+    name: `E2E Distributor Child ${Date.now()}`, parentOrganisationId, isSubOrganisation: true,
+  });
+  assert.equal(distributorChildOrg.status, 403);
+  const distributorChildBuilder = await request('/builders', {
+    name: `E2E Distributor Child Builder ${Date.now()}`, parentBuilderId, isSubBuilder: true,
+  });
+  assert.equal(distributorChildBuilder.status, 403);
+
+  actAs('organisation_admin', { organisationId: parentOrganisationId });
   const childOrg = await request('/organisations', {
     name: `E2E Child Organisation ${Date.now()}`,
     parentOrganisationId,
@@ -97,6 +120,7 @@ test('real HTTP creation preserves child relationships and rejects unsafe fallba
   assert.equal(childOrg.payload.parentOrganisationId, parentOrganisationId);
   const persistedOrg = await get('select parent_organisation_id from organisations where id = ?', [childOrg.payload.id]);
   assert.equal(persistedOrg.parent_organisation_id, parentOrganisationId);
+  actAs('distributor_admin'); // only the Distributor uses invite-administrator
   const orgInviteEmail = `child-org-${Date.now()}@example.test`;
   const orgInvitation = await request(`/organisations/${childOrg.payload.id}/invite-administrator`, {
     fullName: 'Child Organisation Admin',
@@ -107,6 +131,7 @@ test('real HTTP creation preserves child relationships and rejects unsafe fallba
   assert.equal(orgInvitation.status, 400);
   assert.match(orgInvitation.payload.message, /no login/);
   assert.equal(await get('select id from invitations where email = ?', [orgInviteEmail]), undefined);
+  actAs('organisation_admin', { organisationId: parentOrganisationId });
   const duplicateOrg = await request('/organisations', {
     name: childOrg.payload.name,
     parentOrganisationId,
@@ -129,6 +154,7 @@ test('real HTTP creation preserves child relationships and rejects unsafe fallba
   const foreignOrgParent = await request('/organisations', { name: `E2E Foreign Parent ${Date.now()}`, parentOrganisationId: 'e2e-foreign-organisation', isSubOrganisation: true });
   assert.equal(foreignOrgParent.status, 403);
 
+  actAs('organisation_admin', { organisationId: builderOrganisationId });
   const childBuilder = await request('/builders', {
     name: `E2E Child Builder ${Date.now()}`,
     parentBuilderId,
@@ -139,6 +165,7 @@ test('real HTTP creation preserves child relationships and rejects unsafe fallba
   assert.equal(childBuilder.payload.organisationId, builderOrganisationId);
   const persistedBuilder = await get('select parent_builder_id, organisation_id from builders where id = ?', [childBuilder.payload.id]);
   assert.deepEqual(persistedBuilder, { parent_builder_id: parentBuilderId, organisation_id: builderOrganisationId });
+  actAs('distributor_admin');
   const builderInviteEmail = `child-builder-${Date.now()}@example.test`;
   const builderInvitation = await request(`/builders/${childBuilder.payload.id}/invite-administrator`, {
     fullName: 'Child Builder Admin', email: builderInviteEmail, mobile: '9999999997',
@@ -148,6 +175,7 @@ test('real HTTP creation preserves child relationships and rejects unsafe fallba
   assert.match(builderInvitation.payload.message, /no login/);
   assert.equal(await get('select id from invitations where email = ?', [builderInviteEmail]), undefined);
 
+  actAs('organisation_admin', { organisationId: builderOrganisationId });
   const unclassifiedChildBuilder = await request('/builders', {
     name: `E2E Unclassified Child Builder ${Date.now()}`,
     parentBuilderId,
@@ -163,6 +191,8 @@ test('real HTTP creation preserves child relationships and rejects unsafe fallba
   const foreignBuilderParent = await request('/builders', { name: `E2E Foreign Parent Builder ${Date.now()}`, parentBuilderId: 'e2e-foreign-builder', isSubBuilder: true });
   assert.equal(foreignBuilderParent.status, 403);
 
+  // The Distributor still reads everything in its network.
+  actAs('distributor_admin');
   const childOverview = await getRequest(`/organisations/${childOrg.payload.id}/overview`);
   assert.equal(childOverview.status, 200);
   assert.equal(childOverview.payload.parentOrganisationId, parentOrganisationId);

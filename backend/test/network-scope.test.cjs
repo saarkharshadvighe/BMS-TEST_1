@@ -197,23 +197,39 @@ test('Own-scope creation: parent and network come from the JWT; other parents ar
 });
 
 test('Add and invite: Distributor adds an Organisation and a Builder and invites their administrators; sub-business invites 400; Org/Builder workspaces cannot invite', async () => {
-  // Distributor: direct Organisation and Builder, exactly as the full-page forms send them.
-  const org = await http('POST', '/organisations', tokens.bajaj, {
+  // Distributor: a business is added only through Invite Administrator
+  // (business + administrator together, owner rule 2026-12-19). The old direct
+  // create calls the full-page forms used are refused.
+  const directOrg = await http('POST', '/organisations', tokens.bajaj, {
     distributorId: id('bajaj'), isSubOrganisation: false, name: `${RUN} Direct Org`, address: '', pincode: '', contact: '',
     deviceLimit: 100, logoUrl: '', themeUrl: '', isEnabled: true, isPaid: false,
   });
-  assert.equal(org.status, 201, JSON.stringify(org.payload));
-  assert.equal(org.payload.distributorId, id('bajaj'));
-  assert.equal(org.payload.parentOrganisationId, null);
-  const builder = await http('POST', '/builders', tokens.bajaj, {
+  assert.equal(directOrg.status, 403, JSON.stringify(directOrg.payload));
+  assert.match(directOrg.payload.message, /Invite Administrator/);
+  const directBuilder = await http('POST', '/builders', tokens.bajaj, {
     name: `${RUN} Direct Builder`, code: '', city: '', state: '', contact: '', isSubBuilder: false,
   });
-  assert.equal(builder.status, 201, JSON.stringify(builder.payload));
+  assert.equal(directBuilder.status, 403, JSON.stringify(directBuilder.payload));
+
+  const addWithAdmin = async (businessType, key) => {
+    const res = await http('POST', '/admin/invitations/create-business-with-admin', tokens.bajaj, {
+      businessType,
+      business: { name: `${RUN} Invited ${key}`, email: `${RUN}-biz-${key}@network.test`.toLowerCase(), phone: '9000000000', city: 'Pune', state: 'Maharashtra' },
+      admin: { fullName: `Admin ${key}`, email: `${RUN}-first-${key}@network.test`.toLowerCase(), mobile: '9000000000' },
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.payload));
+    return { status: res.status, payload: res.payload.business };
+  };
+  const org = await addWithAdmin('ORGANISATION', 'org');
+  assert.equal(org.payload.distributorId, id('bajaj'));
+  assert.equal(org.payload.parentOrganisationId, null);
+  const builder = await addWithAdmin('BUILDER', 'builder');
   assert.equal(builder.payload.distributorId, id('bajaj'));
   assert.equal(builder.payload.parentBuilderId, null);
 
-  // Both appear in the Distributor's lists used by the invite dialog.
-  assert.ok(ids((await http('GET', '/organisations', tokens.bajaj)).payload).has(org.payload.id));
+  // Both appear in the Distributor's lists used by the invite dialog, already invited.
+  const orgRow = ((await http('GET', '/organisations', tokens.bajaj)).payload || []).find((o) => o.id === org.payload.id);
+  assert.equal(orgRow?.adminStatus, 'invited');
   assert.ok(ids((await http('GET', '/builders', tokens.bajaj)).payload).has(builder.payload.id));
 
   const subOrg = await ds.getRepository('Organisation').findOne({ where: { parentOrganisationId: id('dupal') } });
@@ -262,6 +278,110 @@ test('Add and invite: Distributor adds an Organisation and a Builder and invites
   // Out of scope for the Distributor.
   assert.equal((await invite(tokens.other, 'ORGANISATION', org.payload.id, 'x4')).status, 403);
   assert.equal(MailService.testOutbox.length, sent.length);
+});
+
+test('Invite Administrator → activation: the business turns Active with its administrator, the invitation is Accepted, no manual step', async () => {
+  MailService.testOutbox.length = 0;
+  const email = `${RUN}-activate@network.test`.toLowerCase();
+  const created = await http('POST', '/admin/invitations/create-business-with-admin', tokens.bajaj, {
+    businessType: 'ORGANISATION',
+    business: { name: `${RUN} Activation Org`, email: `${RUN}-actbiz@network.test`.toLowerCase(), phone: '9000000000', city: 'Pune', state: 'Maharashtra' },
+    admin: { fullName: 'Asha Activation', email, mobile: '9000000000' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.payload));
+  const orgId = created.payload.business.id;
+  const row = async () => ((await http('GET', '/organisations', tokens.bajaj)).payload || []).find((o) => o.id === orgId);
+  assert.equal((await row()).adminStatus, 'invited');
+
+  // The invitee opens the emailed link and sets a password.
+  const mail = MailService.testOutbox.find((m) => m.to.includes(email));
+  const token = /token=([a-f0-9]{64})/.exec(`${mail?.html ?? ''} ${mail?.text ?? ''}`)?.[1];
+  assert.ok(token, 'activation link in the invitation email');
+  const activated = await http('POST', '/invitations/activate', null, { token, password: 'Activation-Password-2026' });
+  assert.equal(activated.status, 201, JSON.stringify(activated.payload));
+
+  // Read back exactly as the Distributor's pages do.
+  const after = await row();
+  assert.equal(after.adminStatus, 'active');
+  assert.equal(after.adminEmail, email);
+  assert.equal(after.adminName, 'Asha Activation');
+  const invitations = (await http('GET', '/admin/invitations', tokens.bajaj)).payload || [];
+  assert.equal(invitations.find((i) => i.email === email)?.status, 'Accepted');
+  const tree = (await http('GET', '/hierarchy/network', tokens.bajaj)).payload;
+  assert.equal(tree.children.find((n) => n.id === orgId)?.adminStatus, 'Active');
+});
+
+test('Invite Administrator duplicates: same business name in the network, pending email and existing account each return a clear 409', async () => {
+  const body = (name, email) => ({
+    businessType: 'BUILDER',
+    business: { name, email: `${RUN}-dupbiz-${Date.now()}@network.test`, phone: '9000000000', city: 'Pune', state: 'Maharashtra' },
+    admin: { fullName: 'Dup Admin', email, mobile: '9000000000' },
+  });
+  const first = await http('POST', '/admin/invitations/create-business-with-admin', tokens.bajaj, body(`${RUN} Dup Builder`, `${RUN}-dup1@network.test`));
+  assert.equal(first.status, 201, JSON.stringify(first.payload));
+
+  // Name clash (case and spaces ignored), including an existing Organisation's name.
+  for (const name of [`  ${RUN} dup builder `, `${RUN} Dupal`]) {
+    const res = await http('POST', '/admin/invitations/create-business-with-admin', tokens.bajaj, body(name, `${RUN}-dup-${Math.random()}@network.test`));
+    assert.equal(res.status, 409, JSON.stringify(res.payload));
+    assert.equal(res.payload.message, 'A business with this name already exists in your network.');
+  }
+  const pending = await http('POST', '/admin/invitations/create-business-with-admin', tokens.bajaj, body(`${RUN} Dup Two`, `${RUN}-dup1@network.test`));
+  assert.equal(pending.status, 409);
+  assert.equal(pending.payload.message, 'This email already has a pending invitation.');
+  const account = await http('POST', '/admin/invitations/create-business-with-admin', tokens.bajaj, body(`${RUN} Dup Three`, `${RUN}-dupal@network.test`.toLowerCase()));
+  assert.equal(account.status, 409);
+  assert.equal(account.payload.message, 'An account with this email already exists.');
+  // Nothing was created by the refused attempts.
+  const names = ((await http('GET', '/builders', tokens.bajaj)).payload || []).map((b) => b.name);
+  assert.ok(!names.includes(`${RUN} Dup Two`) && !names.includes(`${RUN} Dup Three`));
+});
+
+test('Distributor view-only below its businesses: 403 on building/editing; Org/Builder admins still build in their own branch', async () => {
+  const forbidden = [
+    ['POST', '/organisations', { name: `${RUN} VO Sub`, isSubOrganisation: true, parentOrganisationId: id('dupal') }],
+    ['POST', '/builders', { name: `${RUN} VO Builder`, organisationId: id('dupal') }],
+    ['POST', '/builders', { name: `${RUN} VO Sub-builder`, isSubBuilder: true, parentBuilderId: id('builder') }],
+    ['PATCH', `/builders/${id('builder')}`, { city: 'Changed' }],
+    ['PATCH', `/builders/${id('subbuilder')}`, { city: 'Changed' }],
+    ['POST', '/societies', { name: `${RUN} VO Society`, organisationId: id('dupal') }],
+    ['PATCH', `/societies/${id('soc-dupal')}`, { name: 'Changed' }],
+    ['POST', '/towers', { societyId: id('soc-dupal'), name: 'VO Tower' }],
+    ['PATCH', `/towers/${id('tower-dupal')}`, { name: 'Changed' }],
+    ['DELETE', `/towers/${id('tower-dupal')}`, undefined],
+    ['POST', '/flats', { towerId: id('tower-dupal'), floorNumber: 2, flatNumber: '201' }],
+    ['POST', '/flats/bulk', { towerId: id('tower-dupal'), floors: 1, flatsPerFloor: 1 }],
+    ['PATCH', `/flats/${id('flat-dupal')}`, { flatNumber: '999' }],
+    ['DELETE', `/flats/${id('flat-dupal')}`, undefined],
+    ['POST', `/societies/${id('soc-dupal')}/appoint-head`, { fullName: 'X', email: `${RUN}-vo-head@network.test`, temporaryPassword: 'Temporary-Head-Pass-1' }],
+    ['POST', `/societies/${id('soc-dupal')}/replace-head`, { fullName: 'X', email: `${RUN}-vo-head2@network.test` }],
+    ['POST', `/societies/${id('soc-dupal')}/head/reset-password`, {}],
+    ['POST', `/societies/${id('soc-dupal')}/revoke-head`, {}],
+    ['POST', '/residential/residents', { flatId: id('flat-dupal') }],
+    ['POST', '/residential/approvals/any-id/approve', {}],
+    ['POST', '/residential/approvals/any-id/reject', { reason: 'x' }],
+  ];
+  for (const [method, route, body] of forbidden) {
+    const res = await http(method, route, tokens.bajaj, body);
+    assert.equal(res.status, 403, `${method} ${route} → ${res.status} ${JSON.stringify(res.payload)}`);
+  }
+  // Nothing changed.
+  assert.equal((await ds.getRepository('Tower').findOne({ where: { id: id('tower-dupal') } })).name, 'dupal Tower');
+
+  // The Distributor keeps: edit its own top-level business, read everything.
+  const ownEdit = await http('PATCH', `/organisations/${id('dupal')}`, tokens.bajaj, { contact: '9000000001' });
+  assert.equal(ownEdit.status, 200, JSON.stringify(ownEdit.payload));
+  assert.equal((await http('GET', `/towers/${id('tower-dupal')}`, tokens.bajaj)).status, 200);
+
+  // Org / Builder admins still build in their own branch.
+  const society = await http('POST', '/societies', tokens.dupal, { name: `${RUN} Org Built Society`, organisationId: id('dupal') });
+  assert.equal(society.status, 201, JSON.stringify(society.payload));
+  const tower = await http('POST', '/towers', tokens.dupal, { societyId: society.payload.id, name: 'Org Tower' });
+  assert.equal(tower.status, 201, JSON.stringify(tower.payload));
+  const builderSociety = await http('POST', '/societies', tokens.builder, { name: `${RUN} Builder Built Society`, builderId: id('builder') });
+  assert.equal(builderSociety.status, 201, JSON.stringify(builderSociety.payload));
+  const builderEdit = await http('PATCH', `/builders/${id('builder')}`, tokens.dupal, { city: 'Nashik' });
+  assert.equal(builderEdit.status, 200, JSON.stringify(builderEdit.payload));
 });
 
 test('Society Head: network brand in the credentials email and on already-sent activation links; builder-society head gets the Distributor brand', async () => {

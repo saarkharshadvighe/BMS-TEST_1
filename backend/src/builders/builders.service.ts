@@ -21,6 +21,7 @@ import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RoleName } from '../common/enums/role.enum';
 import { computeBusinessAdminStatus } from '../common/helpers/admin-status.helper';
 import { assertInBranch, businessScopeSql } from '../common/helpers/network.helper';
+import { DISTRIBUTOR_VIEW_ONLY_MESSAGE, isDistributorOversight } from '../common/helpers/distributor-oversight.helper';
 import { Invitation } from '../distributor-applications/entities/invitation.entity';
 import { MailService } from '../mail/mail.service';
 import * as crypto from 'crypto';
@@ -306,6 +307,16 @@ export class BuildersService {
    * or its sub-organisations, and their sub-builders) or a Builder admin
    * (itself and its sub-builders). The hierarchy itself is not changed here.
    */
+  /**
+   * HTTP-layer oversight rule: the Distributor edits only its own top-level
+   * Builders, never a Builder under an Organisation or a Sub-builder.
+   */
+  async assertDistributorMayEdit(user: AuthUser, id: string): Promise<void> {
+    if (!isDistributorOversight(user)) return;
+    const b = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (b && (b.parentBuilderId || b.organisationId)) throw new ForbiddenException(DISTRIBUTOR_VIEW_ONLY_MESSAGE);
+  }
+
   async update(user: AuthUser, id: string, dto: any) {
     const existing = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!existing) throw new NotFoundException('Builder not found');

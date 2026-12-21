@@ -47,7 +47,6 @@ export class TowersController {
 
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.BUILDER_ADMIN,
     RoleName.SUBBUILDER_ADMIN,
@@ -60,7 +59,6 @@ export class TowersController {
 
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.BUILDER_ADMIN,
     RoleName.SUBBUILDER_ADMIN,
@@ -73,7 +71,6 @@ export class TowersController {
 
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.BUILDER_ADMIN,
     RoleName.SUBBUILDER_ADMIN,

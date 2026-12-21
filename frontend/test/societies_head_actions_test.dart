@@ -198,7 +198,8 @@ void main() {
   });
 
   testWidgets('Revoke Head requires confirmation', (tester) async {
-    final api = await _pump(tester, {'soc-a': {'status': 'Active', 'userId': 'head-1', 'fullName': 'Current Head'}}, role: 'distributor_admin');
+    // The owning Builder revokes; the Distributor only views Heads.
+    final api = await _pump(tester, {'soc-a': {'status': 'Active', 'userId': 'head-1', 'fullName': 'Current Head'}}, role: 'builder_admin');
     await tester.tap(find.byTooltip('Revoke Society Head'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
@@ -217,6 +218,9 @@ void main() {
     expect(find.text('Appoint Head'), findsNothing);
     expect(find.text('Replace Head'), findsNothing);
     expect(find.byTooltip('Reset Society Head password'), findsNothing);
+    expect(find.byTooltip('Revoke Society Head'), findsNothing);
+    expect(find.text('Add Society'), findsNothing); // view only
+    expect(find.text('Edit society'), findsNothing);
 
     await tester.pumpWidget(const SizedBox()); // fresh SocietiesScreen state for the next role
     await _pump(tester, heads, role: 'builder_admin');

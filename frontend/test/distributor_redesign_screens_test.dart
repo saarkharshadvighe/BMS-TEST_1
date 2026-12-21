@@ -213,8 +213,17 @@ void main() {
     expect(find.text('Org Admin'), findsNothing); // only resident memberships are listed
     await tester.tap(find.byKey(const ValueKey('residents-add')));
     await tester.pumpAndSettle();
-    expect(find.text('Add a resident'), findsOneWidget);
+    // The Distributor does not add residents: it shares the society code.
+    expect(find.text('Share society code'), findsOneWidget);
+    expect(find.text('Share the society code'), findsOneWidget);
+    expect(find.byKey(const ValueKey('residents-add-direct')), findsNothing);
     expect(find.byType(TextField), findsOneWidget); // only the page search; no account form
+    // The society is picked inside the popup; its joining code has a Copy button.
+    expect(find.byKey(const ValueKey('residents-add-society')), findsOneWidget);
+    final dialog = find.byType(AlertDialog);
+    expect(find.descendant(of: dialog, matching: find.text('SOC-CODE')), findsOneWidget);
+    expect(find.descendant(of: dialog, matching: find.byKey(const ValueKey('society-code-copy'))), findsOneWidget);
+    expect(find.textContaining('Select a Society to see its joining code'), findsNothing);
   });
 
   testWidgets('Invitations hide Society Head invitations and never offer resend for accepted ones', (tester) async {

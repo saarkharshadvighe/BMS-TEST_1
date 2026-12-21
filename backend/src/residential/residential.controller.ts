@@ -61,7 +61,6 @@ export class ResidentialController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
   )
@@ -84,7 +83,6 @@ export class ResidentialController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
   )
@@ -95,7 +93,7 @@ export class ResidentialController {
 
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.SOCIETY_ADMIN)
+  @Roles(RoleName.SUPER_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.SOCIETY_ADMIN)
   @Post('approvals/:id/reject')
   reject(
     @CurrentUser() user: AuthUser,

@@ -8,6 +8,7 @@ import '../widgets/business_portfolio_kit.dart';
 import 'builder_form_screen.dart';
 import '../widgets/business_lifecycle_actions.dart';
 import '../widgets/add_business_page.dart';
+import '../widgets/refetch_on_resume.dart';
 
 class BuildersScreen extends StatefulWidget {
   final String? organisationId;
@@ -20,7 +21,7 @@ class BuildersScreen extends StatefulWidget {
   State<BuildersScreen> createState() => _BuildersScreenState();
 }
 
-class _BuildersScreenState extends State<BuildersScreen> {
+class _BuildersScreenState extends State<BuildersScreen> with RefetchOnResume {
   List<dynamic> _builders = [];
   List<dynamic> _organisations = [];
   bool _loading = true;
@@ -31,6 +32,29 @@ class _BuildersScreenState extends State<BuildersScreen> {
 
   @override
   void initState() { super.initState(); _load(); }
+
+  @override
+  Future<void> refetch() => _load();
+
+  /// The Distributor's own top-level directory: it adds Builders only through
+  /// Invite Administrator (business + administrator together).
+  bool get _distributorDirectory =>
+      context.read<AuthProvider>().isDistributorOversight &&
+      widget.organisationId == null &&
+      widget.parentBuilderId == null &&
+      !widget.showSubBuilders;
+
+  /// The Distributor viewing a business's own lists (Open workspace): view only.
+  bool get _distributorViewOnly =>
+      context.read<AuthProvider>().isDistributorOversight && !_distributorDirectory;
+
+  /// A Builder directly under the Distributor (not under an Organisation).
+  static bool _isTopLevel(Map<String, dynamic> b) => b['parentBuilderId'] == null && b['organisationId'] == null;
+
+  Future<void> _inviteNewBuilder() async {
+    await showInviteAdministratorDialog(context, businessType: 'BUILDER');
+    if (mounted) await _load(); // refresh on any close: the dialog may have created records
+  }
 
   Future<void> _load() async {
     if (!mounted) return;
@@ -207,7 +231,25 @@ class _BuildersScreenState extends State<BuildersScreen> {
                       ],
                     ),
                   ),
-                  if (canCreate)
+                  IconButton(
+                    key: const ValueKey('directory-refresh'),
+                    icon: const Icon(Icons.refresh),
+                    tooltip: 'Refresh',
+                    onPressed: _load,
+                  ),
+                  const SizedBox(width: 4),
+                  if (_distributorDirectory)
+                    FilledButton.icon(
+                      key: const ValueKey('directory-invite-admin'),
+                      onPressed: _inviteNewBuilder,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: BmsColors.activeTeal,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      ),
+                      icon: const Icon(Icons.mail_outline, size: 17),
+                      label: const Text('Invite Administrator'),
+                    )
+                  else if (canCreate && !_distributorViewOnly)
                     Tooltip(
                       message: parentHasCapacity ? '' : 'Maximum of 5 direct sub-builders reached',
                       child: FilledButton.icon(
@@ -397,13 +439,14 @@ class _BuildersScreenState extends State<BuildersScreen> {
                                     b['inviteeEmail']?.toString() ?? '',
                                   )
                               : null,
-                          onEdit: () => _openForm(b),
-                          onToggleEnabled: canManageBusiness(context.read<AuthProvider>(), BusinessKind.builder, b)
+                          // The Distributor edits only Builders directly under it.
+                          onEdit: _distributorViewOnly || (_distributorDirectory && !_isTopLevel(b)) ? null : () => _openForm(b),
+                          onToggleEnabled: !_distributorViewOnly && canManageBusiness(context.read<AuthProvider>(), BusinessKind.builder, b)
                               ? () async {
                                   if (await toggleBusinessEnabled(context, kind: BusinessKind.builder, item: b)) await _load();
                                 }
                               : null,
-                          onRemove: canManageBusiness(context.read<AuthProvider>(), BusinessKind.builder, b)
+                          onRemove: !_distributorViewOnly && canManageBusiness(context.read<AuthProvider>(), BusinessKind.builder, b)
                               ? () async {
                                   if (await removeBusiness(context, kind: BusinessKind.builder, item: b)) await _load();
                                 }
@@ -454,13 +497,7 @@ class _BuildersScreenState extends State<BuildersScreen> {
   }
 
   Future<void> _invite(Map<String, dynamic> builder) async {
-    await showDialog<bool>(
-      context: context,
-      builder: (_) => BusinessOnboardingDialog(
-        existingOnly: true,
-        initialExistingBusinessId: builder['id']?.toString(),
-      ),
-    );
+    await showInviteAdministratorDialog(context, existingBusinessId: builder['id']?.toString());
     if (mounted) _load(); // reload on any close: the dialog may have created records
   }
 }

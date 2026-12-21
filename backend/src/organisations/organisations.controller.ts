@@ -19,6 +19,7 @@ import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorat
 import { OrganisationOnboardingService } from './organisation-onboarding.service';
 import { CreateOrganisationDto } from './dto/create-organisation.dto';
 import { BusinessLifecycleService } from '../business-lifecycle/business-lifecycle.service';
+import { assertDistributorMayCreateBusiness } from '../common/helpers/distributor-oversight.helper';
 
 @ApiTags('Organisations')
 @ApiBearerAuth()
@@ -66,12 +67,15 @@ export class OrganisationsController {
   @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN)
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateOrganisationDto) {
+    // The Distributor adds Organisations only through Invite Administrator.
+    assertDistributorMayCreateBusiness(user);
     return this.service.create(user, dto);
   }
 
   @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN)
   @Patch(':id')
-  update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+  async update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    await this.service.assertDistributorMayEdit(user, id);
     return this.service.update(user, id, dto);
   }
 

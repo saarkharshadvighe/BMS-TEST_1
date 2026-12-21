@@ -1,5 +1,27 @@
 # SAARK BMS master checklist
 
+## Distributor onboards and oversees: Invite Administrator is the only way to add a business; view-only below (2026-12-19, newest)
+
+- [x] Invite Administrator dialog: New business (default) | Existing business; 3 steps; type cards (pre-selected from the list pages); correct `create-business-with-admin` body; result text with Add another / Done. Widget-tested.
+- [x] One entry point: no Add Organisation / Add Builder on the Distributor's Organisations, Builders or Overview pages; "Invite Administrator" there, on People & Access → Administrators and on Invitations. Widget-tested. `POST /organisations` and `POST /builders` return 403 for the Distributor. HTTP-tested.
+- [x] Lists and Overview refresh after the dialog; "Invited · today" badge. Widget-tested.
+- [x] Activation turns the business Active with the admin's name/email, invitation Accepted, hierarchy Active, no manual step; Overview 60 s refresh and refetch on focus; refresh buttons. Backend HTTP-tested (activation); refresh widget-tested via the dialog close.
+- [x] Duplicate 409s: business name in network, pending email, existing account. HTTP-tested; dialog shows the message (widget-tested).
+- [x] Distributor view-as is View only (banner; no add/edit/approve controls) and backend 403s on the listed create/edit endpoints; Org/Builder admins still 201/200. Widget- and HTTP-tested.
+- [ ] Authenticated browser / Mailpit walkthrough of invite → activate → Active. Pending.
+
+## Resident UI polish and society-code UX (2026-12-19)
+
+- [x] Home/Water last cards scroll fully above the floating nav (nav height + 24 + inset). Widget-tested at 360×640 and 400×642.
+- [x] One shared water source/feed per session; Home and Water show the same snapshot. Tested.
+- [x] Resident's own tower name on Water and in the Report sensor hint. Tested.
+- [x] Call society office shown only with a contact number; Report hint only after a category is picked. Tested.
+- [x] Join hint "Society code (ask your Society Head)"; codes matched case-insensitively and trimmed (frontend + backend). Widget- and HTTP-tested.
+- [x] Society code + Copy on society rows/cards, the overview page and the society workspace header. Implemented; overview, header and dialog widget-tested.
+- [x] Add Resident popup picks the society and shows its code + Copy. Widget-tested.
+- [x] Flat page "Approve pending request"; no-request message with code + Copy; Society Head "Add resident directly". Widget-tested.
+- [ ] Authenticated browser / phone walkthrough. Pending.
+
 ## Remove / disable businesses and restored Network Hierarchy (2026-12-19, latest)
 
 - [x] Resident redesign recovery check: already completed by a later agent; re-verified, nothing broken.

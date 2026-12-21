@@ -22,6 +22,7 @@ import { RoleName } from '../common/enums/role.enum';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { computeBusinessAdminStatus } from '../common/helpers/admin-status.helper';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { DISTRIBUTOR_VIEW_ONLY_MESSAGE, isDistributorOversight } from '../common/helpers/distributor-oversight.helper';
 
 @Injectable()
 export class OrganisationsService {
@@ -294,6 +295,16 @@ export class OrganisationsService {
     });
 
     return { ...saved, devicesCount: 0 };
+  }
+
+  /**
+   * HTTP-layer oversight rule: the Distributor edits only its own top-level
+   * Organisations, never a Sub-organisation (that belongs to its parent).
+   */
+  async assertDistributorMayEdit(user: AuthUser, id: string): Promise<void> {
+    if (!isDistributorOversight(user)) return;
+    const org = await this.repo.findOne({ where: { id, deletedAt: IsNull() } });
+    if (org?.parentOrganisationId) throw new ForbiddenException(DISTRIBUTOR_VIEW_ONLY_MESSAGE);
   }
 
   async update(user: AuthUser, id: string, dto: Partial<Organisation>) {

@@ -35,8 +35,11 @@ class SocietyCodeCopyButton extends StatelessWidget {
       );
 }
 
+const _codeStyle = TextStyle(fontFamily: 'monospace', fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A));
+
 /// "Society code  DEMO-012  [Copy]" for headers, overview pages and dialogs.
 /// Hidden when the society has no code.
+
 class SocietyCodeBadge extends StatelessWidget {
   const SocietyCodeBadge({super.key, required this.code, this.label = 'Society code', this.compact = false});
 
@@ -60,12 +63,13 @@ class SocietyCodeBadge extends StatelessWidget {
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (!compact) ...[
-          Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF475569))),
+          Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Color(0xFF475569)))),
           const SizedBox(width: 8),
         ],
-        SelectableText(value,
-            key: const ValueKey('society-code-value'),
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+        if (compact)
+          Text(value, key: const ValueKey('society-code-value'), style: _codeStyle)
+        else
+          Flexible(child: SelectableText(value, key: const ValueKey('society-code-value'), maxLines: 1, style: _codeStyle)),
         compact
             ? SocietyCodeCopyButton(code: value, size: 14)
             : TextButton.icon(

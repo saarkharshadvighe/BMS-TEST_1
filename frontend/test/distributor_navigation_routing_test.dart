@@ -93,10 +93,14 @@ void main() {
     expect(find.byType(SocietiesScreen), findsOneWidget);
   });
 
-  testWidgets('Distributor-wide Manage Tower opens the redesigned Towers & Flats page on that tower', (tester) async {
+  testWidgets('Distributor-wide View Tower opens the redesigned Towers & Flats page on that tower (view only: no Add/Edit/Delete)', (tester) async {
     await _pump(tester);
     await _menu(tester, 'Towers & Flats');
-    await tester.tap(find.text('Manage Tower'));
+    // The Distributor views towers; their owners add, edit and delete them.
+    expect(find.byKey(const ValueKey('towers-add')), findsNothing);
+    expect(find.byTooltip('Edit Tower'), findsNothing);
+    expect(find.byTooltip('Delete Tower'), findsNothing);
+    await tester.tap(find.text('View Tower'));
     await tester.pumpAndSettle();
     expect(find.text('Towers & Flats Management'), findsOneWidget);
     expect(find.text('Route Tower Floor Stack'), findsOneWidget);

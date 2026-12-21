@@ -48,7 +48,7 @@ export class SocietiesController {
     return this.service.getHeadHistory(user, id);
   }
 
-  @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN)
+  @Roles(RoleName.SUPER_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN, RoleName.SUBBUILDER_ADMIN)
   @Post(':id/revoke-head')
   revokeHead(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.revokeHead(user, id);
@@ -69,7 +69,6 @@ export class SocietiesController {
 
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.BUILDER_ADMIN,
     RoleName.SUBBUILDER_ADMIN,
@@ -81,7 +80,6 @@ export class SocietiesController {
 
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.BUILDER_ADMIN,
     RoleName.SUBBUILDER_ADMIN,

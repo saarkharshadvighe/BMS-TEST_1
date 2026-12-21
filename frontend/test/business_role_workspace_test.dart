@@ -236,6 +236,63 @@ void main() {
     expect(tester.widget<Text>(find.byKey(const ValueKey('sidebar-brand-subtitle'))).data, 'Acme Org · Organisation');
   });
 
+  testWidgets('Distributor view-as workspace is View only: no add / edit / approve controls; lists, counts and hierarchy stay visible', (tester) async {
+    await _wide(tester);
+    final api = _ScopedApi(subOrgsUsed: 2);
+    final auth = _AdminAuth(api, {'portal': 'distributor', 'role': 'distributor_admin', 'distributorId': 'dist-1'});
+    await tester.pumpWidget(_host(auth, Builder(builder: (context) => Scaffold(body: Center(child: FilledButton(
+      onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OrganisationShell(organisationId: 'org-1', organisationName: 'Acme Org'))),
+      child: const Text('open'),
+    )))), brand: _Brand()));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Viewing Acme Org as Bajaj Industries · View only'), findsOneWidget);
+    // Overview: counts and the network breakdown stay; building actions are gone.
+    expect(find.text('Quick Actions'), findsOneWidget);
+    expect(find.text('Report Equipment Issue'), findsOneWidget);
+    for (final gone in ['Add Sub-organisation', 'Add Builder', 'Add Society', 'Add Sub-builder']) {
+      expect(find.text(gone), findsNothing, reason: gone);
+    }
+
+    Future<void> open(String group, String key) async {
+      if (find.byKey(ValueKey('nav-$key')).evaluate().isEmpty) {
+        await tester.tap(find.text(group));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byKey(ValueKey('nav-$key')));
+      await tester.pumpAndSettle();
+    }
+
+    await open('Business Network', 'sub_organisations');
+    expect(find.text('Sub 0'), findsOneWidget, reason: 'lists stay visible');
+    expect(find.byKey(const ValueKey('directory-add')), findsNothing);
+    expect(find.byKey(const ValueKey('directory-invite-admin')), findsNothing);
+    expect(find.byTooltip('Edit'), findsNothing);
+    // Only the header menu of Acme Org itself (its own top-level business);
+    // no disable / remove on the Sub-organisation cards below it.
+    expect(find.byTooltip('More actions'), findsOneWidget);
+
+    await open('Business Network', 'builders');
+    expect(find.byKey(const ValueKey('directory-add')), findsNothing);
+    expect(find.text('Add Builder'), findsNothing);
+
+    await open('Properties', 'societies');
+    expect(find.text('Add Society'), findsNothing);
+    expect(find.text('Edit society'), findsNothing);
+
+    await open('Properties', 'towers_flats');
+    expect(find.byKey(const ValueKey('towers-add')), findsNothing);
+
+    await open('Properties', 'residential');
+    expect(find.text('Share society code'), findsOneWidget);
+    expect(find.text('Add Resident'), findsNothing);
+
+    await open('Business Network', 'hierarchy');
+    expect(find.text('Acme Org'), findsWidgets, reason: 'Network Hierarchy stays visible');
+    expect(api.posts, isEmpty);
+  });
+
   testWidgets('Sub-builder admin: no Sub-builders, Add Sub-builder, projects or handover', (tester) async {
     await _wide(tester);
     final api = _ScopedApi();
@@ -335,13 +392,14 @@ void main() {
       await expectNoInvite('builder overview');
     });
 
-    testWidgets('generic entry point keeps the toggle and type chips', (tester) async {
+    testWidgets('generic entry point keeps the New business | Existing business switch and type choice cards', (tester) async {
       await _wide(tester);
       final api = _ScopedApi();
       await tester.pumpWidget(_host(_AdminAuth(api, _orgAdmin), const Scaffold(body: BusinessOnboardingDialog()), brand: _Brand()));
       await tester.pumpAndSettle();
-      expect(find.text('Add a new business'), findsOneWidget);
-      expect(find.byType(ChoiceChip), findsWidgets);
+      expect(find.text('New business'), findsOneWidget);
+      expect(find.text('Existing business'), findsOneWidget);
+      expect(find.byKey(const ValueKey('onboarding-type-SUB_ORGANISATION')), findsOneWidget);
     });
   });
 

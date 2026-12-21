@@ -4,6 +4,7 @@ import '../providers/auth_provider.dart';
 import '../widgets/builder_shell.dart';
 import '../widgets/business_dashboard_kit.dart';
 import '../widgets/organisation_shell.dart';
+import '../widgets/society_code_copy.dart';
 import '../widgets/add_business_page.dart';
 
 class OrganisationDashboardScreen extends StatefulWidget {
@@ -504,8 +505,15 @@ class _OrganisationDashboardScreenState
                     color: BmsColors.activeTeal, size: 20),
                 title: Text(s['name']?.toString() ?? 'Society',
                     style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                subtitle: Text('Code: ${s['societyCode'] ?? '—'}',
-                    style: const TextStyle(fontSize: 11)),
+                subtitle: Row(children: [
+                  Flexible(
+                    child: Text('Code: ${s['societyCode'] ?? '—'}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11)),
+                  ),
+                  if (hasSocietyCode(s['societyCode']))
+                    SocietyCodeCopyButton(code: s['societyCode'].toString(), size: 13),
+                ]),
                 onTap: () => widget.onNavigateTab('societies'),
                 ),
               ),

@@ -1153,7 +1153,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         onUsers: _selTower == null
             ? null
             : () => _openUsersDrawer(_selTower!['name'], 'tower'),
-        onAddUser: _selTower == null
+        // The Distributor views the network; it does not add users below it.
+        onAddUser: _selTower == null || context.read<AuthProvider>().isDistributorOversight
             ? null
             : () => showAddUserWithScopeDialog(
                   context,

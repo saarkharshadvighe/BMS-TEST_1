@@ -26,6 +26,7 @@ import { ScopeHelper } from '../common/helpers/scope.helper';
 import { Society } from '../societies/entities/society.entity';
 import { SocietyHeadAppointment } from '../societies/entities/society-head-appointment.entity';
 import { resolveNetworkBrandName } from '../common/helpers/network.helper';
+import { AuditLog } from '../audit-logs/entities/audit-log.entity';
 
 @Injectable()
 export class DistributorApplicationsService {
@@ -505,6 +506,27 @@ export class DistributorApplicationsService {
     return resolveNetworkBrandName(m, { distributorId: (await m.findOne(Distributor, { where: { id: inv.distributorId } }))?.id ?? null });
   }
 
+  /**
+   * The invited administrator's own name, recorded with the invite in the
+   * audit log (Organisation / Builder invites). Null when not recorded, e.g.
+   * older invitations; activation then keeps the previous behaviour.
+   */
+  private async invitedPersonName(manager: import('typeorm').EntityManager, inv: Invitation): Promise<string | null> {
+    try {
+      const rows = await manager.getRepository(AuditLog)
+        .createQueryBuilder('l')
+        .where('l.actionType IN (:...types)', { types: ['CREATE_BUSINESS_WITH_ADMIN', 'INVITE_BUSINESS_ADMIN', 'REPLACE_BUSINESS_ADMIN'] })
+        .andWhere('l.updatedValues LIKE :needle', { needle: `%"invitationId":"${inv.id}"%` })
+        .orderBy('l.createdAt', 'DESC')
+        .limit(1)
+        .getMany();
+      const name = rows[0]?.updatedValues ? JSON.parse(rows[0].updatedValues)?.adminName : null;
+      return typeof name === 'string' && name.trim() ? name.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
   async activateInvitation(token: string, password: string, authUser?: AuthUser | null) {
     if (!password || password.length < 12) {
       throw new BadRequestException('Password must be at least 12 characters');
@@ -528,7 +550,7 @@ export class DistributorApplicationsService {
       if (!user) {
         const passwordHash = await bcrypt.hash(password, 10);
         user = manager.create(User, {
-          fullName: inv.companyName,
+          fullName: (await this.invitedPersonName(manager, inv)) ?? inv.companyName,
           email: inv.email,
           contactNumber: inv.mobile,
           username: inv.email,

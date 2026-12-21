@@ -16,6 +16,7 @@ import { Organisation } from '../organisations/entities/organisation.entity';
 import { Builder } from '../builders/entities/builder.entity';
 import { Invitation } from '../distributor-applications/entities/invitation.entity';
 import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
+import { User } from '../users/entities/user.entity';
 import {
   CreateBusinessWithAdminDto,
   InviteAdminToExistingBusinessDto,
@@ -219,6 +220,49 @@ export class BusinessOnboardingService {
     return { savedBusiness, role, distributorId, organisationId, builderId };
   }
 
+  /**
+   * Clear 409s before a new business + invitation is created: a business with
+   * the same name already in this network, an email that already has a
+   * pending invitation, or an email that already has an account.
+   */
+  private async assertNoDuplicates(
+    active: NonNullable<AuthUser['activeAssignment']>,
+    businessName: string,
+    email: string,
+  ): Promise<void> {
+    let distributorId: string | null = active.distributorId ?? null;
+    let organisationId: string | null = null;
+    if (active.role === RoleName.ORGANISATION_ADMIN && active.organisationId) {
+      const org = await this.organisationRepo.findOne({ where: { id: active.organisationId, deletedAt: IsNull() } });
+      distributorId = org?.distributorId ?? null;
+      organisationId = org?.id ?? null;
+    }
+    const name = businessName.trim().toLowerCase();
+    const sameName = (alias: string) => `LOWER(TRIM(${alias}.name)) = :name AND ${alias}.deletedAt IS NULL`;
+    let clash = 0;
+    if (distributorId) {
+      clash += await this.organisationRepo.createQueryBuilder('o')
+        .where(sameName('o'), { name }).andWhere('o.distributorId = :distributorId', { distributorId }).getCount();
+      clash += await this.builderRepo.createQueryBuilder('b')
+        .where(sameName('b'), { name }).andWhere('b.distributorId = :distributorId', { distributorId }).getCount();
+    } else if (organisationId) {
+      clash += await this.organisationRepo.createQueryBuilder('o')
+        .where(sameName('o'), { name })
+        .andWhere('(o.id = :organisationId OR o.parentOrganisationId = :organisationId)', { organisationId }).getCount();
+      clash += await this.builderRepo.createQueryBuilder('b')
+        .where(sameName('b'), { name }).andWhere('b.organisationId = :organisationId', { organisationId }).getCount();
+    }
+    if (clash > 0) throw new ConflictException('A business with this name already exists in your network.');
+
+    const now = Date.now();
+    const pending = await this.invRepo.find({ where: { email, status: 'Pending', usedAt: IsNull(), deletedAt: IsNull() } });
+    if (pending.some((i) => new Date(i.expiresAt).getTime() > now)) {
+      throw new ConflictException('This email already has a pending invitation.');
+    }
+    const account = await this.dataSource.getRepository(User).findOne({ where: { email, deletedAt: IsNull() } });
+    if (account) throw new ConflictException('An account with this email already exists.');
+  }
+
   async createBusinessWithAdmin(user: AuthUser, dto: CreateBusinessWithAdminDto) {
     const active = user.activeAssignment;
     if (!active) throw new ForbiddenException('Active workspace required');
@@ -234,6 +278,13 @@ export class BusinessOnboardingService {
     }
 
     const email = admin.email.trim().toLowerCase();
+    const canCreate =
+      (businessType === 'ORGANISATION' && active.role === RoleName.DISTRIBUTOR_ADMIN && !!active.distributorId) ||
+      (businessType === 'BUILDER' && (active.role === RoleName.DISTRIBUTOR_ADMIN || active.role === RoleName.ORGANISATION_ADMIN));
+    if (!canCreate) {
+      throw new ForbiddenException('Not authorised to create this business type in the current workspace');
+    }
+    await this.assertNoDuplicates(active, business.name, email);
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -266,7 +317,9 @@ export class BusinessOnboardingService {
         entityId: savedBusiness.id,
         distributorId: distributorId ?? undefined,
         organisationId: organisationId ?? undefined,
-        updatedValues: { businessName: savedBusiness.name, adminEmail: email, role },
+        // adminName + invitationId let activation name the new account after
+        // the invited person (the invitations table has no name column).
+        updatedValues: { businessName: savedBusiness.name, adminEmail: email, adminName: admin.fullName.trim(), invitationId: invitation.id, role },
       });
 
       return { savedBusiness, invitation, role };
@@ -370,7 +423,7 @@ export class BusinessOnboardingService {
       },
     });
     if (dup) {
-      throw new ConflictException(`${email} already has a pending invitation. Resend it instead.`);
+      throw new ConflictException('This email already has a pending invitation. Resend it instead.');
     }
 
     const activeAdmin = await this.dataSource.getRepository(UserRoleAssignment).findOne({
@@ -411,7 +464,7 @@ export class BusinessOnboardingService {
       entityId: businessId,
       distributorId,
       organisationId,
-      updatedValues: { adminEmail: email, role, replace },
+      updatedValues: { adminEmail: email, adminName: fullName.trim(), invitationId: inv.id, role, replace },
     });
 
     const dist = distributorId

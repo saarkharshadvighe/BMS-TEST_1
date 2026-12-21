@@ -267,7 +267,15 @@ class _BusinessRoleShellState extends State<BusinessRoleShell> {
     // enable or remove it from here as well as from the list card.
     final kind = widget.builderBranch ? BusinessKind.builder : BusinessKind.organisation;
     final record = _record;
-    final canManage = !own && record != null && canManageBusiness(context.read<AuthProvider>(), kind, record);
+    // The Distributor opening a workspace is view only. It keeps disable /
+    // enable / remove for its own top-level businesses, not for those below.
+    final viewOnly = !own && context.read<AuthProvider>().isDistributorOversight;
+    final topLevel = record != null &&
+        (widget.builderBranch
+            ? record['parentBuilderId'] == null && record['organisationId'] == null
+            : record['parentOrganisationId'] == null);
+    final canManage = !own && record != null && canManageBusiness(context.read<AuthProvider>(), kind, record) &&
+        (!viewOnly || topLevel);
     return BusinessWorkspaceShell(
       headerActions: [
         if (canManage)
@@ -291,6 +299,7 @@ class _BusinessRoleShellState extends State<BusinessRoleShell> {
       // Banner when a parent opened this workspace; "Partner of" for its own admin.
       parentName: canGoBack ? viewer : _partnerOf(brand),
       showBackButton: canGoBack,
+      viewOnly: viewOnly && canGoBack,
       sidebarWidth: 240,
       refined: true,
       footerKeys: const ['settings'],

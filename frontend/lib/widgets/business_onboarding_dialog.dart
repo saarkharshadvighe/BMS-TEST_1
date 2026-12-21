@@ -22,6 +22,35 @@ String businessAdminStatusLabel(Object? status) => switch (status?.toString()) {
       _ => 'No administrator',
     };
 
+/// Who may open Invite Administrator: the Distributor (new or existing
+/// business) and Super Admin (existing businesses). Organisation and Builder
+/// workspaces never invite administrators.
+bool canInviteAdministrators(AuthProvider auth) => auth.isSuperAdmin || auth.isDistributorOversight;
+
+/// The single Invite Administrator entry point (list pages, Overview, People
+/// & Access, Invitations). For the Distributor it opens on "New business"
+/// (business + administrator together, the only way it adds a business), with
+/// [businessType] pre-selected when given; [existingBusinessId] opens on
+/// "Existing business" with that row selected. Returns true when something
+/// was created or sent; callers refresh on any close.
+Future<bool> showInviteAdministratorDialog(
+  BuildContext context, {
+  String? businessType,
+  String? existingBusinessId,
+}) async {
+  final distributor = context.read<AuthProvider>().isDistributorOversight;
+  final changed = await showDialog<bool>(
+    context: context,
+    builder: (_) => BusinessOnboardingDialog(
+      existingOnly: !distributor,
+      initialNewBusiness: existingBusinessId == null,
+      initialBusinessType: businessType,
+      initialExistingBusinessId: existingBusinessId,
+    ),
+  );
+  return changed == true;
+}
+
 class BusinessOnboardingDialog extends StatefulWidget {
   final bool initialNewBusiness;
   final String? initialBusinessType;
@@ -160,11 +189,13 @@ class _BusinessOnboardingDialogState extends State<BusinessOnboardingDialog> {
       setState(() {
         _allowedTypes = types;
         final firstAllowed = types.where((t) => t['allowed'] == true).toList();
+        // The type is a required choice: pre-selected only when the caller
+        // named one (e.g. the Organisations page) or only one is allowed.
         if (widget.initialBusinessType != null &&
             firstAllowed.any((t) => t['type'] == widget.initialBusinessType)) {
           _selectedType = widget.initialBusinessType;
         } else {
-          _selectedType = firstAllowed.isNotEmpty ? firstAllowed.first['type']?.toString() : null;
+          _selectedType = firstAllowed.length == 1 ? firstAllowed.first['type']?.toString() : null;
         }
         // Sub-organisations and Sub-builders have no login: they are managed
         // by their parent, so only lead businesses can get an administrator.
@@ -197,13 +228,13 @@ class _BusinessOnboardingDialogState extends State<BusinessOnboardingDialog> {
     }
   }
 
-  String get _title => widget.existingOnly
-          ? 'Invite Administrator'
-          : 'Add business & invite administrator';
+  String get _title => 'Invite Administrator';
 
   String get _subtitle => widget.existingOnly
           ? 'Choose a business in your branch, then its administrator.'
-          : 'Create a business or invite an administrator in your network.';
+          : _isNewBusiness
+              ? 'Add a new business and invite its administrator together.'
+              : 'Re-invite or replace the administrator of an existing business.';
 
   String _plainRole() {
     if (_isNewBusiness) {
@@ -386,6 +417,7 @@ class _BusinessOnboardingDialogState extends State<BusinessOnboardingDialog> {
       _selectedExisting = null;
       _fieldErrors.clear();
       _serverError = null;
+      // The chosen business type stays selected for the next one.
     });
   }
 
@@ -564,9 +596,10 @@ class _BusinessOnboardingDialogState extends State<BusinessOnboardingDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (showToggle) SegmentedButton<bool>(
+          key: const ValueKey('onboarding-mode'),
           segments: const [
-            ButtonSegment(value: true, label: Text('Add a new business')),
-            ButtonSegment(value: false, label: Text('Existing business')),
+            ButtonSegment(value: true, label: Text('New business', key: ValueKey('onboarding-mode-new'))),
+            ButtonSegment(value: false, label: Text('Existing business', key: ValueKey('onboarding-mode-existing'))),
           ],
           selected: {_isNewBusiness},
           onSelectionChanged: (s) => setState(() {
@@ -576,24 +609,26 @@ class _BusinessOnboardingDialogState extends State<BusinessOnboardingDialog> {
         ),
         if (showToggle) const SizedBox(height: 12),
         if (_isNewBusiness) ...[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: _allowedTypes.map((t) {
-              final type = t['type']?.toString() ?? '';
-              final allowed = t['allowed'] == true;
-              final selected = _selectedType == type;
-              return ChoiceChip(
-                label: Text(
-                  t['limit'] != null
-                      ? '${t['label']} (${t['used']}/${t['limit']})'
-                      : (t['label']?.toString() ?? type),
-                ),
-                selected: selected,
-                onSelected: allowed ? (_) => setState(() => _selectedType = type) : null,
-              );
-            }).toList(),
-          ),
+          const Text('Business type *', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF334155))),
+          const SizedBox(height: 6),
+          if (narrow)
+            Column(children: [
+              for (final t in _allowedTypes) Padding(padding: const EdgeInsets.only(bottom: 8), child: _typeCard(t)),
+            ])
+          else
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (var i = 0; i < _allowedTypes.length; i++) ...[
+                if (i > 0) const SizedBox(width: 10),
+                Expanded(child: _typeCard(_allowedTypes[i])),
+              ],
+            ]),
+          if (_fieldErrors['type'] != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(_fieldErrors['type']!,
+                  key: const ValueKey('onboarding-type-error'),
+                  style: const TextStyle(color: Colors.red, fontSize: 12)),
+            ),
           const SizedBox(height: 12),
           _field(_bizName, 'Business name *', 'bizName'),
           _rowOrCol(narrow, [
@@ -708,6 +743,61 @@ class _BusinessOnboardingDialogState extends State<BusinessOnboardingDialog> {
             ),
         ],
       ],
+    );
+  }
+
+  /// One clear choice card per business type (Organisation / Builder).
+  Widget _typeCard(Map<String, dynamic> t) {
+    final type = t['type']?.toString() ?? '';
+    final allowed = t['allowed'] == true;
+    final selected = _selectedType == type;
+    final label = t['limit'] != null
+        ? '${t['label']} (${t['used']}/${t['limit']})'
+        : (t['label']?.toString() ?? type);
+    final (icon, blurb) = switch (type) {
+      'ORGANISATION' => (Icons.corporate_fare_outlined, 'A company that manages builders and their societies.'),
+      'BUILDER' => (Icons.engineering_outlined, 'A developer that builds and hands over societies.'),
+      'SUB_ORGANISATION' => (Icons.account_tree_outlined, 'A division under your organisation.'),
+      _ => (Icons.layers_outlined, 'A business under yours.'),
+    };
+    const accent = Color(0xFF0D9488);
+    return Material(
+      color: selected ? const Color(0xFFE6FFFA) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: selected ? accent : const Color(0xFFE2E8F0), width: selected ? 2 : 1),
+      ),
+      child: InkWell(
+        key: ValueKey('onboarding-type-$type'),
+        borderRadius: BorderRadius.circular(10),
+        onTap: allowed
+            ? () => setState(() {
+                  _selectedType = type;
+                  _fieldErrors.remove('type');
+                })
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, color: allowed ? accent : const Color(0xFF94A3B8)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: allowed ? const Color(0xFF0F172A) : const Color(0xFF94A3B8))),
+                const SizedBox(height: 2),
+                Text(allowed ? blurb : (t['reason']?.toString() ?? 'Not available'),
+                    style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+              ]),
+            ),
+            Icon(
+              selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+              key: ValueKey('onboarding-type-radio-$type-${selected ? 'on' : 'off'}'),
+              color: selected ? accent : const Color(0xFF94A3B8),
+              size: 20,
+            ),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -863,17 +953,27 @@ class _BusinessOnboardingDialogState extends State<BusinessOnboardingDialog> {
         const SizedBox(height: 10),
         Text(
           sent
-              ? 'Invitation sent to ${_adminName.text.trim()}'
+              ? 'Invitation sent to ${_adminEmail.text.trim()}.'
               : '$_resultBusinessName was added',
+          key: const ValueKey('onboarding-result-title'),
+          textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 6),
         Text(
           sent
-              ? 'Invited · link expires in 7 days'
+              ? (_isNewBusiness || !_selectedHasAdmin
+                  ? '$_resultBusinessName will become Active when ${_adminName.text.trim()} sets up their account.'
+                  : '${_adminName.text.trim()} takes over as administrator of $_resultBusinessName when they set up their account.')
               : "The invitation email to ${_adminEmail.text.trim()} couldn't be sent.",
+          key: const ValueKey('onboarding-result-detail'),
+          textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
         ),
+        if (sent) ...[
+          const SizedBox(height: 4),
+          const Text('The link stays valid for 7 days.', style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+        ],
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -884,9 +984,10 @@ class _BusinessOnboardingDialogState extends State<BusinessOnboardingDialog> {
                 child: const Text('Retry sending'),
               )
             else ...[
-              OutlinedButton(onPressed: _resetForAnother, child: const Text('Add another')),
+              OutlinedButton(key: const ValueKey('onboarding-add-another'), onPressed: _resetForAnother, child: const Text('Add another')),
               const SizedBox(width: 10),
               FilledButton(
+                key: const ValueKey('onboarding-done'),
                 onPressed: () => Navigator.pop(context, _changed),
                 child: const Text('Done'),
               ),

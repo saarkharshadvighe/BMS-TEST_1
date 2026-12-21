@@ -46,7 +46,6 @@ export class FlatsController {
 
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.BUILDER_ADMIN,
@@ -59,7 +58,6 @@ export class FlatsController {
 
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.BUILDER_ADMIN,
@@ -72,7 +70,6 @@ export class FlatsController {
 
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.BUILDER_ADMIN,
@@ -85,7 +82,6 @@ export class FlatsController {
 
   @Roles(
     RoleName.SUPER_ADMIN,
-    RoleName.DISTRIBUTOR_ADMIN,
     RoleName.ORGANISATION_ADMIN,
     RoleName.SOCIETY_ADMIN,
     RoleName.BUILDER_ADMIN,

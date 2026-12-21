@@ -55,6 +55,9 @@ class BusinessWorkspaceShell extends StatefulWidget {
   final ValueChanged<String> onSelectTab;
   final Widget body;
   final bool showBackButton;
+  /// The viewer may only look (Distributor "Open workspace"): the banner says
+  /// "View only".
+  final bool viewOnly;
   final VoidCallback? onBack;
   final ValueChanged<String>? onSearchTap;
   final VoidCallback? onNotificationsTap;
@@ -95,6 +98,7 @@ class BusinessWorkspaceShell extends StatefulWidget {
     this.breadcrumbPrefix,
     this.parentName,
     this.showBackButton = false,
+    this.viewOnly = false,
     this.onBack,
     this.onSearchTap,
     this.onNotificationsTap,
@@ -540,7 +544,7 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
                 key: const ValueKey('viewing-as-banner'),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(4)),
-                child: Text('Viewing ${widget.workspaceName} as ${widget.parentName} · Back to ${widget.parentName}',
+                child: Text('Viewing ${widget.workspaceName} as ${widget.parentName}${widget.viewOnly ? ' · View only' : ''} · Back to ${widget.parentName}',
                     maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E))),
               )
@@ -711,7 +715,7 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
-                                  'Viewing ${widget.workspaceName} as ${widget.parentName} · Back to ${widget.parentName}',
+                                  'Viewing ${widget.workspaceName} as ${widget.parentName}${widget.viewOnly ? ' · View only' : ''} · Back to ${widget.parentName}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(

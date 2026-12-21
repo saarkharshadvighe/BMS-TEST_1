@@ -1,5 +1,23 @@
 # SAARK BMS — Development Progress
 
+## Distributor onboards and oversees: Invite Administrator is the only way to add a business; view-only below (2026-12-19, newest)
+
+The Distributor now adds an Organisation or Builder only through Invite Administrator (business + administrator together) and is view-only below its own businesses, enforced in the UI and at the HTTP layer. Activation already flipped the status automatically; the admin's name is now used for the new account. Duplicate checks return clear 409s. There was no migration. See PROJECT_HANDOVER.md for the files changed.
+
+- Backend: `npm run build` passed; `node --test test/*.test.cjs`: 115 tests, 115 passed, 0 failed, 0 skipped (3 new in network-scope; Add-and-invite and creation e2e updated to the new rule).
+- Frontend: `flutter analyze`: 0 errors, 169 info/warnings (7 warnings, all pre-existing). `flutter test`: 137 passed (new: dialog New business flow, Builders pre-selection, Overview, People & Access/Invitations entry points, Existing business tab, 409 in dialog, Add another, view-only workspace; updated: residents, towers, revoke-head, society workspace). `flutter build web`: passed.
+- `git diff --check`: passed (line-ending notices only).
+- Not verified: authenticated browser and Mailpit flows; the running :3000 backend needs a restart.
+
+## Resident UI polish and society-code UX (2026-12-19)
+
+These were small fixes to the resident screens (nav clearance, a shared water feed, the resident's own tower name) and to the society-code workflow (Join hint, case-insensitive lookup, code + Copy across society pages, the Add Resident society picker, and the flat-page "Approve pending request"). See PROJECT_HANDOVER.md for the files changed. There was no migration.
+
+- Backend: `npm run build` passed; `node --test test/*.test.cjs`: 112 tests, 112 passed, 0 failed, 0 skipped (lookup test extended).
+- Frontend: `flutter analyze`: 0 errors, 169 info/warnings (7 warnings, all pre-existing). `flutter test`: 131 passed. `flutter build web`: passed.
+- `git diff --check`: passed.
+- Not verified: authenticated browser and physical-phone flows.
+
 ## Remove / disable businesses and restored Network Hierarchy look (2026-12-19, latest)
 
 Step 0: confirmed that the resident redesign was completed by a later agent, so no new resident code was added. Task A: added business disable/enable/remove endpoints, login and session blocking for disabled or removed businesses, the UI ⋮ menu on cards and the detail view, and type-the-name confirmation. Task B: the Distributor, Organisation and Builder Network Hierarchy pages again use the original column explorer, fed by the scoped `/hierarchy/network` tree. No migration and no database changes. See PROJECT_HANDOVER.md for the files changed.

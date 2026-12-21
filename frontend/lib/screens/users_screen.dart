@@ -118,15 +118,14 @@ class _UsersScreenState extends State<UsersScreen> {
       subtitle: 'Everyone with access to this workspace and what they can do',
       actions: [
         DpRefreshButton(onPressed: _loading ? null : _load),
+        // Only the Distributor (and Super Admin) invites administrators.
+        if (canInviteAdministrators(context.watch<AuthProvider>()))
         DpPrimaryButton(
           key: const ValueKey('users-invite-administrator'),
           label: 'Invite Administrator',
           icon: Icons.mail_outline,
           onPressed: () async {
-            await showDialog<bool>(
-              context: context,
-              builder: (_) => const BusinessOnboardingDialog(existingOnly: true),
-            );
+            await showInviteAdministratorDialog(context);
             if (mounted) _load(); // reload on any close: the dialog may have created records
           },
         ),

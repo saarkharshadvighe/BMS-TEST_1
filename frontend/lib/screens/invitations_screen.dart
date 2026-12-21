@@ -193,10 +193,8 @@ class _InvitationsScreenState extends State<InvitationsScreen> {
           label: 'Invite Administrator',
           icon: Icons.mail_outline,
           onPressed: () async {
-            await showDialog<bool>(
-              context: context,
-              builder: (_) => const BusinessOnboardingDialog(existingOnly: true),
-            );
+            // Distributor: opens on "New business" (business + administrator).
+            await showInviteAdministratorDialog(context);
             if (mounted) _load(); // reload on any close: the dialog may have created records
           },
         ),

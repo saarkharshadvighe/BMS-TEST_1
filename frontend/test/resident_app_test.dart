@@ -14,6 +14,7 @@ import 'package:saark_bms_frontend/resident/resident_shell.dart';
 import 'package:saark_bms_frontend/resident/resident_theme.dart';
 import 'package:saark_bms_frontend/resident/water/water_data_source.dart';
 import 'package:saark_bms_frontend/resident/water/water_snapshot.dart';
+import 'package:saark_bms_frontend/resident/water/water_source_provider.dart';
 
 /// Resident app redesign (2026-12-19): Home, Water, Report an issue.
 
@@ -33,7 +34,7 @@ class _Api extends ApiClient {
         'towerId': 't-1',
         'flatNumber': '101',
         'societyName': 'Green Park',
-        'towerName': 'Tower C',
+        'towerName': 'Tower B-3',
         'residentType': 'Owner',
         'status': 'Approved',
         'societyContactNumber': contact,
@@ -122,11 +123,12 @@ Future<_Api> _pumpShell(
   WaterDataSource? source,
   _Api? api,
   double width = 390,
+  double height = 860,
   bool reduceMotion = true,
   BrandingProvider? brand,
   List<Uri>? calls,
 }) async {
-  tester.view.physicalSize = Size(width, 860);
+  tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final a = api ?? _Api();
@@ -186,7 +188,7 @@ void main() {
       expect(find.bySemanticsLabel('Notices'), findsOneWidget);
       expect(find.byKey(const Key('home-bell-dot')), findsNothing); // no notices returned
       expect(find.text('Good morning, Asha'), findsOneWidget);
-      expect(find.text('Green Park · Tower C · Flat 101'), findsOneWidget);
+      expect(find.text('Green Park · Tower B-3 · Flat 101'), findsOneWidget);
 
       expect(find.text('Your water, live'), findsOneWidget);
       expect(find.byKey(const Key('water-live-pill')), findsOneWidget);
@@ -259,6 +261,63 @@ void main() {
     expect(find.textContaining('≈'), findsNothing); // no capacity, no litres
   });
 
+  for (final (w, h) in [(360.0, 640.0), (400.0, 642.0)]) {
+    testWidgets('last cards scroll fully above the floating nav at ${w.toInt()}x${h.toInt()}', (tester) async {
+      await _pumpShell(tester, width: w, height: h);
+      final navTop = tester.getRect(find.byKey(const Key('resident-nav'))).top;
+      await tester.drag(find.byKey(const Key('resident-home')), const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byKey(const Key('home-open-issue'))).bottom, lessThanOrEqualTo(navTop - 24));
+
+      await tester.tap(find.byKey(const Key('resident-nav-water')));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byKey(const Key('resident-water')), const Offset(0, -4000));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byKey(const Key('water-pumps'))).bottom, lessThanOrEqualTo(navTop - 24));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  test('one demo feed per tower: every listener sees the same snapshot', () async {
+    final source = DemoWaterDataSource(interval: const Duration(hours: 1));
+    final a = await source.watch('s-1', 't-1').first;
+    final b = await source.watch('s-1', 't-1').first; // later screen: same latest reading
+    expect(b.toJson(), a.toJson());
+    expect(identical(selectWaterDataSource(), selectWaterDataSource()), isTrue);
+  });
+
+  testWidgets('Home and Water show the same reading from the shared source', (tester) async {
+    await _pumpShell(tester, source: DemoWaterDataSource()); // real jitter
+    final home = tester.widget<Semantics>(find.descendant(of: find.byKey(const Key('home-tower-tank')), matching: find.byType(Semantics)).first).properties.label;
+    await tester.tap(find.byKey(const Key('resident-nav-water')));
+    await tester.pumpAndSettle();
+    final water = tester.widget<Semantics>(find.descendant(of: find.byKey(const Key('water-tower-tank')), matching: find.byType(Semantics)).first).properties.label;
+    expect(water, home);
+  });
+
+  testWidgets('Call society office shows with a contact number and hides without one', (tester) async {
+    final calls = <Uri>[];
+    await _pumpShell(tester, calls: calls);
+    expect(find.byKey(const Key('home-call')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('home-call')));
+    await tester.pumpAndSettle();
+    expect(calls.single.scheme, 'tel');
+
+    await tester.pumpWidget(const SizedBox()); // fresh shell state per case
+    await _pumpShell(tester, api: _Api(contact: '  '));
+    expect(find.byKey(const Key('home-call')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await _pumpShell(tester, api: _Api(contact: null));
+    expect(find.byKey(const Key('home-call')), findsNothing);
+  });
+
+  test('sensor hint uses the resident tower name over the source name', () {
+    const s = WaterSnapshot(pressureBar: 2.4, pressureStatus: 'normal', towerTankName: 'Tower C', isLive: true);
+    expect(sensorHint('Low pressure', s, towerName: 'Tower B-3'), startsWith('Tower B-3 pressure'));
+    expect(sensorHint('Low pressure', s), startsWith('Tower C pressure'));
+    expect(sensorHint('Low pressure', const WaterSnapshot(pressureBar: 2.4, isLive: true)), startsWith('Your tower pressure'));
+  });
+
   testWidgets('Unknown sensor status does not imply live, normal or stopped', (tester) async {
     const reading = WaterSnapshot(pressureBar: 1.2, pumps: [PumpReading()]);
     await _pumpShell(tester, source: _FixedSource(reading));
@@ -294,7 +353,7 @@ void main() {
     expect(find.text('All sensors live'), findsOneWidget);
     expect(find.bySemanticsLabel('Tower tank 91 percent'), findsOneWidget);
     expect(find.text('≈ 9,100 L'), findsOneWidget);
-    expect(find.text('Tower C overhead tank'), findsOneWidget);
+    expect(find.text('Tower B-3 overhead tank'), findsOneWidget); // the resident's own tower
     expect(find.text('Water is available'), findsOneWidget);
     expect(find.text('Full in about 15 min'), findsOneWidget);
     expect(find.text('12% less than usual'), findsOneWidget);
@@ -341,7 +400,7 @@ void main() {
     expect(find.byKey(const Key('report-sensor-hint')), findsNothing); // nothing chosen yet
     await tester.tap(find.byKey(const Key('report-category-Low pressure')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('pressure reads 2.4 bar right now. That is normal for the tower'), findsOneWidget);
+    expect(find.textContaining('Tower B-3 pressure reads 2.4 bar right now. That is normal for the tower'), findsOneWidget);
     await tester.tap(find.byKey(const Key('report-category-Pump noise')));
     await tester.pumpAndSettle();
     expect(find.textContaining('pressure reads'), findsNothing);

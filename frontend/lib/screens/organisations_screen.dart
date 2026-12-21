@@ -8,6 +8,8 @@ import 'organisation_form_screen.dart';
 import 'administrator_invitation_screen.dart';
 import '../widgets/business_lifecycle_actions.dart';
 import '../widgets/add_business_page.dart';
+import '../widgets/business_onboarding_dialog.dart';
+import '../widgets/refetch_on_resume.dart';
 
 class OrganisationsScreen extends StatefulWidget {
   final String? parentOrganisationId;
@@ -19,7 +21,7 @@ class OrganisationsScreen extends StatefulWidget {
   State<OrganisationsScreen> createState() => _OrganisationsScreenState();
 }
 
-class _OrganisationsScreenState extends State<OrganisationsScreen> {
+class _OrganisationsScreenState extends State<OrganisationsScreen> with RefetchOnResume {
   List<dynamic> _items = [];
   List<dynamic> _distributors = [];
   bool _loading = true;
@@ -32,6 +34,25 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  Future<void> refetch() => _load();
+
+  /// The Distributor's own top-level directory: it adds Organisations only
+  /// through Invite Administrator (business + administrator together).
+  bool get _distributorDirectory =>
+      context.read<AuthProvider>().isDistributorOversight &&
+      widget.parentOrganisationId == null &&
+      !widget.showSubOrganisations;
+
+  /// The Distributor viewing a business's own lists (Open workspace): view only.
+  bool get _distributorViewOnly =>
+      context.read<AuthProvider>().isDistributorOversight && !_distributorDirectory;
+
+  Future<void> _inviteNewOrganisation() async {
+    await showInviteAdministratorDialog(context, businessType: 'ORGANISATION');
+    if (mounted) await _load(); // refresh on any close: the dialog may have created records
   }
 
   Future<void> _load() async {
@@ -205,11 +226,29 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                     ),
                   ),
                   IconButton(
+                    key: const ValueKey('directory-refresh'),
+                    icon: const Icon(Icons.refresh),
+                    tooltip: 'Refresh',
+                    onPressed: _loading ? null : _load,
+                  ),
+                  IconButton(
                     icon: Icon(_gridView ? Icons.view_list : Icons.grid_view),
                     tooltip: _gridView ? 'List View' : 'Grid View',
                     onPressed: () => setState(() => _gridView = !_gridView),
                   ),
                   const SizedBox(width: 8),
+                  if (_distributorDirectory)
+                    FilledButton.icon(
+                      key: const ValueKey('directory-invite-admin'),
+                      onPressed: _inviteNewOrganisation,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: BmsColors.activeTeal,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                      ),
+                      icon: const Icon(Icons.mail_outline, size: 17),
+                      label: const Text('Invite Administrator'),
+                    )
+                  else if (!_distributorViewOnly)
                   Tooltip(
                     message: parentHasCapacity ? '' : 'Maximum of 5 direct sub-organisations reached',
                     child: FilledButton.icon(
@@ -369,13 +408,14 @@ class _OrganisationsScreenState extends State<OrganisationsScreen> {
                                   ),
                                 ),
                               ).then((_) => _load()),
-                              onEdit: () => _openForm(o),
-                              onToggleEnabled: canManageBusiness(context.read<AuthProvider>(), BusinessKind.organisation, o)
+                              // The Distributor edits only its own top-level Organisations.
+                              onEdit: _distributorViewOnly || (_distributorDirectory && isSub) ? null : () => _openForm(o),
+                              onToggleEnabled: !_distributorViewOnly && canManageBusiness(context.read<AuthProvider>(), BusinessKind.organisation, o)
                                   ? () async {
                                       if (await toggleBusinessEnabled(context, kind: BusinessKind.organisation, item: o)) await _load();
                                     }
                                   : null,
-                              onRemove: canManageBusiness(context.read<AuthProvider>(), BusinessKind.organisation, o)
+                              onRemove: !_distributorViewOnly && canManageBusiness(context.read<AuthProvider>(), BusinessKind.organisation, o)
                                   ? () async {
                                       if (await removeBusiness(context, kind: BusinessKind.organisation, item: o)) await _load();
                                     }

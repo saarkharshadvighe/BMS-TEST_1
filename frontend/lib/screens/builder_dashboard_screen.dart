@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/builder_shell.dart';
 import '../widgets/business_dashboard_kit.dart';
+import '../widgets/society_code_copy.dart';
 import '../widgets/add_business_page.dart';
 
 class BuilderDashboardScreen extends StatefulWidget {
@@ -279,11 +280,19 @@ class _BuilderDashboardScreenState extends State<BuilderDashboardScreen> {
                             ],
                           ),
                           const SizedBox(height: 6),
-                          Text(
-                            'Code: ${s['societyCode'] ?? '—'}',
-                            style: const TextStyle(
-                                fontSize: 11, color: BmsColors.secondaryText),
-                          ),
+                          Row(children: [
+                            Flexible(
+                              child: Text(
+                                'Code: ${s['societyCode'] ?? '—'}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 11, color: BmsColors.secondaryText),
+                              ),
+                            ),
+                            if (hasSocietyCode(s['societyCode']))
+                              SocietyCodeCopyButton(code: s['societyCode'].toString(), size: 13),
+                          ]),
                           const Spacer(),
                           SizedBox(
                             width: double.infinity,

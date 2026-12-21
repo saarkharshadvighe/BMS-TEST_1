@@ -59,7 +59,7 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
       () async { try { status = Map<String, dynamic>.from(await api.get('/societies/$id/head-status') as Map); } catch (e) { statusError = e.toString(); } }(),
       () async { try { history = (await api.get('/societies/$id/head-history') as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(); } catch (_) {} }(),
       () async {
-        if (!widget.perms.reviewMembership) return;
+        if (!widget.perms.viewPendingApprovals) return;
         try { pending = (await api.get('/residential/pending-approvals') as List).map((e) => Map<String, dynamic>.from(e as Map)).where((m) => m['societyId']?.toString() == id).toList(); } catch (_) {}
       }(),
     ]);
@@ -381,7 +381,7 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
           return Row(children: [Expanded(child: title), filters]);
         }),
         const SizedBox(height: 16),
-        if (!widget.perms.reviewMembership)
+        if (!widget.perms.viewPendingApprovals)
           const SwMessage('Resident membership review is not available for your role.', icon: Icons.lock_outline)
         else if (all == null)
           SwMessage('Pending memberships are unavailable.', error: true, onRetry: _load)
@@ -403,6 +403,9 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
                   SwBadge(m['emailVerified'] == true ? 'Verified' : 'Unverified', tone: m['emailVerified'] == true ? SwTone.success : SwTone.warning),
                   Text(swDate(m['createdAt']), style: SwText.bodyText.copyWith(fontSize: 12.5)),
                   SwBadge.status(m['status']?.toString()),
+                  if (!widget.perms.reviewMembership)
+                    const Text('View only', key: ValueKey('approval-view-only'), style: SwText.secondary)
+                  else
                   Wrap(spacing: 6, children: [
                     FilledButton(
                       onPressed: _busy || m['emailVerified'] != true ? null : () async {

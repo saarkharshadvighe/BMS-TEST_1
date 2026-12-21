@@ -4,6 +4,7 @@ import '../providers/auth_provider.dart';
 import '../widgets/directory_page_kit.dart';
 import '../widgets/society_workspace_shell.dart';
 import 'society_form_screen.dart';
+import '../widgets/society_code_copy.dart';
 import '../widgets/appoint_society_head_dialog.dart';
 
 class SocietiesScreen extends StatefulWidget {
@@ -305,6 +306,10 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
     }
   }
 
+  /// The Distributor views societies; their Organisations and Builders add
+  /// and edit them (the backend returns 403 for the Distributor).
+  bool get _allowCreation => widget.allowCreation && !context.read<AuthProvider>().isDistributorOversight;
+
   @override
   Widget build(BuildContext context) {
     final rows = _items.map((e) => Map<String, dynamic>.from(e as Map)).toList();
@@ -317,14 +322,14 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
       return true;
     }).toList();
     final total = rows.length;
-    final canAdd = widget.allowCreation && (widget.builderId != null || widget.organisationId != null || _orgs.isNotEmpty);
+    final canAdd = _allowCreation && (widget.builderId != null || widget.organisationId != null || _orgs.isNotEmpty);
     return DpPage(
       eyebrow: 'Properties',
       title: 'Societies',
       subtitle: 'Housing societies, their heads and installed devices',
       actions: [
         DpRefreshButton(onPressed: _loading ? null : _load),
-        if (widget.allowCreation)
+        if (_allowCreation)
           DpPrimaryButton(label: 'Add Society', icon: Icons.add, onPressed: canAdd ? () => _openFullForm() : null, disabledReason: 'An Organisation or Builder is required first'),
       ],
       children: [
@@ -384,7 +389,9 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
                   DpEntityCell(
                     icon: Icons.apartment_outlined,
                     title: s['name']?.toString() ?? '—',
-                    subtitle: s['societyCode']?.toString() ?? '—',
+                    subtitle: hasSocietyCode(s['societyCode']) ? 'Code: ${s['societyCode']}' : 'No code',
+                    monoSubtitle: true,
+                    subtitleTrailing: hasSocietyCode(s['societyCode']) ? SocietyCodeCopyButton(code: s['societyCode'].toString(), size: 13) : null,
                     onTitleTap: () => _openWorkspace(s),
                   ),
                   _headCell(_head(s)),
@@ -407,7 +414,7 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
                       itemBuilder: (_) => [
                         const PopupMenuItem(value: 'open', child: Text('Open Workspace')),
                         const PopupMenuItem(value: 'history', child: Text('Society Head history')),
-                        if (widget.allowCreation) const PopupMenuItem(value: 'edit', child: Text('Edit society')),
+                        if (_allowCreation) const PopupMenuItem(value: 'edit', child: Text('Edit society')),
                       ],
                     ),
                   ])),
@@ -429,8 +436,13 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Joining Code: ${s['societyCode'] ?? '-'}',
-                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              if (hasSocietyCode(s['societyCode']))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SocietyCodeBadge(code: s['societyCode']),
+                )
+              else
+                const Text('Society code: not set', style: TextStyle(fontWeight: FontWeight.bold)),
               Text('City: ${s['city'] ?? '-'}'),
               Text('Towers: ${s['towersCount'] ?? 0}'),
               Text('Devices: ${s['devicesCount'] ?? 0}'),

@@ -55,6 +55,12 @@ class AuthProvider extends ChangeNotifier {
           a['id'] == _workspace?['assignmentId'] &&
           a['role'] == 'super_admin');
 
+  /// The Distributor onboards and oversees: it reads its whole network but
+  /// does not build below its own Organisations and Builders (no sub-business,
+  /// society, tower, flat, Head or resident changes; the backend returns 403).
+  /// Keyed on the active workspace role, never on the portal.
+  bool get isDistributorOversight => workspace?['role'] == 'distributor_admin';
+
   Future<void> tryRestoreSession() async {
     final prefs = await SharedPreferences.getInstance();
     final savedToken = prefs.getString('saark_token');

@@ -8,6 +8,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { RoleName } from '../common/enums/role.enum';
 import { CreateBuilderDto } from './dto/create-builder.dto';
 import { BusinessLifecycleService } from '../business-lifecycle/business-lifecycle.service';
+import { assertDistributorMayCreateBusiness } from '../common/helpers/distributor-oversight.helper';
 
 @ApiTags('Builders')
 @ApiBearerAuth()
@@ -29,13 +30,16 @@ export class BuildersController {
 
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateBuilderDto) {
+    // The Distributor adds Builders only through Invite Administrator.
+    assertDistributorMayCreateBusiness(user);
     return this.service.create(user, dto);
   }
 
   /** Edit a builder or sub-builder inside the caller's own branch. */
   @Roles(RoleName.SUPER_ADMIN, RoleName.DISTRIBUTOR_ADMIN, RoleName.ORGANISATION_ADMIN, RoleName.BUILDER_ADMIN)
   @Patch(':id')
-  update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+  async update(@CurrentUser() user: AuthUser, @Param('id') id: string, @Body() dto: any) {
+    await this.service.assertDistributorMayEdit(user, id);
     return this.service.update(user, id, dto);
   }
 
