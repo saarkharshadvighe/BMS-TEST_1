@@ -10,7 +10,7 @@ import { Organisation } from '../organisations/entities/organisation.entity';
 import { Distributor } from '../distributors/entities/distributor.entity';
 import { Builder } from '../builders/entities/builder.entity';
 import { DevicesService } from './devices.service';
-import { DevicesController } from './devices.controller';
+import { DevicesController, ResidentTanksController } from './devices.controller';
 import { CommunicationModule } from '../communication/communication.module';
 
 @Module({
@@ -28,7 +28,7 @@ import { CommunicationModule } from '../communication/communication.module';
     ]),
     CommunicationModule,
   ],
-  controllers: [DevicesController],
+  controllers: [DevicesController, ResidentTanksController],
   providers: [DevicesService],
   exports: [DevicesService],
 })

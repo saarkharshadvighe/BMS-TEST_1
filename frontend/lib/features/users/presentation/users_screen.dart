@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/shared/ui/directory_page_kit.dart';
-import 'invitations_screen.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/business_onboarding_dialog.dart';
 
 /// Users & Role Assignments (redesign PDF page 7): a read-only identity and
 /// role overview for the active workspace. Residents are excluded (as before)
@@ -117,7 +117,17 @@ class _UsersScreenState extends State<UsersScreen> {
       subtitle: 'Everyone with access to this workspace and what they can do',
       actions: [
         DpRefreshButton(onPressed: _loading ? null : _load),
-        DpPrimaryButton(key: const ValueKey('users-invite-administrator'), label: 'Invite Administrator', icon: Icons.mail_outline, onPressed: () => startAdministratorInvitation(context)),
+        // Only the Distributor (and Super Admin) invites administrators.
+        if (canInviteAdministrators(context.watch<AuthProvider>()))
+        DpPrimaryButton(
+          key: const ValueKey('users-invite-administrator'),
+          label: 'Invite Administrator',
+          icon: Icons.mail_outline,
+          onPressed: () async {
+            await showInviteAdministratorDialog(context);
+            if (mounted) _load(); // reload on any close: the dialog may have created records
+          },
+        ),
       ],
       children: [
         DpSummaryRow(cards: [

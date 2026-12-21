@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/features/society/presentation/widgets/society_workspace_kit.dart';
 import 'package:saark_bms_frontend/features/society/presentation/widgets/society_workspace_shell.dart';
+import 'package:saark_bms_frontend/features/society/presentation/widgets/society_code_copy.dart';
 
 /// Complaint states that are no longer open in the existing lifecycle.
 const kClosedComplaintStates = {'resolved', 'verified', 'closed', 'rejected'};
@@ -75,7 +76,7 @@ class _SocietyOperationsCentreScreenState extends State<SocietyOperationsCentreS
     final results = await Future.wait([
       _list('/towers?societyId=$id'),
       _list('/devices?societyId=$id'),
-      widget.perms.reviewMembership ? _list('/residential/pending-approvals') : Future.value(null),
+      widget.perms.viewPendingApprovals ? _list('/residential/pending-approvals') : Future.value(null),
       widget.perms.viewStaff ? _list('/staff?societyId=$id') : Future.value(null),
       _list('/complaints?societyId=$id'),
       _list('/notices?societyId=$id'),
@@ -126,6 +127,10 @@ class _SocietyOperationsCentreScreenState extends State<SocietyOperationsCentreS
           const Text('Society Operations Centre', style: SwText.pageTitle),
           const SizedBox(height: 6),
           const Text('Water infrastructure availability, property occupancy, and day-to-day society operations.', style: SwText.secondary),
+          if (hasSocietyCode(widget.society['societyCode'])) ...[
+            const SizedBox(height: 12),
+            SocietyCodeBadge(code: widget.society['societyCode'], label: 'Society code for residents'),
+          ],
           const SizedBox(height: 16),
           Wrap(spacing: 8, runSpacing: 8, children: [
             if (widget.perms.manageProperty) SwPrimaryButton(label: 'Add Tower', icon: Icons.add_business_outlined, onPressed: widget.onAddTower),
@@ -369,10 +374,10 @@ class _SocietyOperationsCentreScreenState extends State<SocietyOperationsCentreS
     final p = _pending;
     return _listPanel(
       title: 'Pending Resident Approvals',
-      action: widget.perms.reviewMembership ? 'Review' : null,
+      action: widget.perms.viewPendingApprovals ? (widget.perms.reviewMembership ? 'Review' : 'View') : null,
       onAction: () => widget.onNavigate('residents'),
       children: [
-        if (!widget.perms.reviewMembership)
+        if (!widget.perms.viewPendingApprovals)
           const SwMessage('Membership review is not available for your role.')
         else if (p == null)
           SwMessage('Pending approvals are unavailable.', error: true, onRetry: _load)

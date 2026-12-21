@@ -14,6 +14,7 @@ import { UserRoleAssignment } from '../users/entities/user-role-assignment.entit
 import { AuditLog } from '../audit-logs/entities/audit-log.entity';
 import { BrokerSettings } from '../communication/entities/broker-settings.entity';
 import { WriteCommand } from '../communication/entities/write-command.entity';
+import { PasswordResetCode } from '../auth/entities/password-reset-code.entity';
 import { DistributorApplication } from '../distributor-applications/entities/distributor-application.entity';
 import { Invitation } from '../distributor-applications/entities/invitation.entity';
 import { Builder } from '../builders/entities/builder.entity';
@@ -53,6 +54,7 @@ export const APP_ENTITIES: Function[] = [
   AuditLog,
   BrokerSettings,
   WriteCommand,
+  PasswordResetCode,
   DistributorApplication,
   Invitation,
   Builder,

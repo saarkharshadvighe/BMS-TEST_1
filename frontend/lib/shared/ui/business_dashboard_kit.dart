@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/app/branding/branding_provider.dart';
 import 'package:saark_bms_frontend/app/theme/theme_provider.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/business_role_config.dart';
 
 class BmsColors {
   static const sidebarNavy = Color(0xFF0D1C31);
@@ -54,6 +55,9 @@ class BusinessWorkspaceShell extends StatefulWidget {
   final ValueChanged<String> onSelectTab;
   final Widget body;
   final bool showBackButton;
+  /// The viewer may only look (Distributor "Open workspace"): the banner says
+  /// "View only".
+  final bool viewOnly;
   final VoidCallback? onBack;
   final ValueChanged<String>? onSearchTap;
   final VoidCallback? onNotificationsTap;
@@ -68,6 +72,20 @@ class BusinessWorkspaceShell extends StatefulWidget {
   final bool refined;
   /// Nav keys rendered in the refined sidebar footer instead of the main list.
   final List<String> footerKeys;
+  /// Real counts shown as a pill next to a nav item (refined sidebar), e.g.
+  /// pending join requests. Only keys present here get a badge.
+  final Map<String, int> navBadges;
+  /// Optional white-label sidebar header (refined shell). When [sidebarTitle]
+  /// is set, the header shows it with [sidebarSubtitle], [sidebarLogoUrl] and
+  /// [sidebarAccent] instead of the workspace name and the workspace logo.
+  /// The Distributor's own shell does not set these, so it is unchanged.
+  final String? sidebarTitle;
+  final String? sidebarSubtitle;
+  final String? sidebarLogoUrl;
+  final Color? sidebarAccent;
+  /// Optional actions shown in the top bar after the workspace title, e.g.
+  /// the Disable / Remove menu when a parent views a child business.
+  final List<Widget> headerActions;
 
   const BusinessWorkspaceShell({
     super.key,
@@ -80,6 +98,7 @@ class BusinessWorkspaceShell extends StatefulWidget {
     this.breadcrumbPrefix,
     this.parentName,
     this.showBackButton = false,
+    this.viewOnly = false,
     this.onBack,
     this.onSearchTap,
     this.onNotificationsTap,
@@ -91,6 +110,12 @@ class BusinessWorkspaceShell extends StatefulWidget {
     this.showSubTitleInSidebar = false,
     this.refined = false,
     this.footerKeys = const [],
+    this.navBadges = const {},
+    this.sidebarTitle,
+    this.sidebarSubtitle,
+    this.sidebarLogoUrl,
+    this.sidebarAccent,
+    this.headerActions = const [],
   });
 
   @override
@@ -338,10 +363,22 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
 
   final Set<String> _collapsedGroups = {};
 
+  Widget? _navBadge(String key) {
+    final count = widget.navBadges[key];
+    if (count == null || count <= 0) return null;
+    return Container(
+      key: ValueKey('nav-badge-$key'),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(color: const Color(0xFFF59E0B), borderRadius: BorderRadius.circular(10)),
+      child: Text('$count', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0B1220))),
+    );
+  }
+
   Widget _refinedSidebar(BuildContext context, {bool inDrawer = false}) {
     final auth = context.watch<AuthProvider>();
     final brand = context.watch<BrandingProvider>();
-    final logoUrl = brand.logoUrl;
+    final whiteLabel = widget.sidebarTitle != null;
+    final logoUrl = whiteLabel ? widget.sidebarLogoUrl : brand.logoUrl;
     final main = widget.navItems.where((i) => !widget.footerKeys.contains(i.key)).toList();
     final footer = widget.navItems.where((i) => widget.footerKeys.contains(i.key)).toList();
 
@@ -425,7 +462,8 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
           decoration: const BoxDecoration(border: Border(left: BorderSide(color: _rsGuide))),
           child: Column(children: [
             for (final c in item.children)
-              row(key: ValueKey('nav-${c.key}'), icon: c.icon, label: c.label, child: true, selected: c.key == widget.selectedKey, onTap: () => select(c.key)),
+              row(key: ValueKey('nav-${c.key}'), icon: c.icon, label: c.label, child: true, selected: c.key == widget.selectedKey, onTap: () => select(c.key),
+                  trailing: _navBadge(c.key)),
           ]),
         ));
       }
@@ -442,7 +480,8 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
               Container(
                 width: 34,
                 height: 34,
-                decoration: BoxDecoration(color: const Color(0xFF2DD4BF), borderRadius: BorderRadius.circular(9)),
+                key: const ValueKey('sidebar-brand-logo'),
+                decoration: BoxDecoration(color: widget.sidebarAccent ?? const Color(0xFF2DD4BF), borderRadius: BorderRadius.circular(9)),
                 clipBehavior: Clip.antiAlias,
                 child: logoUrl == null || logoUrl.isEmpty
                     ? const Icon(Icons.apartment_rounded, size: 19, color: Color(0xFF0B1220))
@@ -451,8 +490,8 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
               const SizedBox(width: 11),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(widget.workspaceName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w700)),
-                  Text('BMS · ${widget.workspaceType}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)),
+                  Text(widget.sidebarTitle ?? widget.workspaceName, key: const ValueKey('sidebar-brand-title'), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w700)),
+                  Text(widget.sidebarSubtitle ?? 'BMS · ${widget.workspaceType}', key: const ValueKey('sidebar-brand-subtitle'), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)),
                 ]),
               ),
             ]),
@@ -486,8 +525,7 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
     final auth = context.watch<AuthProvider>();
     final theme = context.watch<ThemeProvider>();
     final userName = (auth.user?['fullName'] ?? auth.user?['username'] ?? 'Administrator').toString();
-    final rawRole = auth.workspace?['role']?.toString().replaceAll('_', ' ') ?? 'Administrator';
-    final roleLabel = rawRole.isEmpty ? rawRole : rawRole[0].toUpperCase() + rawRole.substring(1);
+    final roleLabel = businessRoleLabel(auth.workspace?['role']?.toString());
     final initials = userName.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).take(2).map((p) => p[0].toUpperCase()).join();
     return Container(
       height: 64,
@@ -500,8 +538,21 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
           IconButton(icon: const Icon(Icons.arrow_back, size: 19), tooltip: 'Back to parent workspace', onPressed: widget.onBack ?? () => Navigator.of(context).pop()),
         Expanded(
           child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (widget.breadcrumbPrefix != null || widget.parentName != null)
-              Text(widget.parentName != null ? 'Parent: ${widget.parentName}  /  ${widget.workspaceName}' : widget.breadcrumbPrefix!,
+            if (widget.showBackButton && widget.parentName != null)
+              // A parent opened this child workspace: same banner as the classic shell.
+              Container(
+                key: const ValueKey('viewing-as-banner'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(4)),
+                child: Text('Viewing ${widget.workspaceName} as ${widget.parentName}${widget.viewOnly ? ' · View only' : ''} · Back to ${widget.parentName}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E))),
+              )
+            else if (widget.parentName != null)
+              Text('${widget.workspaceName} · Partner of ${widget.parentName}',
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7280)))
+            else if (widget.breadcrumbPrefix != null)
+              Text(widget.breadcrumbPrefix!,
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B7280))),
             const SizedBox(height: 2),
             Row(children: [
@@ -515,6 +566,7 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
             ]),
           ]),
         ),
+        ...widget.headerActions,
         if (width >= 1080)
           SizedBox(
             width: 200,
@@ -654,12 +706,38 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            if (widget.breadcrumbPrefix != null ||
-                                widget.parentName != null)
+                            if (widget.showBackButton && widget.parentName != null)
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 2),
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  'Viewing ${widget.workspaceName} as ${widget.parentName}${widget.viewOnly ? ' · View only' : ''} · Back to ${widget.parentName}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF92400E),
+                                  ),
+                                ),
+                              )
+                            else if (!widget.showBackButton && widget.parentName != null)
                               Text(
-                                widget.parentName != null
-                                    ? 'Parent: ${widget.parentName}  >  ${widget.workspaceName}'
-                                    : widget.breadcrumbPrefix!,
+                                '${widget.workspaceName} · Partner of ${widget.parentName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  color: BmsColors.secondaryText,
+                                ),
+                              )
+                            else if (widget.breadcrumbPrefix != null)
+                              Text(
+                                widget.breadcrumbPrefix!,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -703,6 +781,7 @@ class _BusinessWorkspaceShellState extends State<BusinessWorkspaceShell> {
                           ],
                         ),
                       ),
+                      ...widget.headerActions,
                       if (width >= 1080)
                         SizedBox(
                           width: 210,

@@ -5,6 +5,8 @@ import { IsNotEmpty, IsString, ValidateIf } from 'class-validator';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
+import { PasswordResetService } from './password-reset.service';
+import { EmailOnlyDto, ResetPasswordDto } from '../residential/dto/resident.dto';
 
 class LoginDto {
   @ApiProperty({ example: 'superadmin' })
@@ -57,7 +59,24 @@ class FirebaseWorkspacesDto {
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly passwordReset: PasswordResetService,
+  ) {}
+
+  /** Forgot password: emails a 6-digit code (same response whether or not the account exists). */
+  @UseGuards(PublicRateLimitGuard)
+  @Post('forgot-password')
+  forgotPassword(@Body() body: EmailOnlyDto) {
+    return this.passwordReset.requestReset(body.email);
+  }
+
+  /** Forgot password: sets a new password with the emailed code. */
+  @UseGuards(PublicRateLimitGuard)
+  @Post('reset-password')
+  resetPassword(@Body() body: ResetPasswordDto) {
+    return this.passwordReset.resetPassword(body.email, body.code, body.newPassword);
+  }
 
   @UseGuards(PublicRateLimitGuard)
   @Post('login')

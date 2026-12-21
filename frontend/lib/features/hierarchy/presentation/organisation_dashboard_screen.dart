@@ -4,6 +4,8 @@ import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/builder_shell.dart';
 import 'package:saark_bms_frontend/shared/ui/business_dashboard_kit.dart';
 import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/organisation_shell.dart';
+import 'package:saark_bms_frontend/features/society/presentation/widgets/society_code_copy.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/add_business_page.dart';
 
 class OrganisationDashboardScreen extends StatefulWidget {
   final void Function(String tabKey) onNavigateTab;
@@ -503,8 +505,15 @@ class _OrganisationDashboardScreenState
                     color: BmsColors.activeTeal, size: 20),
                 title: Text(s['name']?.toString() ?? 'Society',
                     style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                subtitle: Text('Code: ${s['societyCode'] ?? '—'}',
-                    style: const TextStyle(fontSize: 11)),
+                subtitle: Row(children: [
+                  Flexible(
+                    child: Text('Code: ${s['societyCode'] ?? '—'}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11)),
+                  ),
+                  if (hasSocietyCode(s['societyCode']))
+                    SocietyCodeCopyButton(code: s['societyCode'].toString(), size: 13),
+                ]),
                 onTap: () => widget.onNavigateTab('societies'),
                 ),
               ),
@@ -589,16 +598,9 @@ class _OrganisationDashboardScreenState
               label: 'Add Sub-organisation',
               icon: Icons.add,
               onTap: _subOrgsCount < 5
-                  ? () {
-                      final id = widget.organisationId;
-                      if (id != null && widget.onAddSubOrganisation != null) {
-                        widget.onAddSubOrganisation!(
-                          id,
-                          widget.organisationName ?? 'Organisation',
-                        );
-                      } else {
-                        widget.onNavigateTab('organisations');
-                      }
+                  ? () async {
+                      final created = await openAddBusinessPage(context, 'SUB_ORGANISATION');
+                      if (created && mounted) _load();
                     }
                   : null,
               disabledReason: 'Maximum of 5 direct Sub-organisations reached.',
@@ -608,7 +610,10 @@ class _OrganisationDashboardScreenState
           BmsQuickActionButton(
             label: 'Add Builder',
             icon: Icons.add,
-            onTap: () => widget.onNavigateTab('builders'),
+            onTap: () async {
+              final created = await openAddBusinessPage(context, 'BUILDER');
+              if (created && mounted) _load();
+            },
           ),
           const SizedBox(height: 6),
           BmsQuickActionButton(
@@ -621,12 +626,6 @@ class _OrganisationDashboardScreenState
             label: 'Create Project',
             icon: Icons.add,
             onTap: () => widget.onNavigateTab('projects'),
-          ),
-          const SizedBox(height: 6),
-          BmsQuickActionButton(
-            label: 'Invite Administrator',
-            icon: Icons.add,
-            onTap: () => widget.onNavigateTab('invitations'),
           ),
           const SizedBox(height: 6),
           BmsQuickActionButton(

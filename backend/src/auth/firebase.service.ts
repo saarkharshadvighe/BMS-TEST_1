@@ -106,6 +106,13 @@ export class FirebaseService {
     await getAuth().deleteUser(uid);
   }
 
+  /** Keeps a Firebase identity's password in step with the backend password (no-op without Firebase). */
+  async updatePassword(uid: string, password: string): Promise<boolean> {
+    if (!this.configured) return false;
+    await getAuth().updateUser(uid, { password });
+    return true;
+  }
+
   async withIdentity<T>(
     email: string,
     password: string,

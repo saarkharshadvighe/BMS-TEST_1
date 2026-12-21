@@ -1,7 +1,8 @@
-import { Entity, Column } from 'typeorm';
+import { Entity, Column, Index } from 'typeorm';
 import { BaseAuditEntity } from '../../common/entities/base.entity';
 
 @Entity('complaints')
+@Index('IDX_complaints_society_status', ['societyId', 'status'])
 export class Complaint extends BaseAuditEntity {
   @Column({ name: 'society_id', nullable: true })
   societyId: string | null;
@@ -18,11 +19,17 @@ export class Complaint extends BaseAuditEntity {
   @Column({ name: 'resident_name', nullable: true })
   residentName: string;
 
+  @Column({ nullable: true })
+  title: string | null;
+
   @Column()
   category: string;
 
   @Column()
   description: string;
+
+  @Column({ nullable: true })
+  location: string | null;
 
   @Column({ default: 'Normal' })
   priority: string; // Low | Normal | High | Critical

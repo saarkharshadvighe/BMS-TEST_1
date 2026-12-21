@@ -29,6 +29,12 @@ class _SocietyFormScreenState extends State<SocietyFormScreen> {
   final _key = GlobalKey<FormState>();
   late final TextEditingController _name, _address, _city, _postal, _contact, _email;
   String? _organisationId;
+
+  /// "Belongs to" choices for an Organisation / Builder administrator: the
+  /// business itself and every sub-business it manages (sub-organisations,
+  /// builders, sub-builders). Value format: "org:<id>" or "builder:<id>".
+  List<({String value, String label})> _parents = const [];
+  String? _parent;
   bool _enabled = true;
   bool _saving = false;
   String? _error;
@@ -45,6 +51,40 @@ class _SocietyFormScreenState extends State<SocietyFormScreen> {
     _email = TextEditingController(text: e?['email']?.toString() ?? '');
     _organisationId = widget.lockedOrganisationId ?? e?['organisationId']?.toString();
     _enabled = e?['isEnabled'] != false;
+    if (e == null) {
+      _parent = widget.builderId != null
+          ? 'builder:${widget.builderId}'
+          : (_organisationId != null ? 'org:$_organisationId' : null);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadParents());
+    }
+  }
+
+  Future<void> _loadParents() async {
+    final auth = context.read<AuthProvider>();
+    final role = auth.workspace?['role']?.toString();
+    if (role != 'organisation_admin' && role != 'builder_admin') return;
+    final options = <({String value, String label})>[];
+    try {
+      if (role == 'organisation_admin') {
+        final orgs = await auth.api.get('/organisations');
+        for (final o in (orgs as List).whereType<Map>()) {
+          final sub = o['parentOrganisationId'] != null;
+          options.add((value: 'org:${o['id']}', label: '${o['name']} (${sub ? 'Sub-organisation' : 'Organisation'})'));
+        }
+      }
+      final builders = await auth.api.get('/builders');
+      for (final b in (builders as List).whereType<Map>()) {
+        final sub = b['parentBuilderId'] != null;
+        options.add((value: 'builder:${b['id']}', label: '${b['name']} (${sub ? 'Sub-builder' : 'Builder'})'));
+      }
+    } catch (_) {
+      return; // keep the fixed owning business shown by the caller
+    }
+    if (!mounted || options.length < 2) return;
+    setState(() {
+      _parents = options;
+      if (!options.any((o) => o.value == _parent)) _parent = options.first.value;
+    });
   }
 
   @override
@@ -57,14 +97,19 @@ class _SocietyFormScreenState extends State<SocietyFormScreen> {
 
   Future<void> _submit() async {
     if (!_key.currentState!.validate()) return;
-    if (widget.existing == null && widget.builderId == null && _organisationId == null) {
+    final choosing = widget.existing == null && _parents.isNotEmpty && _parent != null;
+    final chosenBuilder = choosing && _parent!.startsWith('builder:') ? _parent!.substring(8) : null;
+    final chosenOrg = choosing && _parent!.startsWith('org:') ? _parent!.substring(4) : null;
+    if (!choosing && widget.existing == null && widget.builderId == null && _organisationId == null) {
       setState(() => _error = 'Select a parent Organisation.');
       return;
     }
     setState(() { _saving = true; _error = null; });
     final body = <String, dynamic>{
-      if (widget.existing == null && widget.builderId != null) 'builderId': widget.builderId,
-      if (widget.existing == null && widget.builderId == null) 'organisationId': _organisationId,
+      if (choosing && chosenBuilder != null) 'builderId': chosenBuilder,
+      if (choosing && chosenOrg != null) 'organisationId': chosenOrg,
+      if (!choosing && widget.existing == null && widget.builderId != null) 'builderId': widget.builderId,
+      if (!choosing && widget.existing == null && widget.builderId == null) 'organisationId': _organisationId,
       'name': _name.text.trim(), 'address': _address.text.trim(), 'city': _city.text.trim(),
       'postalCode': _postal.text.trim(), 'contactNumber': _contact.text.trim(),
       'email': _email.text.trim(), 'isEnabled': _enabled,
@@ -103,9 +148,19 @@ class _SocietyFormScreenState extends State<SocietyFormScreen> {
               Text(editing ? 'Update society details without changing its owning business.' : 'Create a society under the authorized Organisation or Builder workspace.', style: const TextStyle(color: BmsColors.secondaryText)),
               if (_error != null) Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text(_error!, style: const TextStyle(color: BmsColors.errorText))),
               const SizedBox(height: 18),
-              if (editing || widget.builderId != null || widget.lockedOrganisationId != null)
+              if (!editing && _parents.isNotEmpty) ...[
+                DropdownButtonFormField<String>(
+                  key: const Key('society-belongs-to'),
+                  value: _parent,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Belongs to *', border: OutlineInputBorder()),
+                  items: _parents.map((o) => DropdownMenuItem<String>(value: o.value, child: Text(o.label, overflow: TextOverflow.ellipsis))).toList(),
+                  onChanged: (v) => setState(() => _parent = v),
+                  validator: (v) => v == null ? 'Required' : null,
+                ),
+              ] else if (editing || widget.builderId != null || widget.lockedOrganisationId != null)
                 InputDecorator(decoration: const InputDecoration(labelText: 'Owning business', border: OutlineInputBorder()), child: Text(parentLabel)),
-              if (!editing && widget.builderId == null && widget.lockedOrganisationId == null) ...[
+              if (!editing && _parents.isEmpty && widget.builderId == null && widget.lockedOrganisationId == null) ...[
                 DropdownButtonFormField<String>(
                   initialValue: _organisationId,
                   decoration: const InputDecoration(labelText: 'Parent Organisation *', border: OutlineInputBorder()),

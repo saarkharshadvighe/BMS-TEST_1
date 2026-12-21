@@ -41,7 +41,9 @@ class DpPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
+    // Material (not a bare ColoredBox) so text fields and ink work even when
+    // a page is opened as its own route outside a Scaffold.
+    return Material(
       color: DpColors.pageBg,
       child: ListView(
         padding: const EdgeInsets.fromLTRB(28, 26, 28, 32),
@@ -449,7 +451,9 @@ class DpEntityCell extends StatelessWidget {
   final Color tileFg;
   final VoidCallback? onTitleTap;
   final bool monoSubtitle;
-  const DpEntityCell({super.key, required this.icon, required this.title, this.subtitle, this.tileBg = DpColors.tealSoft, this.tileFg = DpColors.teal, this.onTitleTap, this.monoSubtitle = false});
+  /// Optional widget after the subtitle (e.g. a Copy button for a code).
+  final Widget? subtitleTrailing;
+  const DpEntityCell({super.key, required this.icon, required this.title, this.subtitle, this.tileBg = DpColors.tealSoft, this.tileFg = DpColors.teal, this.onTitleTap, this.monoSubtitle = false, this.subtitleTrailing});
   @override
   Widget build(BuildContext context) {
     final titleText = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: DpColors.text));
@@ -460,7 +464,10 @@ class DpEntityCell extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           onTitleTap == null ? titleText : MouseRegion(cursor: SystemMouseCursors.click, child: GestureDetector(onTap: onTitleTap, child: titleText)),
           if (subtitle != null && subtitle!.isNotEmpty)
-            Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoSubtitle ? _mono.copyWith(fontSize: 11.5, color: DpColors.muted) : const TextStyle(fontSize: 12, color: DpColors.muted)),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(child: Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: monoSubtitle ? _mono.copyWith(fontSize: 11.5, color: DpColors.muted) : const TextStyle(fontSize: 12, color: DpColors.muted))),
+              if (subtitleTrailing != null) subtitleTrailing!,
+            ]),
         ]),
       ),
     ]);

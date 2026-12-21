@@ -341,9 +341,11 @@ class _TowersScreenState extends State<TowersScreen> {
                         .then((_) => _load());
                   },
                   icon: const Icon(Icons.open_in_new, size: 15),
-                  label: const Text('Manage Tower'),
+                  label: Text(context.read<AuthProvider>().isDistributorOversight ? 'View Tower' : 'Manage Tower'),
                 ),
               ),
+              // The Distributor views towers; their owners edit them.
+              if (!context.read<AuthProvider>().isDistributorOversight) ...[
               const SizedBox(width: 8),
               IconButton(
                 icon: const Icon(Icons.edit_outlined, size: 20),
@@ -356,6 +358,7 @@ class _TowersScreenState extends State<TowersScreen> {
                 onPressed: () => _confirmDeleteTower(t),
                 tooltip: 'Delete Tower',
               ),
+              ],
             ],
           ),
         ],
@@ -470,7 +473,9 @@ class _TowersScreenState extends State<TowersScreen> {
                   ],
                 ),
               ),
+              if (!context.watch<AuthProvider>().isDistributorOversight)
               FilledButton.icon(
+                key: const ValueKey('towers-add'),
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF0D9488),
                   padding:

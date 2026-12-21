@@ -40,6 +40,158 @@ export class MailService {
     if (!delivery.accepted?.length) throw new Error('Verification mail not accepted');
   }
 
+  // ---------------------------------------------------------------------------
+  // Resident module notifications. Every call retries (3 attempts) and returns a
+  // result instead of throwing, so a mail failure never undoes saved data.
+  // ---------------------------------------------------------------------------
+
+  static escape(value: unknown): string {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  private async deliverWithRetry(
+    message: { to: string; subject: string; html: string; text: string; brandName?: string },
+    attempts = 3,
+  ): Promise<{ sent: boolean; error?: string }> {
+    const fromAddr = process.env.MAIL_FROM_ADDRESS || 'no-reply@localhost';
+    const fromName = (message.brandName || process.env.MAIL_FROM_NAME || 'SAARK BMS').replace(/"/g, '');
+    let lastError = 'SMTP delivery failed';
+    for (let i = 0; i < attempts; i++) {
+      try {
+        const delivery = await this.transporter.sendMail({
+          from: `"${fromName}" <${fromAddr}>`,
+          to: message.to,
+          subject: message.subject,
+          html: message.html,
+          text: message.text,
+        });
+        if (delivery.accepted?.length) return { sent: true };
+        lastError = 'Mail not accepted by the server';
+      } catch (err: any) {
+        lastError = err?.message || lastError;
+      }
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, 500 * (i + 1)));
+    }
+    // Log the failure without the recipient address or message content.
+    this.logger.error(`Mail delivery failed after ${attempts} attempts: ${message.subject} (${lastError})`);
+    return { sent: false, error: lastError };
+  }
+
+  private layout(brandName: string, heading: string, bodyHtml: string, action?: { label: string; url: string }) {
+    const e = MailService.escape;
+    return `<!DOCTYPE html>
+<html><body style="margin:0;padding:0;background:#F1F5F9;font-family:Arial,Helvetica,sans-serif;">
+<table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;"><tr><td align="center">
+<table width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#FFFFFF;border-radius:12px;overflow:hidden;border:1px solid #E2E8F0;">
+<tr><td style="background:#0B202D;padding:20px 28px;color:#FFFFFF;"><h1 style="margin:0;font-size:20px;color:#5EEAD4;">${e(brandName)}</h1></td></tr>
+<tr><td style="padding:28px;color:#1E293B;font-size:14px;line-height:1.6;">
+<h2 style="margin-top:0;color:#0B202D;font-size:18px;">${e(heading)}</h2>
+${bodyHtml}
+${action ? `<p style="text-align:center;margin:28px 0;"><a href="${e(action.url)}" style="background:#0D9488;color:#FFFFFF;text-decoration:none;padding:12px 28px;border-radius:8px;font-weight:bold;display:inline-block;">${e(action.label)}</a></p>` : ''}
+<p style="font-size:12px;color:#64748B;">This is an automated message. Please do not reply.</p>
+</td></tr></table></td></tr></table></body></html>`;
+  }
+
+  /** New resident request → Society Head. Links to the signed-in approval panel only. */
+  async sendResidentApprovalRequest(params: {
+    to: string;
+    brandName: string;
+    residentEmail: string;
+    societyName: string;
+    towerName: string;
+    flatNumber: string;
+    requestId: string;
+    requestedAt: Date;
+  }) {
+    const e = MailService.escape;
+    const url = `${this.getFrontendUrl()}/#/society-head`;
+    const rows: Array<[string, string]> = [
+      ['Resident email', params.residentEmail],
+      ['Society', params.societyName],
+      ['Tower / building', params.towerName],
+      ['Flat', params.flatNumber],
+      ['Request ID', params.requestId],
+      ['Registration date', params.requestedAt.toISOString().replace('T', ' ').slice(0, 16) + ' UTC'],
+    ];
+    const table = `<table cellpadding="6" style="border-collapse:collapse;font-size:14px;">${rows
+      .map(([k, v]) => `<tr><td style="color:#64748B;">${e(k)}</td><td><strong>${e(v)}</strong></td></tr>`)
+      .join('')}</table>`;
+    const html = this.layout(
+      params.brandName,
+      'New resident registration',
+      `<p>A new resident has verified their email and requested access to <strong>${e(params.societyName)}</strong>.</p>${table}
+<p>Sign in to the Society Head panel to approve or reject this request. For security, requests can only be decided after signing in.</p>`,
+      { label: 'Open approval panel', url },
+    );
+    const text = `A new resident has requested access to ${params.societyName}.\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\nSign in to approve or reject: ${url}`;
+    return this.deliverWithRetry({
+      to: params.to,
+      brandName: params.brandName,
+      subject: `New Resident Registration Approval Required – ${params.brandName}`,
+      html,
+      text,
+    });
+  }
+
+  /** Approval or rejection → resident. */
+  async sendResidentDecision(params: {
+    to: string;
+    brandName: string;
+    approved: boolean;
+    societyName: string;
+    flatNumber: string;
+    reason?: string | null;
+  }) {
+    const e = MailService.escape;
+    const url = `${this.getFrontendUrl()}/#/`;
+    const body = params.approved
+      ? `<p>Your registration for flat <strong>${e(params.flatNumber)}</strong> at <strong>${e(params.societyName)}</strong> has been approved.</p><p>You can now sign in to your resident account with your email and password.</p>`
+      : `<p>Your registration for flat <strong>${e(params.flatNumber)}</strong> at <strong>${e(params.societyName)}</strong> was not approved.</p>${
+          params.reason ? `<p><strong>Reason:</strong> ${e(params.reason)}</p>` : ''
+        }<p>If you think this is a mistake, please contact your society office.</p>`;
+    const html = this.layout(
+      params.brandName,
+      params.approved ? 'Registration approved' : 'Registration not approved',
+      body,
+      params.approved ? { label: 'Sign in', url } : undefined,
+    );
+    const text = params.approved
+      ? `Your registration for flat ${params.flatNumber} at ${params.societyName} has been approved. Sign in: ${url}`
+      : `Your registration for flat ${params.flatNumber} at ${params.societyName} was not approved.${params.reason ? ` Reason: ${params.reason}` : ''}`;
+    return this.deliverWithRetry({
+      to: params.to,
+      brandName: params.brandName,
+      subject: params.approved
+        ? `Your resident registration is approved – ${params.brandName}`
+        : `Your resident registration was not approved – ${params.brandName}`,
+      html,
+      text,
+    });
+  }
+
+  /** Forgot password → one-time code. */
+  async sendPasswordResetCode(params: { to: string; code: string; brandName?: string }) {
+    const brandName = params.brandName || process.env.MAIL_FROM_NAME || 'SAARK BMS';
+    const e = MailService.escape;
+    const html = this.layout(
+      brandName,
+      'Reset your password',
+      `<p>Use this code to reset your password:</p><p style="font-size:26px;font-weight:bold;letter-spacing:6px;">${e(params.code)}</p><p>The code expires in 15 minutes and can be used once. If you did not ask to reset your password, ignore this email; your password stays the same.</p>`,
+    );
+    return this.deliverWithRetry({
+      to: params.to,
+      brandName,
+      subject: `Password reset code – ${brandName}`,
+      html,
+      text: `Your password reset code is ${params.code}. It expires in 15 minutes. If you did not ask for this, ignore this email.`,
+    });
+  }
+
   async sendDistributorApprovalEmail(params: {
     to: string;
     contactName: string;
@@ -82,7 +234,7 @@ export class MailService {
               <p style="text-align:center;margin:28px 0;">
                 <a href="${activationUrl}" style="background:#0D9488;color:#FFFFFF;text-decoration:none;padding:12px 28px;border-radius:8px;font-weight:bold;display:inline-block;">Activate Your Account</a>
               </p>
-              <p style="font-size:12px;color:#64748B;">This activation link expires in 24 hours and can only be used once.</p>
+              <p style="font-size:12px;color:#64748B;">This activation link expires in 7 days and can only be used once.</p>
             </td>
           </tr>
           <tr>

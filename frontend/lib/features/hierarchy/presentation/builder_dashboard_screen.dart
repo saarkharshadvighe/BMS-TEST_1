@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/builder_shell.dart';
 import 'package:saark_bms_frontend/shared/ui/business_dashboard_kit.dart';
+import 'package:saark_bms_frontend/features/society/presentation/widgets/society_code_copy.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/add_business_page.dart';
 
 class BuilderDashboardScreen extends StatefulWidget {
   final void Function(String tabKey) onNavigateTab;
@@ -278,11 +280,19 @@ class _BuilderDashboardScreenState extends State<BuilderDashboardScreen> {
                             ],
                           ),
                           const SizedBox(height: 6),
-                          Text(
-                            'Code: ${s['societyCode'] ?? '—'}',
-                            style: const TextStyle(
-                                fontSize: 11, color: BmsColors.secondaryText),
-                          ),
+                          Row(children: [
+                            Flexible(
+                              child: Text(
+                                'Code: ${s['societyCode'] ?? '—'}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontSize: 11, color: BmsColors.secondaryText),
+                              ),
+                            ),
+                            if (hasSocietyCode(s['societyCode']))
+                              SocietyCodeCopyButton(code: s['societyCode'].toString(), size: 13),
+                          ]),
                           const Spacer(),
                           SizedBox(
                             width: double.infinity,
@@ -514,7 +524,10 @@ class _BuilderDashboardScreenState extends State<BuilderDashboardScreen> {
           if (!_isSubBuilder)
             FilledButton(
               onPressed: subCount < 5
-                  ? () => widget.onNavigateTab('sub_builders')
+                  ? () async {
+                      final created = await openAddBusinessPage(context, 'SUB_BUILDER');
+                      if (created && mounted) _load();
+                    }
                   : null,
               style: FilledButton.styleFrom(
                 backgroundColor: BmsColors.primaryBlue,
@@ -538,15 +551,6 @@ class _BuilderDashboardScreenState extends State<BuilderDashboardScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             ),
             child: const Text('Add Society', style: TextStyle(fontSize: 12)),
-          ),
-          FilledButton(
-            onPressed: () => widget.onNavigateTab('invitations'),
-            style: FilledButton.styleFrom(
-              backgroundColor: BmsColors.primaryBlue,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            ),
-            child: const Text('Invite Administrator',
-                style: TextStyle(fontSize: 12)),
           ),
           FilledButton(
             onPressed: () => widget.onNavigateTab('infrastructure'),

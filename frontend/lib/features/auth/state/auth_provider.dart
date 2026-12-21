@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart' show Firebase;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -98,6 +99,16 @@ class AuthProvider extends ChangeNotifier {
   bool get isAuthenticated => _token != null && _user != null;
   bool get isLoading => _loading;
 
+  /// True while the account still uses a temporary password set by an
+  /// administrator (Society Head / directly added resident). The backend
+  /// refuses every other call until it is changed.
+  bool get mustChangePassword => _user?['mustChangePassword'] == true;
+
+  /// Residents (viewer-only accounts) follow the 8-character rule; every
+  /// administrator account follows the 12-character rule.
+  int get passwordMinLength =>
+      assignments.isNotEmpty && assignments.every((a) => a['role'] == 'viewer') ? 8 : 12;
+
   List<dynamic> get assignments => (_user?['assignments'] as List<dynamic>?) ?? [];
 
   String get primaryRole {
@@ -140,6 +151,11 @@ class AuthProvider extends ChangeNotifier {
 
   bool get isTowerViewer =>
       !isSuperAdmin && primaryRole == 'viewer' && assignedTowerId != null;
+  /// The Distributor onboards and oversees: it reads its whole network but
+  /// does not build below its own Organisations and Builders (no sub-business,
+  /// society, tower, flat, Head or resident changes; the backend returns 403).
+  /// Keyed on the active workspace role, never on the portal.
+  bool get isDistributorOversight => workspace?['role'] == 'distributor_admin';
 
   Future<void> tryRestoreSession() async {
     final prefs = await SharedPreferences.getInstance();
@@ -197,6 +213,7 @@ class AuthProvider extends ChangeNotifier {
   Future<void> _completeSessionLogin(Map<String, dynamic> res) async {
     _token = res['accessToken'];
     _user = Map<String, dynamic>.from(res['user']);
+    if (res['mustChangePassword'] == true) _user!['mustChangePassword'] = true;
     _workspace = Map<String, dynamic>.from(res['user']['workspace'] as Map);
     api.setToken(_token);
     final prefs = await SharedPreferences.getInstance();
@@ -310,7 +327,9 @@ class AuthProvider extends ChangeNotifier {
       Map<String, dynamic> res;
       final trimmed = usernameOrEmail.trim();
       UserCredential? cred;
-      if (trimmed.contains('@')) {
+      // Without an initialised Firebase app (no Firebase config, or tests), sign in
+      // through the backend directly instead of failing with core/no-app.
+      if (trimmed.contains('@') && Firebase.apps.isNotEmpty) {
         try {
           cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
             email: trimmed,
@@ -492,6 +511,7 @@ class AuthProvider extends ChangeNotifier {
   Future<Map<String, dynamic>> registerResidentWithGoogle({
     required String idToken,
     required String societyId,
+    required String societyCode,
     required String towerId,
     required String flatId,
     required String residentType,
@@ -505,6 +525,7 @@ class AuthProvider extends ChangeNotifier {
         final res = await api.post('/residential/google-register', {
           'idToken': freshToken,
           'societyId': societyId,
+          'societyCode': societyCode,
           'towerId': towerId,
           'flatId': flatId,
           'residentType': residentType,
@@ -577,6 +598,18 @@ class AuthProvider extends ChangeNotifier {
       _loading = false;
       notifyListeners();
     }
+  }
+
+  /// Replaces the temporary password; clears [mustChangePassword] on success.
+  Future<void> changePassword(String currentPassword, String newPassword) async {
+    await api.post('/auth/change-password', {
+      'currentPassword': currentPassword,
+      'newPassword': newPassword,
+    });
+    if (_user != null) {
+      _user = {..._user!, 'mustChangePassword': false};
+    }
+    notifyListeners();
   }
 
   Future<void> logout() async {

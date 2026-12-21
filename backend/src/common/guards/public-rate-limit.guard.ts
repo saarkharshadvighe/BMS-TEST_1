@@ -4,7 +4,12 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  SetMetadata,
 } from '@nestjs/common';
+
+export const PUBLIC_RATE_LIMIT_MAX_KEY = 'publicRateLimitMax';
+/** Per-route request limit for lookups that a form calls while the user types. */
+export const PublicRateLimitMax = (max: number) => SetMetadata(PUBLIC_RATE_LIMIT_MAX_KEY, max);
 
 /**
  * Fixed-window, per-client-IP rate limit for public and credential endpoints (login,
@@ -34,8 +39,11 @@ export class PublicRateLimitGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     if (PublicRateLimitGuard.isTestRun()) return true;
-    const max = PublicRateLimitGuard.positiveInt(process.env.AUTH_RATE_LIMIT_MAX, 10);
-    if (max === 0) return true;
+    const baseMax = PublicRateLimitGuard.positiveInt(process.env.AUTH_RATE_LIMIT_MAX, 10);
+    if (baseMax === 0) return true;
+    const handler = typeof context.getHandler === 'function' ? context.getHandler() : undefined;
+    const routeMax = handler ? Reflect.getMetadata?.(PUBLIC_RATE_LIMIT_MAX_KEY, handler) : undefined;
+    const max = Number.isFinite(routeMax) && routeMax > 0 ? Math.max(baseMax, routeMax) : baseMax;
     const windowMs = PublicRateLimitGuard.positiveInt(process.env.AUTH_RATE_LIMIT_WINDOW_MS, 60_000) || 60_000;
 
     const req = context.switchToHttp().getRequest();

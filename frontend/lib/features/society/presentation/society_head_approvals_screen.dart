@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/features/society/presentation/widgets/society_workspace_kit.dart';
 import 'package:saark_bms_frontend/features/society/presentation/widgets/society_workspace_shell.dart';
+import 'package:saark_bms_frontend/features/residential/presentation/widgets/add_resident_direct_dialog.dart';
+import 'package:saark_bms_frontend/features/society/presentation/widgets/appoint_society_head_dialog.dart';
 
 /// Normalised Society Head lifecycle derived from the existing head-status API.
 enum HeadState { active, pendingReplace, pendingInvite, expired, unassigned }
@@ -57,7 +59,7 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
       () async { try { status = Map<String, dynamic>.from(await api.get('/societies/$id/head-status') as Map); } catch (e) { statusError = e.toString(); } }(),
       () async { try { history = (await api.get('/societies/$id/head-history') as List).map((e) => Map<String, dynamic>.from(e as Map)).toList(); } catch (_) {} }(),
       () async {
-        if (!widget.perms.reviewMembership) return;
+        if (!widget.perms.viewPendingApprovals) return;
         try { pending = (await api.get('/residential/pending-approvals') as List).map((e) => Map<String, dynamic>.from(e as Map)).where((m) => m['societyId']?.toString() == id).toList(); } catch (_) {}
       }(),
     ]);
@@ -93,39 +95,27 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
       ) ==
       true;
 
+  /// Credentials-based appointment; the temporary password is shown once.
   Future<void> _appointDialog({required bool replace}) async {
-    final name = TextEditingController(), email = TextEditingController(), mobile = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(replace ? 'Replace Society Head' : 'Appoint Society Head'),
-        content: SizedBox(
-          width: 440,
-          child: Form(
-            key: formKey,
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Society: ${widget.society['name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              if (replace) const Padding(padding: EdgeInsets.only(top: 6), child: Text('The current Head stays active until the replacement activates their account.', style: SwText.secondary)),
-              const SizedBox(height: 14),
-              TextFormField(controller: name, decoration: const InputDecoration(labelText: 'Full name *', border: OutlineInputBorder()), validator: (v) => (v ?? '').trim().isEmpty ? 'Required' : null),
-              const SizedBox(height: 10),
-              TextFormField(controller: email, decoration: const InputDecoration(labelText: 'Personal login email *', border: OutlineInputBorder()), validator: (v) => RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch((v ?? '').trim()) ? null : 'Enter a valid email'),
-              const SizedBox(height: 10),
-              TextFormField(controller: mobile, decoration: const InputDecoration(labelText: 'Mobile number', border: OutlineInputBorder())),
-            ]),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(style: FilledButton.styleFrom(backgroundColor: SwColors.primary), onPressed: () { if (formKey.currentState!.validate()) Navigator.pop(ctx, true); }, child: const Text('Send Invitation')),
-        ],
-      ),
+    if (_busy) return;
+    final done = await showAppointSocietyHeadDialog(
+      context,
+      societyId: widget.societyId,
+      societyName: widget.society['name']?.toString() ?? 'Society',
+      replace: replace,
     );
-    if (ok != true) return;
-    await _run(() => context.read<AuthProvider>().api.post('/societies/${widget.societyId}/${replace ? 'replace-head' : 'appoint-head'}', {
-          'fullName': name.text.trim(), 'email': email.text.trim(), if (mobile.text.trim().isNotEmpty) 'mobile': mobile.text.trim(),
-        }), replace ? 'Replacement invitation sent' : 'Society Head invitation sent');
+    if (done && mounted) await _load();
+  }
+
+  Future<void> _resetPassword(Map<String, dynamic> s) async {
+    if (_busy) return;
+    final done = await resetSocietyHeadPassword(
+      context,
+      societyId: widget.societyId,
+      societyName: widget.society['name']?.toString() ?? 'Society',
+      headName: s['fullName']?.toString(),
+    );
+    if (done && mounted) await _load();
   }
 
   Future<void> _reject(Map<String, dynamic> m) async {
@@ -181,7 +171,7 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
     final activeRecord = _history?.where((h) => h['status'] == 'Active').firstOrNull;
     return SwPanel(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const SwPanelHeader(title: 'Society Head Appointment', subtitle: 'A replacement invitation keeps the current active Head in place until the invited administrator activates their account.'),
+        const SwPanelHeader(title: 'Society Head Appointment', subtitle: 'The builder or organisation appoints the Society Head with a temporary password; replacing a Head ends the previous access immediately.'),
         const SizedBox(height: 14),
         _stateSegments(s == null ? null : state),
         const SizedBox(height: 16),
@@ -266,7 +256,8 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
         ])),
       ]);
       final actions = Wrap(spacing: 8, runSpacing: 8, children: [
-        if (p.replaceOrRevokeHead && canAct && !hasReplacement) SwPrimaryButton(label: 'Replace Head', icon: Icons.swap_horiz, onPressed: _busy ? null : () => _appointDialog(replace: true)),
+        if (p.appointHead && canAct && !hasReplacement) SwPrimaryButton(label: 'Replace Head', icon: Icons.swap_horiz, onPressed: _busy ? null : () => _appointDialog(replace: true)),
+        if (p.appointHead && canAct) SwOutlineButton(label: 'Reset Password', icon: Icons.lock_reset, onPressed: _busy ? null : () => _resetPassword(s)),
         if (p.replaceOrRevokeHead && canAct)
           SwOutlineButton(label: 'Revoke Assignment', color: SwColors.error, onPressed: _busy ? null : () async {
             if (await _confirm('Revoke Society Head', 'Revoke ${s['fullName'] ?? 'this administrator'} as Society Head? Their Society workspace access ends immediately. The appointment history is preserved.', 'Revoke', danger: true)) {
@@ -325,7 +316,7 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
       );
 
   Widget _unassigned() => Row(children: [
-        Expanded(child: SwMessage(widget.perms.appointHead ? 'No Society Head is appointed. Invite an administrator to manage this Society.' : 'No Society Head is appointed. Your role cannot appoint a Society Head.', icon: Icons.person_off_outlined)),
+        Expanded(child: SwMessage(widget.perms.appointHead ? 'No Society Head is appointed. Appoint one with a temporary password.' : 'No Society Head is appointed. Your role cannot appoint a Society Head.', icon: Icons.person_off_outlined)),
         if (widget.perms.appointHead) ...[const SizedBox(width: 12), SwPrimaryButton(label: 'Appoint Head', icon: Icons.person_add_alt_1, onPressed: _busy ? null : () => _appointDialog(replace: false))],
       ]);
 
@@ -347,6 +338,19 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
             if (all != null) SwBadge('${all.length} Pending', tone: SwTone.warning),
           ]);
           final filters = Wrap(spacing: 10, runSpacing: 8, children: [
+            if (widget.perms.role == 'society_admin')
+              SwPrimaryButton(
+                key: const ValueKey('approvals-add-resident-direct'),
+                label: 'Add resident directly',
+                icon: Icons.person_add_alt_1,
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        final added = await showAddResidentDirectDialog(context,
+                            societyId: widget.societyId, societyName: widget.society['name']?.toString() ?? 'Society');
+                        if (added && mounted) await _load();
+                      },
+              ),
             SizedBox(
               width: 230, height: 40,
               child: TextField(
@@ -377,7 +381,7 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
           return Row(children: [Expanded(child: title), filters]);
         }),
         const SizedBox(height: 16),
-        if (!widget.perms.reviewMembership)
+        if (!widget.perms.viewPendingApprovals)
           const SwMessage('Resident membership review is not available for your role.', icon: Icons.lock_outline)
         else if (all == null)
           SwMessage('Pending memberships are unavailable.', error: true, onRetry: _load)
@@ -399,6 +403,9 @@ class _SocietyHeadApprovalsScreenState extends State<SocietyHeadApprovalsScreen>
                   SwBadge(m['emailVerified'] == true ? 'Verified' : 'Unverified', tone: m['emailVerified'] == true ? SwTone.success : SwTone.warning),
                   Text(swDate(m['createdAt']), style: SwText.bodyText.copyWith(fontSize: 12.5)),
                   SwBadge.status(m['status']?.toString()),
+                  if (!widget.perms.reviewMembership)
+                    const Text('View only', key: ValueKey('approval-view-only'), style: SwText.secondary)
+                  else
                   Wrap(spacing: 6, children: [
                     FilledButton(
                       onPressed: _busy || m['emailVerified'] != true ? null : () async {

@@ -77,7 +77,7 @@ class _SocietyTowersFlatsScreenState extends State<SocietyTowersFlatsScreen> {
         try { overviews[t['id'].toString()] = Map<String, dynamic>.from(await api.get('/towers/${t['id']}/overview') as Map); } catch (_) { overviews[t['id'].toString()] = null; }
       }));
       Set<String> pending = {};
-      if (widget.perms.reviewMembership) {
+      if (widget.perms.viewPendingApprovals) {
         try {
           pending = (await api.get('/residential/pending-approvals') as List).where((m) => m['societyId']?.toString() == widget.societyId).map((m) => m['flatId'].toString()).toSet();
         } catch (_) {}

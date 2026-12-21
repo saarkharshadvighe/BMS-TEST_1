@@ -1,5 +1,31 @@
 # SAARK BMS — Development Progress
 
+## Distributor activation flow verified (2026-12-21)
+
+- Added `test/distributor-activation-e2e.test.cjs`; distributor approval email wording 24 hours -> 7 days (matches the invitation lifetime).
+- Verification: `npm run build` clean; backend 197 tests, 193 passed, 0 failed, 4 skipped (separate engine lock path). Real SMTP not tested.
+
+## Frontend .env backend selection (2026-12-21)
+
+- Added `flutter_dotenv` ^6.0.2, `EnvironmentConfig`, `.env`/`.env.example`, test-wide dev configuration, 6 config tests; switched `ApiClient` and `RealtimeService` to it; removed `AppConstants.apiBaseUrl`.
+- Verification: `flutter pub get` OK; `flutter analyze` 0 errors, 0 warnings (148 info); `flutter test` 147/147; `flutter build web` passed (no `192.168.1.16` in `main.dart.js`; `assets/.env` present); headless Chrome on the built app with all non-local requests blocked: `IS_PRODUCTION=false` -> `http://localhost:3000/invitations/verify`, `IS_PRODUCTION=true` -> `https://newbmsapi.saarkerp.cloud/invitations/verify`, invalid production LAN URL -> configuration error and no backend call. WebSocket URL checked by unit test only (no signed-in browser session). Live API responses not tested.
+
+## Resident module (2026-12-21)
+
+- Backend: new `password-reset.service.ts`, `password-reset-code.entity.ts`, resident and complaint DTOs, both ResidentModule migrations; changes in residential, auth, complaints, devices, mail and the public rate-limit guard. Two existing tests updated for the new rules (`auth-login-regression` provides the reset service; `society-residential-isolation` sends a title and resident category). New `test/resident-module.test.cjs` (13 tests).
+- Frontend: new `resident_api.dart`, resident pages, `forgot_password_screen.dart`, `residents_issues_screen.dart`; rewritten shell and join wizard; login screen messages; Google onboarding asks for the society code. Tests: rewritten `resident_app_test.dart` and `society_code_join_test.dart`, new `residents_issues_screen_test.dart`, resident cases in `final_onboarding_rules_test.dart` updated from the demo home to the new shell.
+- Verification: `npm run build` clean; backend 196 tests, 192 passed, 0 failed, 4 skipped (`--test-concurrency=1`, with a separate `SINGLE_ENGINE_LOCK_PATH` because a local backend was running); SQLite migration applied on scratch copies, second run applied 0; Postgres: all migrations on a fresh local embedded Postgres, second run "No migrations are pending", entity round trip OK; `flutter analyze` 0 errors, 0 warnings (148 info); `flutter test` 141/141 (was 149: obsolete demo-data resident tests removed, new ones added); `flutter build web` passed; `git diff --check` clean. Supabase (owner approved, same day): full `pg_dump` (PostgreSQL 17 client, certificate-verified TLS, 37 tables of data) taken first; `pg:migration:run` applied `ResidentModule1797800000000` and committed; columns, table and both indexes present; row counts before/after identical apart from the new empty table and the migration record. Not run: browser, Mailpit.
+
+## bms-development-v4 UI merge (2026-12-21)
+
+- 33 files added (25 lib, 8 tests) and 46 merged into the feature layout; 9 conflict hunks in 6 files resolved (ours kept on clash); 45 now-unused imports removed with `dart fix --code=unused_import`; `Firebase.apps` guard added to email login; 3 packages added.
+- Verification: `flutter analyze` 0 errors, 0 warnings (145 info, was 105); `flutter test` 149/149 (was 64; new resident, onboarding, lifecycle, join tests included); `flutter build web` passed; `git diff --check` clean. Backend untouched and not rerun. Not verified in a browser; pages needing the missing backend APIs were not exercised end to end.
+
+## Supabase SSL certificate verification (2026-12-19)
+
+- Added `DB_SSL_CA_PATH` support in `postgres-config.ts` and documented it in `backend/.env.example`.
+- Verification: `npm run build` clean; live check against the company Supabase pooler: with the CA, connected with full verification (PostgreSQL 17.12, 37 tables, read-only query); without the CA, correctly refused (`SELF_SIGNED_CERT_IN_CHAIN`). Backend 183 tests, 179 passed, 0 failed, 4 skipped; `git diff --check` clean. Flutter untouched, not rerun.
+
 ## Flutter and documentation reorganization (2026-12-19)
 
 - Moved 102 library files, 16 Flutter tests and 8 documents. Added the [repository guide](docs/FOLDER_STRUCTURE.md) and [file map](docs/FOLDER_STRUCTURE.csv). Root tracking documents stay in place.

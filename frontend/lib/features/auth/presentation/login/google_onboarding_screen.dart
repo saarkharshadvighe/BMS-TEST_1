@@ -19,6 +19,7 @@ class GoogleOnboardingScreen extends StatefulWidget {
 class _GoogleOnboardingScreenState extends State<GoogleOnboardingScreen> {
   final _tokenCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
+  final _societyCodeCtrl = TextEditingController();
   late final TextEditingController _nameCtrl;
 
   List<Map<String, dynamic>> _pendingMemberships = [];
@@ -61,6 +62,7 @@ class _GoogleOnboardingScreenState extends State<GoogleOnboardingScreen> {
   void dispose() {
     _tokenCtrl.dispose();
     _mobileCtrl.dispose();
+    _societyCodeCtrl.dispose();
     _nameCtrl.dispose();
     super.dispose();
   }
@@ -196,10 +198,11 @@ class _GoogleOnboardingScreenState extends State<GoogleOnboardingScreen> {
     if (_selectedSocietyId == null ||
         _selectedTowerId == null ||
         _selectedFlatId == null ||
+        _societyCodeCtrl.text.trim().isEmpty ||
         _nameCtrl.text.trim().isEmpty ||
         _mobileCtrl.text.trim().isEmpty) {
       setState(() => _error =
-          'Select society, tower, and flat, and enter your full name and mobile number.');
+          'Select society, tower, and flat, and enter the society code, your full name and mobile number.');
       return;
     }
     if (_busy) return;
@@ -213,6 +216,7 @@ class _GoogleOnboardingScreenState extends State<GoogleOnboardingScreen> {
           await context.read<AuthProvider>().registerResidentWithGoogle(
                 idToken: widget.contextData.idToken,
                 societyId: _selectedSocietyId!,
+                societyCode: _societyCodeCtrl.text.trim().toUpperCase(),
                 towerId: _selectedTowerId!,
                 flatId: _selectedFlatId!,
                 residentType: _residentType,
@@ -774,6 +778,16 @@ class _GoogleOnboardingScreenState extends State<GoogleOnboardingScreen> {
                 if (val != null) _loadTowers(val);
               },
             ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const ValueKey('google-society-code'),
+            controller: _societyCodeCtrl,
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(
+              labelText: 'Society code (ask your Society Head) *',
+              border: OutlineInputBorder(),
+            ),
+          ),
           const SizedBox(height: 12),
           if (_loadingTowers)
             const LinearProgressIndicator()

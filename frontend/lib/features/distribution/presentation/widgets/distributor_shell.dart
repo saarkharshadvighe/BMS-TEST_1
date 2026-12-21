@@ -23,6 +23,9 @@ import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/organ
 import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/builder_shell.dart';
 import 'package:saark_bms_frontend/features/society/presentation/widgets/society_workspace_shell.dart';
 import 'package:saark_bms_frontend/shared/ui/business_dashboard_kit.dart';
+import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
+import 'package:saark_bms_frontend/features/distribution/presentation/join_requests_screen.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/business_role_config.dart';
 
 class DistributorShell extends StatefulWidget {
   const DistributorShell({super.key});
@@ -38,104 +41,36 @@ class _DistributorShellState extends State<DistributorShell> {
   String? get _searchType => _searchTarget == null ? null : _searchTarget!['type']?.toString();
   String? get _searchId => _searchTarget == null ? null : _searchTarget!['id']?.toString();
 
-  static const _navItems = [
-    BmsNavItem(
-        key: 'overview', label: 'Overview', icon: Icons.grid_view_outlined),
-    BmsNavItem(
-      key: 'business_network',
-      label: 'Business Network',
-      icon: Icons.hub_outlined,
-      children: [
-        BmsNavItem(
-            key: 'organisations',
-            label: 'Organisations',
-            icon: Icons.corporate_fare_outlined),
-        BmsNavItem(
-            key: 'builders',
-            label: 'Builders',
-            icon: Icons.engineering_outlined),
-        BmsNavItem(
-            key: 'hierarchy',
-            label: 'Network Hierarchy',
-            icon: Icons.account_tree_outlined),
-      ],
-    ),
-    BmsNavItem(
-      key: 'properties',
-      label: 'Properties',
-      icon: Icons.domain_outlined,
-      sectionBefore: 'Workspace',
-      children: [
-        BmsNavItem(
-            key: 'projects', label: 'Projects', icon: Icons.work_outline),
-        BmsNavItem(
-            key: 'project_handover', label: 'Project Handover', icon: Icons.swap_horiz_outlined),
-        BmsNavItem(
-            key: 'societies',
-            label: 'Societies',
-            icon: Icons.apartment_outlined),
-        BmsNavItem(
-            key: 'towers_flats',
-            label: 'Towers & Flats',
-            icon: Icons.domain_outlined),
-        BmsNavItem(
-            key: 'residential', label: 'Residents', icon: Icons.home_outlined),
-      ],
-    ),
-    BmsNavItem(
-      key: 'infrastructure',
-      label: 'Water & Equipment',
-      icon: Icons.water_drop_outlined,
-      children: [
-        BmsNavItem(
-            key: 'devices',
-            label: 'Registered Equipment',
-            icon: Icons.sensors_outlined),
-        BmsNavItem(
-            key: 'equipment_history',
-            label: 'Lifecycle History',
-            icon: Icons.history_toggle_off_outlined),
-      ],
-    ),
-    BmsNavItem(
-      key: 'people_access',
-      label: 'People & Access',
-      icon: Icons.people_outline,
-      children: [
-        BmsNavItem(
-            key: 'users',
-            label: 'Administrators',
-            icon: Icons.manage_accounts_outlined),
-        BmsNavItem(
-            key: 'invitations', label: 'Invitations', icon: Icons.mail_outline),
-        BmsNavItem(
-            key: 'staff',
-            label: 'Staff & Technicians',
-            icon: Icons.badge_outlined),
-      ],
-    ),
-    BmsNavItem(
-      key: 'activity_reports',
-      label: 'Activity & Reports',
-      icon: Icons.bar_chart_outlined,
-      children: [
-        BmsNavItem(
-            key: 'reports', label: 'Reports', icon: Icons.bar_chart_outlined),
-        BmsNavItem(
-            key: 'activity',
-            label: 'Activity & Audit',
-            icon: Icons.history_outlined),
-      ],
-    ),
-    BmsNavItem(
-        key: 'settings', label: 'Settings', icon: Icons.settings_outlined),
-  ];
+  // Sidebar comes from the shared role config (identical to the previous static list).
+  static final _navItems = businessNavFor(BusinessRole.distributor);
 
   /// Distributor-wide menu items open their full-page directories directly.
   /// Individual Society workspaces (the redesigned Society screens) are opened
   /// from a directory row's "Open Workspace" action, never via a selection pop-up.
+  /// Pending join requests for the sidebar badge; null until loaded or if unavailable.
+  int? _pendingJoinRequests;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPendingJoinRequests());
+  }
+
+  Future<void> _loadPendingJoinRequests() async {
+    try {
+      final res = await context.read<AuthProvider>().api.get('/distributor/join-requests');
+      final count = (res is List ? res : const [])
+          .where((r) => r is Map && r['status']?.toString().toUpperCase() == 'PENDING')
+          .length;
+      if (mounted) setState(() => _pendingJoinRequests = count);
+    } catch (_) {
+      // The badge is optional; never invent a count.
+    }
+  }
+
   Future<void> _selectTab(String tab) async {
     setState(() { _tab = tab; _searchTarget = null; _overviewVersion++; });
+    _loadPendingJoinRequests();
   }
 
   /// Opens one Society's redesigned workspace as a full-screen route.
@@ -143,6 +78,18 @@ class _DistributorShellState extends State<DistributorShell> {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
       SocietyWorkspaceShell(societyId: societyId, initialTab: tab, initialTowerId: towerId)));
     if (mounted) setState(() => _overviewVersion++); // refresh counts after workspace mutations
+  }
+
+  /// Opens an Organisation/Builder workspace found by search as a full-screen route.
+  Future<void> _openBusinessWorkspace(Map<String, dynamic> result) async {
+    final type = result['type']?.toString();
+    final id = result['id'].toString();
+    final name = result['name']?.toString();
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+      type == 'organisation' || type == 'sub-organisation'
+          ? OrganisationShell(organisationId: id, organisationName: name, isSubOrganisation: type == 'sub-organisation')
+          : BuilderShell(builderId: id, builderName: name, isSubBuilder: type == 'sub-builder')));
+    if (mounted) setState(() => _overviewVersion++);
   }
 
   int _overviewVersion = 0;
@@ -155,17 +102,14 @@ class _DistributorShellState extends State<DistributorShell> {
           key: ValueKey(_overviewVersion), onNavigateTab: _selectTab,
         );
       case 'organisations':
-        if (_searchType == 'organisation' || _searchType == 'sub-organisation') {
-          return OrganisationShell(organisationId: _searchId, isSubOrganisation: _searchType == 'sub-organisation');
-        }
         return const OrganisationsScreen();
       case 'builders':
-        if (_searchType == 'builder' || _searchType == 'sub-builder') {
-          return BuilderShell(builderId: _searchId, isSubBuilder: _searchType == 'sub-builder');
-        }
         return const BuildersScreen();
       case 'hierarchy':
+        // Original column explorer, fed by the scoped network tree
+        // (GET /hierarchy/network): the whole Distributor network.
         return HierarchyExplorerScreen(
+          networkScoped: true,
           onOpenSettings: () => setState(() => _tab = 'settings'),
         );
       case 'projects':
@@ -189,6 +133,8 @@ class _DistributorShellState extends State<DistributorShell> {
         return const UsersScreen();
       case 'invitations':
         return const InvitationsScreen();
+      case 'join_requests':
+        return JoinRequestsScreen(onPendingCount: (n) { if (mounted && n != _pendingJoinRequests) setState(() => _pendingJoinRequests = n); });
       case 'staff':
         return const StaffScreen();
       case 'reports':
@@ -202,6 +148,11 @@ class _DistributorShellState extends State<DistributorShell> {
           if (type == 'society' && result['id'] != null) {
             // Full-screen Society workspace (own sidebar), avoiding a nested shell.
             _openSocietyWorkspace(result['id'].toString());
+            return;
+          }
+          if (result['id'] != null && const ['organisation', 'sub-organisation', 'builder', 'sub-builder'].contains(type)) {
+            // Full-screen child workspace (its own sidebar + "Viewing … as …" banner), not nested.
+            _openBusinessWorkspace(result);
             return;
           }
           setState(() {
@@ -232,6 +183,7 @@ class _DistributorShellState extends State<DistributorShell> {
       refined: true,
       footerKeys: const ['settings'],
       navItems: _navItems,
+      navBadges: {if (_pendingJoinRequests != null) 'join_requests': _pendingJoinRequests!},
       selectedKey: _tab,
       onSelectTab: _selectTab,
       onSearchTap: (query) => setState(() { _searchQuery = query; _tab = 'search'; }),

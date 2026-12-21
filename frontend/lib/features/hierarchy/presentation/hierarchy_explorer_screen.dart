@@ -5,12 +5,33 @@ import 'package:saark_bms_frontend/features/users/presentation/widgets/contextua
 import 'tower_details_screen.dart';
 import 'package:saark_bms_frontend/features/equipment/presentation/widgets/modbus_controller_dialog.dart';
 import 'package:saark_bms_frontend/shared/ui/status_badge.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/builder_shell.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/network_tree.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/organisation_shell.dart';
+import 'package:saark_bms_frontend/features/society/presentation/widgets/society_workspace_shell.dart';
 
 class HierarchyExplorerScreen extends StatefulWidget {
   final VoidCallback? onOpenSettings;
   final String? organisationId;
   final String? builderId;
-  const HierarchyExplorerScreen({super.key, this.onOpenSettings, this.organisationId, this.builderId});
+
+  /// Business workspaces (Distributor, Organisation, Builder): the same column
+  /// explorer, fed by the scoped GET /hierarchy/network tree instead of the
+  /// Super Admin list endpoints. The backend decides the scope (whole network
+  /// for a Distributor, own branch for an Organisation or Builder) and leaves
+  /// out removed businesses. [rootId] re-roots the tree when a parent views a
+  /// child workspace.
+  final bool networkScoped;
+  final String? rootId;
+
+  const HierarchyExplorerScreen({
+    super.key,
+    this.onOpenSettings,
+    this.organisationId,
+    this.builderId,
+    this.networkScoped = false,
+    this.rootId,
+  });
 
   @override
   State<HierarchyExplorerScreen> createState() =>
@@ -39,10 +60,121 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
   // For mobile single-column drill-down
   int _mobileLevel = 0; // 0=Dist, 1=Org, 2=Builder, 3=Soc, 4=Tower, 5=Device
 
+  /// Scoped network tree (business workspaces only).
+  Map<String, dynamic>? _tree;
+  String? _error;
+
+  bool get _scoped => widget.networkScoped;
+  String? get _rootType => _tree?['type']?.toString();
+  bool get _rootIsOrganisation => _rootType == 'organisation' || _rootType == 'sub_organisation';
+  bool get _rootIsBuilder => _rootType == 'builder' || _rootType == 'sub_builder';
+
+  /// Leading columns not shown because the tree is rooted below them.
+  int get _hiddenLeadingColumns => !_scoped ? 0 : (_rootIsBuilder ? 2 : (_rootIsOrganisation ? 1 : 0));
+
   @override
   void initState() {
     super.initState();
-    _loadDistributors();
+    _reload();
+  }
+
+  Future<void> _reload() => _scoped ? _loadNetwork() : _loadDistributors();
+
+  static bool _isOrg(String? t) => t == 'organisation' || t == 'sub_organisation';
+  static bool _isBuilder(String? t) => t == 'builder' || t == 'sub_builder';
+
+  /// Every node below [node] whose type matches, in tree order (towers are
+  /// loaded from the towers endpoint, so the walk stops at societies).
+  List<Map<String, dynamic>> _below(Map node, bool Function(String? type) match) {
+    final out = <Map<String, dynamic>>[];
+    for (final c in networkChildren(node)) {
+      final t = c['type']?.toString();
+      if (match(t)) out.add(_row(c));
+      if (t != 'society' && t != 'tower') out.addAll(_below(c, match));
+    }
+    return out;
+  }
+
+  /// A tree node shaped for the existing column rows: real counts only.
+  Map<String, dynamic> _row(Map<String, dynamic> n) {
+    final type = n['type']?.toString();
+    final parts = <String>[
+      networkNodeTypeLabel(type),
+      if (n['isEnabled'] == false) 'Disabled',
+      if (type != 'society') '${networkCount(n, 'societies')} societies',
+      if (type == 'society') '${networkCount(n, 'towers')} towers',
+      '${networkCount(n, 'flats')} flats',
+    ];
+    return {...n, '_subtitle': parts.join(' • ')};
+  }
+
+  Future<void> _loadNetwork() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final tree = await loadNetworkTree(context, rootId: widget.rootId);
+      if (!mounted) return;
+      final root = _row(tree);
+      setState(() {
+        _tree = tree;
+        _distributors = root['type'] == 'distributor' ? [root] : [];
+        _selDist = null;
+        _selOrg = null;
+        _selBuilder = null;
+        _selSoc = null;
+        _selTower = null;
+        _selDevice = null;
+        _towers = [];
+        _devices = [];
+        if (_rootIsOrganisation) _organisations = [root, ..._below(tree, _isOrg)];
+        if (_rootIsBuilder) {
+          _organisations = [];
+          _builders = [root, ..._below(tree, _isBuilder)];
+        }
+      });
+      if (root['type'] == 'distributor') {
+        await _selectDistributor(root);
+      } else if (_rootIsOrganisation) {
+        await _selectOrganisation(root);
+      } else if (_rootIsBuilder) {
+        await _selectBuilder(root);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = 'The network hierarchy could not be loaded.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// The scoped tree node for a selected row (rows are copies of tree nodes).
+  Map<String, dynamic> _node(Map<String, dynamic> row) =>
+      (_tree == null ? null : findNetworkNode(_tree!, row['id']?.toString())) ?? row;
+
+  /// "Open workspace" for a business or society below the root of the tree.
+  Widget? _openWorkspaceButton(Map<String, dynamic> item, Color accent) {
+    if (!_scoped) return null;
+    final id = item['id']?.toString();
+    final type = item['type']?.toString();
+    if (id == null || id == _tree?['id']?.toString()) return null;
+    final name = item['name']?.toString();
+    final Widget? page = switch (type) {
+      'organisation' || 'sub_organisation' =>
+        OrganisationShell(organisationId: id, organisationName: name, isSubOrganisation: type == 'sub_organisation'),
+      'builder' || 'sub_builder' => BuilderShell(builderId: id, builderName: name, isSubBuilder: type == 'sub_builder'),
+      'society' => SocietyWorkspaceShell(societyId: id),
+      _ => null,
+    };
+    if (page == null) return null;
+    return IconButton(
+      key: ValueKey('hierarchy-open-$id'),
+      icon: Icon(Icons.open_in_new, size: 16, color: accent),
+      tooltip: 'Open workspace',
+      onPressed: () => Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => page))
+          .then((_) => _loadNetwork()),
+    );
   }
 
   @override
@@ -114,6 +246,15 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
       _devices = [];
       _mobileLevel = 1;
     });
+    if (_scoped) {
+      final node = _node(d);
+      setState(() {
+        _organisations = _below(node, _isOrg);
+        _builders = _below(node, _isBuilder);
+        _societies = _below(node, (t) => t == 'society');
+      });
+      return;
+    }
     final data = await context
         .read<AuthProvider>()
         .api
@@ -142,6 +283,14 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
       _devices = [];
       _mobileLevel = 2;
     });
+    if (_scoped) {
+      final node = _node(o);
+      setState(() {
+        _builders = _below(node, _isBuilder);
+        _societies = _below(node, (t) => t == 'society');
+      });
+      return;
+    }
     final builders = await context
         .read<AuthProvider>()
         .api
@@ -168,6 +317,10 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
       _devices = [];
       _mobileLevel = 3;
     });
+    if (_scoped) {
+      setState(() => _societies = _below(_node(b), (t) => t == 'society'));
+      return;
+    }
     final data = await context.read<AuthProvider>().api.get(
         '/societies?builderId=${Uri.encodeQueryComponent('${b['id']}')}');
     if (!mounted) return;
@@ -430,6 +583,10 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
               child: Row(
                 children: [
                   _crumb('All', () {
+                    if (_scoped) {
+                      _loadNetwork();
+                      return;
+                    }
                     setState(() {
                       _selOrg = null;
                       _selSoc = null;
@@ -464,7 +621,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.refresh, size: 20),
-            onPressed: _loadDistributors,
+            onPressed: _reload,
             tooltip: 'Refresh',
           ),
         ],
@@ -693,7 +850,9 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                           ),
                         );
                       }
-                      final subtitle = item['city'] ??
+                      final openWorkspace = _openWorkspaceButton(item, accent);
+                      final subtitle = item['_subtitle'] ??
+                          item['city'] ??
                           item['contact'] ??
                           (item['floors'] != null
                               ? '${item['floors']}F • ${item['flats'] ?? 0} flats'
@@ -787,6 +946,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
                                   constraints: const BoxConstraints(),
                                   onPressed: () => onDeleteItem(item),
                                 ),
+                              if (openWorkspace != null) openWorkspace,
                               const Icon(Icons.chevron_right,
                                   size: 16, color: Colors.grey),
                             ],
@@ -855,6 +1015,17 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_scoped && _tree == null) {
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(_error ?? 'No network data.'),
+          const SizedBox(height: 8),
+          OutlinedButton(onPressed: _loadNetwork, child: const Text('Retry')),
+        ]),
+      );
+    }
+    // Equipment authority: only Super Admin registers devices.
+    final canRegisterDevices = context.read<AuthProvider>().isSuperAdmin;
 
     final width = MediaQuery.of(context).size.width;
     final isMobile = width < 700;
@@ -864,7 +1035,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
             ? (width - 220) / 4
             : (width >= 900 ? (width - 220) / 3 : width / 2));
 
-    final columns = <Widget>[
+    final allColumns = <Widget>[
       _buildColumn(
         title: 'DISTRIBUTORS',
         icon: Icons.business,
@@ -915,7 +1086,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         accent: const Color(0xFF7C3AED),
         items: _builders,
         selectedId: _selBuilder?['id'],
-        emptyText: _selOrg == null ? 'Select an organisation.' : 'No builders registered yet.',
+        emptyText: _selOrg == null && !(_scoped && _selDist != null) ? 'Select an organisation.' : 'No builders registered yet.',
         onSelect: _selectBuilder,
         width: colWidth.clamp(250.0, 420.0),
       ),
@@ -925,7 +1096,7 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         accent: const Color(0xFFD97706),
         items: _societies,
         selectedId: _selSoc?['id'],
-        emptyText: _selOrg == null
+        emptyText: _selOrg == null && _selBuilder == null && !(_scoped && _selDist != null)
             ? 'Select an organisation.'
             : 'No societies registered yet.',
         onSelect: _selectSociety,
@@ -978,7 +1149,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
         onUsers: _selTower == null
             ? null
             : () => _openUsersDrawer(_selTower!['name'], 'tower'),
-        onAddUser: _selTower == null
+        // The Distributor views the network; it does not add users below it.
+        onAddUser: _selTower == null || context.read<AuthProvider>().isDistributorOversight
             ? null
             : () => showAddUserWithScopeDialog(
                   context,
@@ -1007,8 +1179,8 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
             setState(() => _selDevice = d);
             _openDeviceDetailsPanel(d);
           },
-          onAddEntity: _openAddDeviceDialog,
-          addEntityLabel: 'Device',
+          onAddEntity: canRegisterDevices ? _openAddDeviceDialog : null,
+          addEntityLabel: canRegisterDevices ? 'Device' : null,
           onEditItem: (item) => _editEntityName(
             'Device',
             '/devices',
@@ -1034,6 +1206,9 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
           width: colWidth.clamp(250.0, 420.0),
         ),
     ];
+    // A tree rooted at an Organisation or Builder has no columns above it.
+    final hidden = _hiddenLeadingColumns;
+    final columns = allColumns.sublist(hidden);
 
     return Column(
       children: [
@@ -1042,18 +1217,18 @@ class _HierarchyExplorerScreenState extends State<HierarchyExplorerScreen> {
           child: isMobile
               ? Column(
                   children: [
-                    if (_mobileLevel > 0)
+                    if (_mobileLevel > hidden)
                       Align(
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
                           onPressed: () =>
-                              setState(() => _mobileLevel = (_mobileLevel - 1).clamp(0, 5)),
+                              setState(() => _mobileLevel = (_mobileLevel - 1).clamp(hidden, 5)),
                           icon: const Icon(Icons.arrow_back),
                           label: const Text('Back'),
                         ),
                       ),
                     Expanded(
-                      child: columns[_mobileLevel.clamp(0, columns.length - 1)],
+                      child: columns[(_mobileLevel - hidden).clamp(0, columns.length - 1)],
                     ),
                   ],
                 )

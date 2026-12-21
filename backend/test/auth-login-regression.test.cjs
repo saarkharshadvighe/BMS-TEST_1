@@ -10,6 +10,7 @@ const { Test } = require('@nestjs/testing');
 const { ValidationPipe } = require('@nestjs/common');
 const { AuthController } = require('../dist/auth/auth.controller');
 const { AuthService } = require('../dist/auth/auth.service');
+const { PasswordResetService } = require('../dist/auth/password-reset.service');
 
 test('portal login validates optional selection and eligible assignments', async (t) => {
   const password = 'isolated-test-password';
@@ -35,7 +36,7 @@ test('portal login validates optional selection and eligible assignments', async
     { find: async () => approved, findOne: async () => latest },
   );
   const module = await Test.createTestingModule({
-    controllers: [AuthController], providers: [{ provide: AuthService, useValue: service }],
+    controllers: [AuthController], providers: [{ provide: AuthService, useValue: service }, { provide: PasswordResetService, useValue: {} }],
   }).compile();
   const app = module.createNestApplication();
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));

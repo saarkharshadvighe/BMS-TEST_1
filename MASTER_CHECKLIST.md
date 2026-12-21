@@ -1,5 +1,37 @@
 # SAARK BMS master checklist
 
+## Distributor activation link flow (2026-12-21)
+
+- [x] Implemented + Tested: approval -> email link -> verify -> set password -> sign in (HTTP e2e; one-time link; wrong password refused).
+- [ ] Pending: real Azure SMTP send test; production `FRONTEND_URL` check.
+
+## Frontend .env backend selection (2026-12-21)
+
+- [x] Implemented + Tested: `EnvironmentConfig` from `frontend/.env`; all HTTP and WebSocket calls use it; validation and production guard (unit tests; headless Chrome confirmed dev -> localhost:3000 and prod -> newbmsapi.saarkerp.cloud with requests blocked before leaving the browser).
+- [ ] Pending: confirm the production web server serves `/assets/.env` before the next deployment.
+
+## Resident module (2026-12-21)
+
+- [x] Implemented + Tested: resident signup with society search + code, email verification, resend code, Society Head notification and decision emails (backend 13 new tests; frontend wizard tests).
+- [x] Implemented + Tested: forgot/reset password (backend + frontend tests).
+- [x] Implemented + Tested: resident shell, real water levels from `/residential/my-tanks` (field stripping and tower scope tested), coming-soon sections, issue reporting.
+- [x] Implemented + Tested: Society Head "Residents Issues" (server filters, pages, status + response).
+- [x] Implemented + Tested (scratch SQLite + local Postgres): ResidentModule migrations, idempotent.
+- [x] Done 2026-12-21 (owner approved): full backup, then `ResidentModule1797800000000` applied on Supabase; row counts unchanged.
+- [ ] Pending: find and merge the source of `BusinessLookupIndexes1797800000000` (already applied on Supabase, not in this repository).
+- [ ] Pending: browser and Mailpit end-to-end check; "resend notification" button in approvals panel; WebSocket push for residents; attachments.
+
+## bms-development-v4 UI pages (2026-12-21)
+
+- [x] Implemented + Tested: v4 UI pages placed in the feature layout and merged with ours (flutter analyze 0 errors/warnings; flutter test 149/149; web build OK).
+- [ ] Pending: backend APIs those pages call (join requests, change password, business onboarding/lifecycle, Head reset password, network, direct resident add) and their migrations, incl. Postgres versions for Supabase.
+- [ ] Pending: browser check of the resident app and new business pages.
+
+## Supabase SSL certificate verification (2026-12-19)
+
+- [x] Implemented + Tested: optional `DB_SSL_CA_PATH`; verified connection to the company Supabase project with `rejectUnauthorized=true`.
+- [ ] Pending: include `backend/certs/` in the Hostinger deployment.
+
 ## Repository structure (2026-12-19)
 
 - [x] Implemented feature folders for Flutter, corresponding test locations and documentation groups. See [file map](docs/FOLDER_STRUCTURE.csv).

@@ -7,6 +7,7 @@ import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/app/branding/branding_provider.dart';
 import 'package:saark_bms_frontend/app/theme/theme_provider.dart';
 import 'package:saark_bms_frontend/features/society/presentation/widgets/society_workspace_shell.dart';
+import 'package:flutter/services.dart';
 
 /// Test-only fixture API. Values are deliberately unlike the Stitch sample
 /// data so the tests prove counts are derived from responses.
@@ -124,7 +125,7 @@ void main() {
     expect(find.text('Society Operations Centre'), findsOneWidget);
     expect(find.text('Fixture Heights'), findsWidgets);
     expect(find.text('Fixture Org'), findsOneWidget);
-    expect(find.text('Distributor View'), findsOneWidget);
+    expect(find.text('Distributor View · View only'), findsOneWidget);
     expect(find.text('Fixture Distributor Admin'), findsOneWidget);
     expect(find.text('Back to Distributor'), findsOneWidget);
     expect(_statValue(tester, 'TOWERS'), '2');
@@ -189,16 +190,47 @@ void main() {
     expect(find.text('Approved Resident Memberships (0)'), findsOneWidget);
     expect(find.text('Shared Tower Water Infrastructure'), findsOneWidget);
     expect(find.text('Fixture Pump'), findsOneWidget);
-    expect(find.text('Add Approved Resident'), findsOneWidget);
-    await tester.tap(find.text('Add Approved Resident'));
-    await tester.pumpAndSettle();
-    expect(find.text('Cancel'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
+    // The Distributor views the flat: no approve / add / revoke controls.
+    expect(find.text('Approve pending request'), findsNothing);
+    expect(find.byKey(const ValueKey('flat-add-direct')), findsNothing);
+    expect(find.text('Edit Tower'), findsNothing);
 
     await tester.tap(find.text('Back to South Block'));
     await tester.pumpAndSettle();
     expect(find.text('South Block Floor Stack'), findsOneWidget);
+  });
+
+  testWidgets('Society Head: flat with no requests offers "Add resident directly"; header shows the code', (tester) async {
+    await _pump(tester, tab: 'towers', role: 'society_admin');
+    expect(find.byKey(const ValueKey('society-code-badge')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tower-card-t-2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('flat-card-f-s2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approve pending request'));
+    await tester.pumpAndSettle();
+    // No requests: share the code (with Copy); the Society Head can also add directly.
+    expect(find.byKey(const ValueKey('flat-no-requests')), findsOneWidget);
+    expect(find.text('No one has requested this flat yet. Share the society code SOC-FX-9 with the resident.'), findsOneWidget);
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.byKey(const ValueKey('society-code-copy'))), findsOneWidget);
+    expect(find.byKey(const ValueKey('flat-add-direct')), findsOneWidget);
+  });
+
+  testWidgets('Overview shows the society code with Copy', (tester) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await _pump(tester);
+    expect(find.text('Society code for residents'), findsOneWidget);
+    final badge = find.ancestor(of: find.text('Society code for residents'), matching: find.byKey(const ValueKey('society-code-badge')));
+    await tester.tap(find.descendant(of: badge, matching: find.byKey(const ValueKey('society-code-copy'))));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(copied, 'SOC-FX-9');
+    expect(find.text('Copied society code SOC-FX-9'), findsOneWidget);
   });
 
   testWidgets('Head lifecycle, history and membership review use existing endpoints', (tester) async {
@@ -210,12 +242,19 @@ void main() {
     expect(find.text('Fixture Revoker'), findsOneWidget);
     expect(find.text('Applicant One'), findsOneWidget);
     expect(find.text('Other Society Applicant'), findsNothing);
+    // The Distributor sees the request but the decision is the owner's.
+    expect(find.byKey(const ValueKey('approval-view-only')), findsOneWidget);
+    expect(find.text('Approve'), findsNothing);
+    expect(find.text('Reject'), findsNothing);
 
+    await tester.pumpWidget(const SizedBox());
+    final owner = await _pump(tester, tab: 'residents', role: 'organisation_admin');
     await tester.tap(find.text('Approve'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Approve').last);
     await tester.pumpAndSettle();
-    expect(api.posts, contains('/residential/approvals/m-1/approve'));
+    expect(owner.posts, contains('/residential/approvals/m-1/approve'));
+    expect(api.posts, isEmpty);
   });
 
   testWidgets('Roles without backend membership/appointment permission see no decision controls', (tester) async {

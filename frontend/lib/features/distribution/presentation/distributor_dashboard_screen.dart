@@ -5,19 +5,51 @@ import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/app/branding/branding_provider.dart';
 import 'package:saark_bms_frontend/shared/ui/business_dashboard_kit.dart';
 import 'package:saark_bms_frontend/shared/ui/business_portfolio_kit.dart';
+import 'dart:async';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/business_onboarding_dialog.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/business_role_config.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/add_business_page.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/network_tree.dart';
+import 'package:saark_bms_frontend/shared/ui/refetch_on_resume.dart';
 
+/// Overview dashboard shared by every business workspace (Distributor,
+/// Organisation, Sub-organisation, Builder, Sub-builder). The role decides the
+/// stat cards, quick actions (from business_role_config.dart) and attention
+/// rows; data comes from the backend, filtered to [scopeId]'s subtree.
 class DistributorDashboardScreen extends StatefulWidget {
   final void Function(String tabKey) onNavigateTab;
-  const DistributorDashboardScreen({super.key, required this.onNavigateTab});
+  final BusinessRole role;
+  /// Organisation or Builder id whose subtree is shown (null for Distributor).
+  final String? scopeId;
+  final String? scopeName;
+  /// True when a parent (e.g. the Distributor) opened this child workspace.
+  /// Onboarding actions then open the child's directory instead of a dialog,
+  /// because the dialog always acts with the signed-in role's authority.
+  final bool viewedByParent;
+  const DistributorDashboardScreen({
+    super.key,
+    required this.onNavigateTab,
+    this.role = BusinessRole.distributor,
+    this.scopeId,
+    this.scopeName,
+    this.viewedByParent = false,
+  });
   @override
   State<DistributorDashboardScreen> createState() =>
       _DistributorDashboardScreenState();
 }
 
 class _DistributorDashboardScreenState
-    extends State<DistributorDashboardScreen> {
+    extends State<DistributorDashboardScreen> with RefetchOnResume {
+  /// Counts stay current while the Overview is open (e.g. an invited
+  /// administrator activating turns their business Active).
+  static const refreshInterval = Duration(seconds: 60);
+  Timer? _refreshTimer;
   bool loading = true;
   String? error;
+  List<dynamic> joinRequests = [];
+  /// Signed-in role's onboarding limits, from /admin/invitations/allowed-business-types.
+  Map<String, Map<String, dynamic>> _allowedTypes = {};
   List<dynamic> orgs = [],
       builders = [],
       societies = [],
@@ -25,17 +57,34 @@ class _DistributorDashboardScreenState
       towers = [],
       devices = [],
       logs = [],
-      invitations = [];
+      invitations = [],
+      complaints = [],
+      handovers = [];
   final Set<String> _failedPaths = {};
+  /// Network tree with counts (GET /hierarchy/network), rooted at this workspace.
+  Map<String, dynamic>? _network;
   String? invitationError;
   @override
   void initState() {
     super.initState();
     load();
+    _refreshTimer = Timer.periodic(refreshInterval, (_) {
+      if (mounted) load(silent: true);
+    });
   }
 
-  Future<void> load() async {
-    if (mounted) {
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Future<void> refetch() => load(silent: true);
+
+  /// [silent] refreshes in place (timer, app focus) without the spinner.
+  Future<void> load({bool silent = false}) async {
+    if (mounted && !silent) {
       setState(() {
         loading = true;
         error = null;
@@ -57,16 +106,20 @@ class _DistributorDashboardScreenState
       }
     }
 
-    final r = await Future.wait([
-      safeGet('/organisations'),
-      safeGet('/builders'),
-      safeGet('/societies'),
-      safeGet('/projects'),
-      safeGet('/towers'),
-      safeGet('/devices'),
-      safeGet('/audit-logs?limit=5'),
-      safeGet('/admin/invitations'),
-    ]);
+    if (!widget.viewedByParent && role != BusinessRole.subBuilder) {
+      api.get('/admin/invitations/allowed-business-types').then((res) {
+        final types = (res is Map ? res['types'] : null) as List? ?? const [];
+        if (!mounted) return;
+        setState(() => _allowedTypes = {
+              for (final t in types.whereType<Map>()) '${t['type']}': Map<String, dynamic>.from(t),
+            });
+      }).catchError((_) {});
+    }
+    loadNetworkTree(context, rootId: widget.scopeId).then((tree) {
+      if (mounted) setState(() => _network = tree);
+    }).catchError((_) {});
+    final paths = _paths();
+    final r = await Future.wait(paths.map((p) => p == null ? Future.value(<dynamic>[]) : safeGet(p)));
     if (!mounted) return;
     setState(() {
       _failedPaths
@@ -78,13 +131,18 @@ class _DistributorDashboardScreenState
       projects = r[3];
       towers = r[4];
       devices = r[5];
-      logs = r[6];
+      logs = _scopedLogs(r[6]);
       invitations = r[7];
+      complaints = r[8];
+      handovers = r[9];
+      joinRequests = r.length > 10 ? r[10] : <dynamic>[];
       invitationError = invitationFailed
           ? 'Administrator invitation data is unavailable.'
           : null;
       loading = false;
-      if (failures == 8) error = 'Unable to load network metrics from the backend.';
+      if (failures > 0 && failures == paths.whereType<String>().length) {
+        error = 'Unable to load network metrics from the backend.';
+      }
     });
   }
 
@@ -96,6 +154,78 @@ class _DistributorDashboardScreenState
     }
     return <dynamic>[];
   }
+
+  BusinessRole get role => widget.role;
+  bool get _isDistributor => role == BusinessRole.distributor;
+
+  /// Endpoints in a fixed order: organisations, builders, societies, projects,
+  /// towers, devices, activity, invitations, equipment issues, handovers.
+  /// Child workspaces use the backend's own subtree filters, so the same
+  /// screen is correct for the child's admin and for a parent viewing it.
+  List<String?> _paths() {
+    final id = Uri.encodeQueryComponent(widget.scopeId ?? '');
+    if (_isDistributor || (widget.scopeId ?? '').isEmpty) {
+      return [
+        '/organisations', '/builders', '/societies', '/projects', '/towers', '/devices',
+        '/audit-logs?limit=5', '/admin/invitations',
+        _isDistributor ? null : '/complaints', _isDistributor ? null : '/project-handovers',
+        // Distributor only: businesses asking to join the network.
+        if (_isDistributor) '/distributor/join-requests',
+      ];
+    }
+    if (role.isOrganisationBranch) {
+      return [
+        role == BusinessRole.organisation ? '/organisations?parentOrganisationId=$id' : null,
+        '/builders?organisationId=$id',
+        '/societies?organisationId=$id',
+        null, // no Projects in Organisation workspaces
+        '/towers?organisationId=$id',
+        '/devices?organisationId=$id',
+        '/audit-logs?limit=5&organisationId=$id',
+        null, // no Invitations list (status pills live on the business lists)
+        '/complaints',
+        null, // no Project Handover
+      ];
+    }
+    return [
+      null,
+      role == BusinessRole.builder ? '/builders?parentBuilderId=$id' : null,
+      '/societies?builderId=$id',
+      null, // no Projects in Builder workspaces
+      '/towers?builderId=$id',
+      '/devices?builderId=$id',
+      '/audit-logs?limit=50',
+      null, // no Invitations list
+      '/complaints',
+      null, // no Project Handover
+    ];
+  }
+
+  /// Ids of the businesses in this workspace's subtree (self + direct children).
+  Set<String> get _subtreeIds => {
+        if (widget.scopeId != null) widget.scopeId!,
+        ...orgs.whereType<Map>().map((o) => '${o['id']}'),
+        ...builders.whereType<Map>().map((b) => '${b['id']}'),
+      };
+
+  Set<String> get _societyIds => societies.whereType<Map>().map((s) => '${s['id']}').toSet();
+
+  /// Builder activity has no server-side builder filter: keep only events about
+  /// records inside this builder's subtree, newest five.
+  List<dynamic> _scopedLogs(List<dynamic> raw) {
+    if (_isDistributor || role.isOrganisationBranch) return raw;
+    final ids = {..._subtreeIds, ..._societyIds, ...projects.whereType<Map>().map((p) => '${p['id']}')};
+    return raw.where((l) => l is Map && ids.contains('${l['entityId']}')).take(5).toList();
+  }
+
+  static const _closedIssue = {'resolved', 'rejected', 'closed'};
+  int get _openEquipmentIssues => complaints.where((c) {
+        if (c is! Map) return false;
+        final open = !_closedIssue.contains('${c['status']}'.toLowerCase());
+        return open &&
+            '${c['category']}'.toLowerCase() == 'equipment' &&
+            _societyIds.contains('${c['societyId']}');
+      }).length;
 
   int assigned() => devices
       .where((d) =>
@@ -178,8 +308,11 @@ class _DistributorDashboardScreenState
   Widget build(BuildContext context) {
     if (loading) return const Center(child: CircularProgressIndicator());
     final brand = context.watch<BrandingProvider>();
-    final name =
-        brand.companyName.isEmpty ? 'Distributor Network' : brand.companyName;
+    final name = !_isDistributor && (widget.scopeName ?? '').isNotEmpty
+        ? widget.scopeName!
+        : brand.companyName.isEmpty
+            ? '${role.label} Workspace'
+            : brand.companyName;
     final a = assigned(), u = math.max(0, devices.length - a);
     return RefreshIndicator(
         onRefresh: load,
@@ -199,8 +332,14 @@ class _DistributorDashboardScreenState
                     row3(name, wide),
                     const SizedBox(height: 24),
                     row4(a, u, wide),
-                    const SizedBox(height: 24),
-                    portfolio(wide)
+                    if (_network != null) ...[
+                      const SizedBox(height: 24),
+                      breakdown(),
+                    ],
+                    if (_isDistributor) ...[
+                      const SizedBox(height: 24),
+                      portfolio(wide)
+                    ]
                   ]));
         }));
   }
@@ -224,7 +363,7 @@ class _DistributorDashboardScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                eyebrow('WHITE-LABELLED BMS NETWORK'),
+                eyebrow(_isDistributor ? 'WHITE-LABELLED BMS NETWORK' : '${role.label.toUpperCase()} WORKSPACE'),
                 const SizedBox(height: 6),
                 Row(children: [
                   Expanded(child: Text(n, style: h(22))),
@@ -234,20 +373,26 @@ class _DistributorDashboardScreenState
                     icon: const Icon(Icons.refresh),
                   ),
                 ]),
-                const Text(
-                  'Distributor Control Centre',
-                  style: TextStyle(
+                Text(
+                  '${role.label} Control Centre',
+                  style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: BmsColors.activeTeal,
                   ),
                 ),
                 const SizedBox(height: 8),
-                const Text(
-                  'Monitor your business network, manage partners and oversee equipment distribution from one connected workspace.',
+                Text(
+                  switch (role) {
+                    BusinessRole.distributor => 'Monitor your business network, manage partners and oversee equipment distribution from one connected workspace.',
+                    BusinessRole.organisation => 'Manage your sub-organisations, builders, properties and people, and follow the equipment installed across your organisation.',
+                    BusinessRole.subOrganisation => 'Manage your builders, properties and people, and follow the equipment installed across your sub-organisation.',
+                    BusinessRole.builder => 'Manage your sub-builders, properties and people, and follow the equipment installed in your developments.',
+                    BusinessRole.subBuilder => 'Manage your properties and people, and follow the equipment installed in your developments.',
+                  },
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 13,
                     height: 1.4,
                     color: BmsColors.secondaryText,
@@ -276,7 +421,16 @@ class _DistributorDashboardScreenState
           padding: const EdgeInsets.all(16),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Quick Actions', style: h(17)),
+        Row(children: [
+          Expanded(child: Text('Quick Actions', style: h(17))),
+          IconButton(
+            key: const ValueKey('overview-refresh'),
+            tooltip: 'Refresh',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.refresh, size: 18),
+            onPressed: loading ? null : load,
+          ),
+        ]),
         const SizedBox(height: 10),
         GridView.count(
             shrinkWrap: true,
@@ -286,26 +440,71 @@ class _DistributorDashboardScreenState
             crossAxisSpacing: 8,
             mainAxisExtent: 48,
             children: [
-              action('Add Organisation', Icons.corporate_fare_outlined,
-                  'organisations'),
-              action('Add Builder', Icons.engineering_outlined, 'builders'),
-              action('View Equipment', Icons.sensors_outlined, 'devices'),
-              OutlinedButton.icon(
-                onPressed: () => go('devices'),
-                icon: const Icon(Icons.report_problem_outlined, size: 17),
-                label: const Text('Report Equipment Issue',
-                    style: TextStyle(fontSize: 12)),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: BmsColors.primaryText,
-                  side: const BorderSide(color: BmsColors.border),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-              ),
-              action('Invite Admin', Icons.mail_outline, 'invitations'),
+              for (final a in _visibleQuickActions) _quickAction(a),
             ])
       ]));
+
+  /// One button per role-config action. "Add …" pushes the full-page Add flow
+  /// for that business type (openAddBusinessPage, the same page as the list
+  /// pages); "Invite Administrator" opens BusinessOnboardingDialog on
+  /// existing businesses only. When a parent is viewing this child workspace
+  /// the action opens the child's own list instead (the dialog acts with the
+  /// signed-in role's authority, not the child's).
+  /// The Distributor viewing a child workspace (Open workspace) is view only:
+  /// no Add Sub-organisation / Builder / Sub-builder / Society actions.
+  List<BusinessQuickAction> get _visibleQuickActions {
+    final all = businessQuickActionsFor(role);
+    if (!(widget.viewedByParent && context.read<AuthProvider>().isDistributorOversight)) return all;
+    return all.where((a) => a.kind != QuickActionKind.onboardBusiness && a.key != 'add_society').toList();
+  }
+
+  Widget _quickAction(BusinessQuickAction a) {
+    final opensDialog = a.kind != QuickActionKind.navigate && !widget.viewedByParent;
+    if (!opensDialog) return action(a.label, a.icon, a.tab);
+    final blocked = a.kind == QuickActionKind.onboardBusiness ? _limitReason(a.businessType) : null;
+    final button = OutlinedButton.icon(
+      key: ValueKey('quick-${a.key}'),
+      onPressed: blocked != null
+          ? null
+          : () async {
+              if (a.kind == QuickActionKind.inviteAdministrator) {
+                // Opens on "New business" for the Distributor.
+                await showInviteAdministratorDialog(context);
+                if (mounted) load(); // reload on any close: the dialog may have created records
+                return;
+              }
+              final created = await openAddBusinessPage(context, a.businessType!);
+              if (created && mounted) load();
+            },
+      icon: Icon(a.icon, size: 17),
+      label: Text(a.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: BmsColors.primaryText,
+        side: const BorderSide(color: BmsColors.border),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
+    );
+    return blocked == null ? button : Tooltip(message: blocked, child: button);
+  }
+
+  /// Why an "Add …" action is unavailable (limit reached), or null.
+  String? _limitReason(String? type) {
+    if (type == null) return null;
+    final t = _allowedTypes[type];
+    if (t != null && t['allowed'] == false) {
+      return t['reason']?.toString() ?? 'Limit reached';
+    }
+    // Fallback from the loaded lists when the limits are not available.
+    if (t == null && type == 'SUB_ORGANISATION' && role == BusinessRole.organisation && orgs.length >= 5) {
+      return 'Maximum of 5 direct sub-organisations reached';
+    }
+    if (t == null && type == 'SUB_BUILDER' && role == BusinessRole.builder && builders.length >= 5) {
+      return 'Maximum of 5 direct sub-builders reached';
+    }
+    return null;
+  }
+
   Widget action(String s, IconData i, String k) => OutlinedButton.icon(
       onPressed: () => go(k),
       icon: Icon(i, size: 17),
@@ -319,7 +518,68 @@ class _DistributorDashboardScreenState
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           padding: const EdgeInsets.symmetric(horizontal: 8)));
   Widget metrics(int a, int u) {
-    final x = [
+    final x = _isDistributor ? _distributorMetrics(a, u) : _childMetrics(a, u);
+    return _metricGrid(x);
+  }
+
+  String _sub(List<String> paths, String text) =>
+      paths.any(_failedPaths.contains) ? 'Data unavailable' : text;
+
+  List<(String, String, String, IconData, String)> _childMetrics(int a, int u) {
+    final orgPath = _paths()[0] ?? '', builderPath = _paths()[1] ?? '';
+    final societyPath = _paths()[2]!, towerPath = _paths()[4]!, devicePath = _paths()[5]!;
+    final subBuilders = builders.where((b) => b is Map && b['parentBuilderId'] != null).length;
+    final equipment = (
+      'Registered Equipment',
+      _countText(devicePath, devices.length),
+      _sub([devicePath], '$a assigned · $u unassigned'),
+      Icons.sensors_outlined,
+      'devices'
+    );
+    final societyCard = (
+      'Societies',
+      _countText(societyPath, societies.length),
+      _sub([towerPath], '${towers.length} towers'),
+      Icons.apartment_outlined,
+      'societies'
+    );
+    final towerCard = (
+      'Towers',
+      _countText(towerPath, towers.length),
+      _sub([societyPath], 'Across ${societies.length} societies'),
+      Icons.domain_outlined,
+      'towers_flats'
+    );
+    return switch (role) {
+      BusinessRole.organisation => [
+          ('Sub-organisations', _failedPaths.contains(orgPath) ? '—' : '${orgs.length} of 5', _sub([orgPath], '${math.max(0, 5 - orgs.length)} remaining'), Icons.corporate_fare_outlined, 'sub_organisations'),
+          ('Builders', _countText(builderPath, builders.length), _sub([builderPath], '$subBuilders sub-builders'), Icons.engineering_outlined, 'builders'),
+          societyCard,
+          equipment,
+        ],
+      BusinessRole.subOrganisation => [
+          ('Builders', _countText(builderPath, builders.length), _sub([builderPath], '$subBuilders sub-builders'), Icons.engineering_outlined, 'builders'),
+          societyCard,
+          towerCard,
+          equipment,
+        ],
+      BusinessRole.builder => [
+          ('Sub-builders', _failedPaths.contains(builderPath) ? '—' : '${builders.length} of 5', _sub([builderPath], '${math.max(0, 5 - builders.length)} remaining'), Icons.layers_outlined, 'sub_builders'),
+          societyCard,
+          towerCard,
+          equipment,
+        ],
+      _ => [
+          societyCard,
+          towerCard,
+          ('Open Equipment Issues', _countText('/complaints', _openEquipmentIssues), _sub(['/complaints'], 'Reported and not yet resolved'), Icons.report_problem_outlined, 'devices'),
+          equipment,
+        ],
+    };
+  }
+
+  List<(String, String, String, IconData, String)> _distributorMetrics(int a, int u) {
+    return [
       (
         'Organisations',
         _countText('/organisations', orgs.length),
@@ -349,11 +609,14 @@ class _DistributorDashboardScreenState
         'devices'
       )
     ];
+  }
+
+  Widget _metricGrid(List<(String, String, String, IconData, String)> x) {
     return LayoutBuilder(
         builder: (context, box) => GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            itemCount: 4,
+            itemCount: x.length,
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: box.maxWidth >= 800
                     ? 4
@@ -422,18 +685,34 @@ class _DistributorDashboardScreenState
                   Row(children: [
                     Expanded(
                         child: node(
-                            '${orgs.where((o) => o is Map && o['parentOrganisationId'] == null).length} Direct Organisations\n${orgs.where((o) => o is Map && o['parentOrganisationId'] != null).length} Sub-organisations',
+                            _networkLeft(),
                             const Color(0xFFCCFBF1),
                             BmsColors.activeTeal)),
                     const SizedBox(width: 8),
                     Expanded(
                         child: node(
-                            '${builders.where((b) => b is Map && b['parentBuilderId'] == null).length} Direct Builders\n${builders.where((b) => b is Map && b['parentBuilderId'] != null).length} Sub-builders',
+                            _networkRight(),
                             const Color(0xFFDBEAFE),
                             const Color(0xFF2563EB)))
                   ])
                 ]))))
       ]));
+  String _networkLeft() => switch (role) {
+        BusinessRole.distributor =>
+          '${orgs.where((o) => o is Map && o['parentOrganisationId'] == null).length} Direct Organisations\n${orgs.where((o) => o is Map && o['parentOrganisationId'] != null).length} Sub-organisations',
+        BusinessRole.organisation => '${orgs.length} Sub-organisations\n${societies.length} Societies',
+        BusinessRole.builder => '${builders.length} Sub-builders\n${societies.length} Societies',
+        _ => '${societies.length} Societies\n${towers.length} Towers',
+      };
+
+  String _networkRight() => switch (role) {
+        BusinessRole.distributor =>
+          '${builders.where((b) => b is Map && b['parentBuilderId'] == null).length} Direct Builders\n${builders.where((b) => b is Map && b['parentBuilderId'] != null).length} Sub-builders',
+        BusinessRole.organisation || BusinessRole.subOrganisation =>
+          '${builders.where((b) => b is Map && b['parentBuilderId'] == null).length} Builders\n${builders.where((b) => b is Map && b['parentBuilderId'] != null).length} Sub-builders',
+        _ => '${towers.length} Towers\n${devices.length} Equipment',
+      };
+
   Widget node(String s, Color bg, Color fg) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       decoration: BoxDecoration(
@@ -449,6 +728,8 @@ class _DistributorDashboardScreenState
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         title('Attention Required', 'View all', () => go('activity')),
         const SizedBox(height: 12),
+        if (!_isDistributor) ..._childAttention() else ...[
+        _joinRequestsAttention(),
         attentionRow(Icons.mail_outline, 'Pending Administrator Invitations',
             'Awaiting response',
             invitationError == null
@@ -472,7 +753,37 @@ class _DistributorDashboardScreenState
             'Awaiting telemetry',
             null,
             BmsColors.errorBg)
+        ]
       ]));
+
+  /// Always shown for the Distributor (also when 0), linking to Join requests.
+  Widget _joinRequestsAttention() {
+    final failed = _failedPaths.contains('/distributor/join-requests');
+    final pending = joinRequests
+        .where((r) => r is Map && r['status']?.toString().toUpperCase() == 'PENDING')
+        .length;
+    return InkWell(
+      key: const ValueKey('attention-join-requests'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => go('join_requests'),
+      child: attentionRow(Icons.person_add_alt_1_outlined,
+          failed ? 'Join requests' : 'Join requests ($pending)',
+          'Businesses asking to join your network',
+          failed ? null : pending, const Color(0xFFFEF3C7)),
+    );
+  }
+
+  /// Organisation / Builder workspaces: no project, handover or invitation
+  /// rows. They do not invite administrators (only the Distributor does), so
+  /// there is no "awaiting an administrator" row either.
+  List<Widget> _childAttention() {
+    final issuesFailed = _failedPaths.contains('/complaints');
+    return [
+      attentionRow(Icons.warning_amber_outlined, 'Open Equipment Issues', 'Reported and not yet resolved',
+          issuesFailed ? null : _openEquipmentIssues, BmsColors.errorBg),
+    ];
+  }
+
   Widget attentionRow(IconData i, String t, String sub, int? n, Color bg) =>
       Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -577,6 +888,23 @@ class _DistributorDashboardScreenState
               ]));
         })
       ]));
+  /// Per-business breakdown under this workspace (societies, flats, residents,
+  /// open issues, administrator status), from the aggregate network tree.
+  Widget breakdown() => _card(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        title(_isDistributor ? 'Network breakdown' : 'Branch breakdown', 'Network Hierarchy', () => go('hierarchy')),
+        const SizedBox(height: 8),
+        Text(
+          'Totals: ${networkCount(_network!, 'subBusinesses')} businesses · ${networkCount(_network!, 'societies')} societies · '
+          '${networkCount(_network!, 'towers')} towers · ${networkCount(_network!, 'flats')} flats · '
+          '${networkCount(_network!, 'residents')} residents · ${networkCount(_network!, 'openIssues')} open issues',
+          key: const ValueKey('network-totals'),
+          style: const TextStyle(fontSize: 12.5, color: BmsColors.secondaryText),
+        ),
+        const SizedBox(height: 8),
+        NetworkBreakdownTable(root: _network!),
+      ]));
+
   Widget portfolio(bool w) {
     final a = portfolioCard(
             'Organisations Portfolio',

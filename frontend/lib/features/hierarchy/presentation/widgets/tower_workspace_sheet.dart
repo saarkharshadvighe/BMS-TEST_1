@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
-import 'package:saark_bms_frontend/features/users/presentation/widgets/contextual_users_sheet.dart';
 import 'package:saark_bms_frontend/shared/ui/status_badge.dart';
 
 class TowerWorkspaceSheet extends StatefulWidget {
@@ -393,24 +392,8 @@ class _TowerWorkspaceSheetState extends State<TowerWorkspaceSheet>
                   onChanged: (v) => setState(() => _residentSearch = v),
                 ),
               ),
-              const SizedBox(width: 10),
-              FilledButton.icon(
-                onPressed: () async {
-                  await showAddUserWithScopeDialog(
-                    context,
-                    scopeLabel:
-                        '${widget.society?['name'] ?? ''} > ${widget.tower['name']}',
-                    distributorId: widget.distributor?['id'],
-                    organisationId: widget.organisation?['id'],
-                    societyId: widget.society?['id'],
-                    towerId: widget.tower['id'],
-                  );
-                  _loadAll();
-                  widget.onChanged?.call();
-                },
-                icon: const Icon(Icons.person_add, size: 16),
-                label: const Text('Add Resident'),
-              ),
+              // Towers and flats never have administrators; residents join with the
+              // society code or are added by the Society Head.
             ],
           ),
         ),

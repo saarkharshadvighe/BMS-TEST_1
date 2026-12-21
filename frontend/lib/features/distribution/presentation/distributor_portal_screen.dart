@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'distributor_application_wizard.dart';
 import 'package:saark_bms_frontend/features/auth/presentation/activate_invitation_screen.dart';
+import 'package:saark_bms_frontend/features/distribution/presentation/widgets/join_distributor_form.dart';
 
 class DistributorPortalScreen extends StatefulWidget {
   final bool forBuilder;
@@ -31,7 +32,7 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: widget.forBuilder ? 1 : 2, vsync: this);
+    _tabCtrl = TabController(length: widget.forBuilder ? 1 : 3, vsync: this);
   }
 
   @override
@@ -190,6 +191,7 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
                 tabs: [
                   const Tab(text: 'Sign in'),
                   if (!widget.forBuilder) const Tab(text: 'Apply'),
+                  if (!widget.forBuilder) const Tab(text: 'Join a Distributor'),
                 ],
               ),
               const SizedBox(height: 20),
@@ -257,6 +259,11 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
                     if (!widget.forBuilder) ListView(
                       padding: EdgeInsets.zero,
                       children: [
+                        const Text(
+                          'Apply to become a SAARK Distributor.',
+                          style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                        ),
+                        const SizedBox(height: 10),
                         TextField(
                           controller: _companyCtrl,
                           decoration: const InputDecoration(
@@ -307,6 +314,10 @@ class _DistributorPortalScreenState extends State<DistributorPortalScreen>
                         ),
                       ],
                     ),
+                    if (!widget.forBuilder)
+                      JoinDistributorForm(
+                        onBackToSignIn: () => _tabCtrl.animateTo(0),
+                      ),
                   ],
                 ),
               ),

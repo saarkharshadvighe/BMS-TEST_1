@@ -1,8 +1,12 @@
 import {
   Body,
+  CanActivate,
   Controller,
   Delete,
+  ExecutionContext,
+  ForbiddenException,
   Get,
+  Injectable,
   Param,
   Patch,
   Post,
@@ -17,9 +21,25 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { RoleName } from '../common/enums/role.enum';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
 
+/**
+ * Residents (viewer role) never use the equipment API: it carries MAC addresses,
+ * controller IDs, Modbus registers and timing configuration. Their water levels come
+ * only from GET /residential/my-tanks, which returns resident-facing fields.
+ */
+@Injectable()
+export class NoResidentDeviceAccessGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const user = context.switchToHttp().getRequest()?.user;
+    if (user?.activeAssignment?.role === RoleName.VIEWER) {
+      throw new ForbiddenException('Residents can view water levels from the resident app only');
+    }
+    return true;
+  }
+}
+
 @ApiTags('Devices')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseGuards(JwtAuthGuard, NoResidentDeviceAccessGuard, RolesGuard)
 @Controller('devices')
 export class DevicesController {
   constructor(private readonly service: DevicesService) {}
@@ -213,5 +233,20 @@ export class DevicesController {
   @Delete(':id')
   remove(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.remove(user, id);
+  }
+}
+
+@ApiTags('Residential')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller('residential')
+export class ResidentTanksController {
+  constructor(private readonly service: DevicesService) {}
+
+  /** Water tanks of the signed-in resident's tower, resident-facing fields only. */
+  @Roles(RoleName.VIEWER)
+  @Get('my-tanks')
+  myTanks(@CurrentUser() user: AuthUser) {
+    return this.service.getResidentTanks(user);
   }
 }

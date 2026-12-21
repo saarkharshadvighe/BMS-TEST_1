@@ -16,6 +16,7 @@ export const SUPPORTED_MIGRATION_NAMES = new Set([
   'StaffAndProjectHandoverFoundation1710000003000',
   'OperationsAndInvitationScopeFoundation1710000004000',
   'AddUserFirebaseUid1710000005000',
+  'ResidentModule1710000010000',
 ]);
 
 const REQUIRED_SCHEMA_TABLES: Record<string, string[]> = {

@@ -1,7 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
+import 'package:saark_bms_frontend/core/network/api_client.dart';
+import 'package:saark_bms_frontend/features/auth/presentation/forgot_password_screen.dart';
 import 'join_society_wizard_screen.dart';
+
+/// Resident-friendly text for a failed sign-in. The backend refuses pending and
+/// rejected memberships with its own message; wrong credentials stay generic.
+String residentLoginMessage(Object e) {
+  final raw = e is ApiException ? e.message : e.toString().replaceFirst('Exception: ', '');
+  final lower = raw.toLowerCase();
+  if (lower.contains('pending email verification')) {
+    return 'Please verify your email first. Use "New resident? Sign up" to finish verification.';
+  }
+  if (lower.contains('pending society head approval')) {
+    return "Your registration is waiting for your Society Head's approval. You can sign in once it is approved.";
+  }
+  if (lower.contains('rejected')) {
+    return 'Your registration was not approved. Please contact your society office.';
+  }
+  if (e is ApiException && (e.statusCode == 401 || e.statusCode == 400) &&
+      (lower.contains('invalid') || lower.contains('credential') || lower.contains('password'))) {
+    return 'Incorrect email or password.';
+  }
+  return raw;
+}
 
 class ResidentialPortalScreen extends StatefulWidget {
   const ResidentialPortalScreen({super.key});
@@ -19,6 +42,11 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
   String? _error;
 
   Future<void> _signIn() async {
+    final email = _emailCtrl.text.trim();
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email) || _passCtrl.text.isEmpty) {
+      setState(() => _error = 'Enter your email address and password.');
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -31,7 +59,7 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
           );
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
     } catch (e) {
-      var errorMessage = e.toString();
+      var errorMessage = residentLoginMessage(e);
       if (e is WorkspaceSelectionRequired && mounted) {
         final selectionError = e;
         final selected = await showDialog<String>(
@@ -52,7 +80,7 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
             if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
             return;
           } catch (retryError) {
-            errorMessage = retryError.toString();
+            errorMessage = residentLoginMessage(retryError);
           }
         }
       }
@@ -101,6 +129,8 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
                         style: TextStyle(color: Color(0xFF64748B))),
                     const SizedBox(height: 20),
                     TextField(
+                      key: const ValueKey('resident-login-email'),
+                      keyboardType: TextInputType.emailAddress,
                       controller: _emailCtrl,
                       decoration: const InputDecoration(
                         labelText: 'Registered email address',
@@ -109,6 +139,7 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
                     ),
                     const SizedBox(height: 14),
                     TextField(
+                      key: const ValueKey('resident-login-password'),
                       controller: _passCtrl,
                       obscureText: _obscure,
                       decoration: InputDecoration(
@@ -138,6 +169,16 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
                       onPressed: _loading ? null : _signIn,
                       child: Text(_loading ? 'Signing in...' : 'Sign in'),
                     ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        key: const ValueKey('resident-forgot-password'),
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => ForgotPasswordScreen(initialEmail: _emailCtrl.text.trim()),
+                        )),
+                        child: const Text('Forgot password?'),
+                      ),
+                    ),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -148,7 +189,7 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
                         );
                       },
                       icon: const Icon(Icons.group_add_outlined, size: 18),
-                      label: const Text('Join your society'),
+                      label: const Text('New resident? Sign up'),
                     ),
                   ],
                 ),

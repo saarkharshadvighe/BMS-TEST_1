@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
-import 'package:saark_bms_frontend/core/config/constants.dart';
+import 'package:saark_bms_frontend/core/config/environment_config.dart';
 import 'realtime_socket.dart';
 
 class DeviceRealtimeState {
@@ -87,7 +87,7 @@ class RealtimeService extends ChangeNotifier {
 
   static String buildWebSocketUrl() {
     if (testWsUrlOverride != null) return testWsUrlOverride!;
-    final base = Uri.parse(AppConstants.apiBaseUrl);
+    final base = Uri.parse(EnvironmentConfig.selectedBaseUrl);
     final scheme = base.scheme == 'https' ? 'wss' : 'ws';
     final pathPrefix = base.path.endsWith('/')
         ? base.path.substring(0, base.path.length - 1)

@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import { omitFields } from '../common/helpers/body-fields.helper';
 import {
   BadRequestException,
@@ -24,6 +25,7 @@ import { Organisation } from '../organisations/entities/organisation.entity';
 import { Distributor } from '../distributors/entities/distributor.entity';
 import { Builder } from '../builders/entities/builder.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
+import { RoleName } from '../common/enums/role.enum';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { revalidateDbAuthorization } from '../common/helpers/write-authz.helper';
@@ -1665,4 +1667,110 @@ export class DevicesService {
 
     return { deleted: true, id: existing.id };
   }
+
+  // ---------------------------------------------------------------------------
+  // Resident water levels. Residents get only resident-facing tank fields for the
+  // tanks of their own tower (tower-wide equipment plus equipment of their own flat).
+  // No MAC address, controller/topic ID, slave address, register or device ID leaves
+  // this method; the only key is an opaque hash used to keep list order stable.
+  // ---------------------------------------------------------------------------
+
+  /** Level thresholds already used by the admin tank dashboard (getTanksDashboard). */
+  static readonly RESIDENT_FULL_PERCENT = 85;
+  static readonly RESIDENT_LOW_PERCENT = 25;
+
+  async getResidentTanks(user: AuthUser) {
+    const a = user?.activeAssignment;
+    if (!a || a.role !== RoleName.VIEWER) {
+      throw new ForbiddenException('This view is only for residents');
+    }
+    if (!a.societyId || !a.towerId || !a.flatId) {
+      throw new ForbiddenException('Residential workspace has no complete property scope');
+    }
+    const tower = await this.towerRepo.findOne({
+      where: { id: a.towerId, societyId: a.societyId, deletedAt: IsNull() },
+    });
+    const society = tower
+      ? await this.socRepo.findOne({ where: { id: a.societyId, deletedAt: IsNull() } })
+      : null;
+    if (!tower || !society) throw new ForbiddenException('Residential property scope not found');
+
+    const devices = await this.repo
+      .createQueryBuilder('dev')
+      .where('dev.towerId = :towerId', { towerId: tower.id })
+      .andWhere('dev.deletedAt IS NULL')
+      .andWhere('dev.isEnabled = :enabled', { enabled: true })
+      .andWhere('(dev.flatId IS NULL OR dev.flatId = :flatId)', { flatId: a.flatId })
+      .orderBy('dev.createdAt', 'ASC')
+      .getMany();
+
+    const tanks: ResidentTankView[] = [];
+    for (const dev of devices) {
+      let dash: any;
+      try {
+        dash = await this.getTanksDashboard(user, dev.id);
+      } catch {
+        continue;
+      }
+      for (const tank of dash?.tanks ?? []) {
+        tanks.push(DevicesService.toResidentTank(dev, tank, dash));
+      }
+    }
+    return {
+      societyName: society.name,
+      towerName: tower.name,
+      generatedAt: new Date().toISOString(),
+      thresholds: {
+        fullPercent: DevicesService.RESIDENT_FULL_PERCENT,
+        lowPercent: DevicesService.RESIDENT_LOW_PERCENT,
+      },
+      tanks,
+    };
+  }
+
+  static toResidentTank(dev: { id: string; locationLabel?: string | null }, tank: any, dash: any): ResidentTankView {
+    const simulated = tank?.isSimulated === true;
+    const rawLevel = Number(tank?.levelPercent);
+    const level = !simulated && tank?.levelPercent !== null && tank?.levelPercent !== undefined && Number.isFinite(rawLevel)
+      ? Math.max(0, Math.min(100, Math.round(rawLevel)))
+      : null;
+    const capacity = Number(tank?.capacityLiters) > 0 ? Math.round(Number(tank.capacityLiters)) : null;
+    const connected = String(dash?.connectionStatus ?? '').toLowerCase() === 'connected';
+    const fresh = tank?.isOnline === true && tank?.isStale !== true;
+    const lastUpdated = simulated ? null : (tank?.updatedAt ?? dash?.lastSuccessAt ?? null);
+
+    let status: ResidentTankView['status'];
+    if (simulated) status = 'Unavailable';
+    else if (level === null) status = connected ? 'No data' : 'Offline';
+    else if (!fresh) status = connected ? 'Stale' : 'Offline';
+    else if (level <= 0) status = 'Empty';
+    else if (level >= DevicesService.RESIDENT_FULL_PERCENT) status = 'Full';
+    else if (level <= DevicesService.RESIDENT_LOW_PERCENT) status = 'Low';
+    else status = 'Normal';
+
+    return {
+      key: crypto.createHash('sha256').update(`${dev.id}:${tank?.slotNumber}`).digest('hex').slice(0, 16),
+      name: String(tank?.tankName || 'Water tank'),
+      location: dev.locationLabel ? String(dev.locationLabel) : null,
+      capacityLiters: capacity,
+      levelPercent: level,
+      availableLiters: level !== null && capacity !== null ? Math.round((capacity * level) / 100) : null,
+      status,
+      isStale: !simulated && level !== null && !fresh,
+      lastUpdated,
+    };
+  }
+
 }
+
+export type ResidentTankView = {
+  key: string;
+  name: string;
+  location: string | null;
+  capacityLiters: number | null;
+  levelPercent: number | null;
+  availableLiters: number | null;
+  status: 'Normal' | 'Low' | 'Full' | 'Empty' | 'Stale' | 'Offline' | 'No data' | 'Unavailable';
+  isStale: boolean;
+  lastUpdated: string | null;
+};

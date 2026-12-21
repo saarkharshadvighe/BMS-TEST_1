@@ -5,6 +5,8 @@ import 'package:saark_bms_frontend/features/society/presentation/widgets/society
 import 'package:saark_bms_frontend/features/society/presentation/widgets/society_workspace_shell.dart';
 import 'society_operations_centre_screen.dart' show swIsConnected, swIsOpenComplaint, swEquipmentIcon;
 import 'society_towers_flats_screen.dart' show FlatState;
+import 'package:saark_bms_frontend/features/residential/presentation/widgets/add_resident_direct_dialog.dart';
+import 'package:saark_bms_frontend/features/society/presentation/widgets/society_code_copy.dart';
 
 /// Screen 3 — Individual Flat Details inside the Society workspace.
 class SocietyFlatDetailsScreen extends StatefulWidget {
@@ -24,24 +26,54 @@ class _SocietyFlatDetailsScreenState extends State<SocietyFlatDetailsScreen> {
   bool _busy = false;
   bool _pendingUnavailable = false;
 
+  /// Approve a pending join request for this flat. With no requests, show the
+  /// society code to share and (Society Head only) "Add resident directly".
   Future<void> _review() async {
-    final selected = await showDialog<Map<String, dynamic>>(
+    final code = widget.society['societyCode']?.toString();
+    final isSocietyHead = context.read<AuthProvider>().workspace?['role']?.toString() == 'society_admin';
+    final noRequests = !_pendingUnavailable && _pending.isEmpty;
+    final selected = await showDialog<Object>(
       context: context, builder: (ctx) => AlertDialog(
-        title: Text('Add resident to Flat ${_flat?['flatNumber']}'),
+        title: Text('Approve pending request · Flat ${_flat?['flatNumber'] ?? ''}'),
         scrollable: true,
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (_pendingUnavailable)
             const Text('Requests could not be loaded. Reopen this flat to retry.')
-          else if (_pending.isEmpty)
-            const Text('No verified requests for this flat. The resident must join using the society code and verify their email first.')
-          else
+          else if (_pending.isEmpty) ...[
+            Text(
+              hasSocietyCode(code)
+                  ? 'No one has requested this flat yet. Share the society code $code with the resident.'
+                  : 'No one has requested this flat yet. Share the society code with the resident.',
+              key: const ValueKey('flat-no-requests'),
+            ),
+            if (hasSocietyCode(code)) ...[
+              const SizedBox(height: 12),
+              SocietyCodeBadge(code: code),
+            ],
+          ] else
             for (final m in _pending)
               ListTile(title: Text(m['fullName'] ?? ''), subtitle: Text("${m['email']} - ${m['residentType']}"),
                 onTap: m['emailVerified'] == true ? () => Navigator.pop(ctx, m) : null),
         ]),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel'))],
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          if (noRequests && isSocietyHead)
+            FilledButton.icon(
+              key: const ValueKey('flat-add-direct'),
+              icon: const Icon(Icons.person_add_alt_1, size: 16),
+              label: const Text('Add resident directly'),
+              onPressed: () => Navigator.pop(ctx, 'direct'),
+            ),
+        ],
       ));
-    if (mounted && selected != null) await _changeMembership(selected, false);
+    if (!mounted || selected == null) return;
+    if (selected == 'direct') {
+      final added = await showAddResidentDirectDialog(context,
+          societyId: widget.society['id'].toString(), societyName: widget.society['name']?.toString() ?? 'Society');
+      if (added && mounted) await _load();
+      return;
+    }
+    if (selected is Map<String, dynamic>) await _changeMembership(selected, false);
   }
 
   Future<void> _changeMembership(Map<String,dynamic> member, bool revoke) async {
@@ -97,7 +129,7 @@ class _SocietyFlatDetailsScreenState extends State<SocietyFlatDetailsScreen> {
         _list('/devices?towerId=${Uri.encodeQueryComponent(flat['towerId'].toString())}'),
         _list('/complaints?societyId=$sid'),
         _list('/notices?societyId=$sid'),
-        widget.perms.reviewMembership ? _list('/residential/pending-approvals') : Future.value(<Map<String, dynamic>>[]),
+        widget.perms.viewPendingApprovals ? _list('/residential/pending-approvals') : Future.value(<Map<String, dynamic>>[]),
       ]);
       if (!mounted) return;
       setState(() {
@@ -159,7 +191,7 @@ class _SocietyFlatDetailsScreenState extends State<SocietyFlatDetailsScreen> {
                           Text('${floor == null ? '' : 'Floor $floor • '}$towerName • ${f?['societyName'] ?? widget.society['name'] ?? ''}', style: SwText.secondary),
                         ])),
                         if (widget.perms.reviewMembership)
-                          SwPrimaryButton(label: 'Add Approved Resident', icon: Icons.person_add_alt_1, onPressed: _busy ? null : _review),
+                          SwPrimaryButton(label: 'Approve pending request', icon: Icons.how_to_reg_outlined, onPressed: _busy ? null : _review),
                       ]),
                       const SizedBox(height: 20),
                       _membershipsPanel(residents),

@@ -96,7 +96,8 @@ test('Residential complaint creation derives property scope from the approved me
     { log: async () => ({}) },
   );
   await service.create(resident, {
-    category: 'Water', description: 'Low pressure', societyId: 'soc-foreign',
+    // 2026-12-21 resident module: residents give a title and one of the resident categories.
+    title: 'Low pressure', category: 'Water Supply', description: 'Low pressure', societyId: 'soc-foreign',
     towerId: 'tower-foreign', flatId: 'flat-foreign',
   });
   assert.deepEqual(

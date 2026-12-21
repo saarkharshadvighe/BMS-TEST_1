@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Frontend environment (copy .env.example to .env). Public in web builds: URLs only, never secrets.
+.env

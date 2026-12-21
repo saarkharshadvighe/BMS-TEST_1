@@ -8,6 +8,7 @@ import 'package:saark_bms_frontend/features/distribution/presentation/widgets/di
 import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/builder_shell.dart';
 import 'package:saark_bms_frontend/features/residential/presentation/residential_dashboard_screen.dart';
 import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/organisation_shell.dart';
+import 'package:saark_bms_frontend/features/auth/presentation/force_password_change_screen.dart';
 
 Widget? buildAuthorizedWorkspaceShell({
   required String? portal,
@@ -56,6 +57,10 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final branding = context.watch<BrandingProvider>();
+    // A temporary password must be replaced before any workspace loads.
+    if (auth.isAuthenticated && auth.mustChangePassword) {
+      return const ForcePasswordChangeScreen();
+    }
     if (auth.isAuthenticated && !branding.ready) {
       if (!branding.hasError) return const Scaffold(body: Center(child: CircularProgressIndicator()));
       return Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [

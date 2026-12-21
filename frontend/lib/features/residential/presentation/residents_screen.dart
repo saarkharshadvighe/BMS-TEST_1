@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/shared/ui/directory_page_kit.dart';
 import 'package:saark_bms_frontend/features/society/presentation/widgets/society_workspace_shell.dart';
+import 'package:saark_bms_frontend/features/society/presentation/widgets/society_code_copy.dart';
+import 'package:saark_bms_frontend/features/residential/presentation/widgets/add_resident_direct_dialog.dart';
 
 class ResidentsScreen extends StatefulWidget {
   final String? societyId;
@@ -106,7 +108,10 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
                     return ListTile(
                       title: Text(item['fullName']?.toString() ?? '-'),
                       subtitle: Text('${item['email'] ?? '-'} • ${item['towerName'] ?? '-'} • Flat ${item['flatNumber'] ?? '-'}'),
-                      trailing: Wrap(children: [
+                      // The Distributor sees requests; the Society Head decides.
+                      trailing: context.read<AuthProvider>().isDistributorOversight
+                          ? const Text('View only', style: TextStyle(fontSize: 12, color: DpColors.muted))
+                          : Wrap(children: [
                         IconButton(tooltip: 'Approve', icon: const Icon(Icons.check, color: Colors.green), onPressed: () async {
                           await context.read<AuthProvider>().api.post('/residential/approvals/${item['id']}/approve', {});
                           if (ctx.mounted) Navigator.pop(ctx);
@@ -169,60 +174,109 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
 
   /// Residents are never created directly. The supported onboarding is the
   /// public join flow: Society code -> email verification -> Head approval.
+  /// The popup lets the administrator pick the society and copy its code.
   Future<void> _addResident() async {
-    final societyId = _societyId;
-    String? code;
-    String? name;
-    if (societyId != null) {
-      for (final soc in _societies) {
-        if (soc['id']?.toString() == societyId) { code = soc['societyCode']?.toString(); name = soc['name']?.toString(); }
-      }
-      if (code == null) {
-        try {
-          final soc = await context.read<AuthProvider>().api.get('/societies/$societyId');
-          if (soc is Map) { code = soc['societyCode']?.toString(); name = soc['name']?.toString(); }
-        } catch (_) {}
-      }
+    final fixedSocietyId = widget.societyId;
+    final options = <Map<String, dynamic>>[
+      for (final soc in _societies)
+        if (soc is Map && soc['id'] != null) Map<String, dynamic>.from(soc),
+    ];
+    final details = <String, Map<String, dynamic>>{for (final o in options) o['id'].toString(): o};
+    Future<Map<String, dynamic>?> load(String id) async {
+      final known = details[id];
+      if (known != null && known['societyCode'] != null) return known;
+      try {
+        final soc = await context.read<AuthProvider>().api.get('/societies/$id');
+        if (soc is Map) return details[id] = Map<String, dynamic>.from(soc);
+      } catch (_) {}
+      return known;
     }
+
+    String? selectedId = fixedSocietyId ?? _societyId ?? (options.length == 1 ? options.first['id'].toString() : null);
+    if (selectedId != null) await load(selectedId);
     if (!mounted) return;
-    final isDistributor = context.read<AuthProvider>().activePortal == 'distributor';
+    final isDistributor = context.read<AuthProvider>().isDistributorOversight;
+    final isSocietyHead = context.read<AuthProvider>().activePortal == 'society_head';
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add a resident'),
-        content: SizedBox(
-          width: 460,
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Residents join an existing flat themselves, so their identity and email are verified:'),
-            const SizedBox(height: 10),
-            const Text('1.  Open "Join a Society" on the sign-in page.\n2.  Enter the Society joining code, then choose tower and flat.\n3.  Verify the email address with the code sent by email.\n4.  The Society Head approves the request.', style: TextStyle(height: 1.5)),
-            const SizedBox(height: 14),
-            if (societyId == null)
-              const Text('Select a Society to see its joining code.', style: TextStyle(color: DpColors.muted))
-            else
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: DpColors.tealSoft, borderRadius: BorderRadius.circular(10)),
-                child: Row(children: [
-                  Expanded(child: Text(name ?? 'Selected Society', style: const TextStyle(fontWeight: FontWeight.w600))),
-                  SelectableText(code ?? 'Code unavailable', style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700)),
-                ]),
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setDialog) {
+        final societyId = selectedId;
+        final soc = societyId == null ? null : details[societyId];
+        final name = soc?['name']?.toString();
+        final code = soc?['societyCode']?.toString();
+        return AlertDialog(
+          title: Text(isDistributor ? 'Share the society code' : 'Add a resident'),
+          content: SizedBox(
+            width: 460,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(isSocietyHead
+                  ? 'Residents can join their flat themselves (you approve the request), or you can add them directly with a temporary password.'
+                  : 'Residents join an existing flat themselves, so their identity and email are verified:'),
+              const SizedBox(height: 10),
+              const Text('1.  Open "Join a Society" on the sign-in page.\n2.  Enter the Society joining code, then choose tower and flat.\n3.  Verify the email address with the code sent by email.\n4.  The Society Head approves the request.', style: TextStyle(height: 1.5)),
+              const SizedBox(height: 14),
+              if (fixedSocietyId == null && options.isNotEmpty) ...[
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('residents-add-society'),
+                  initialValue: societyId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Society', border: OutlineInputBorder(), isDense: true),
+                  items: [
+                    for (final o in options)
+                      DropdownMenuItem(value: o['id'].toString(), child: Text(o['name']?.toString() ?? 'Society', overflow: TextOverflow.ellipsis)),
+                  ],
+                  onChanged: (v) async {
+                    if (v == null) return;
+                    setDialog(() => selectedId = v);
+                    await load(v);
+                    if (ctx.mounted) setDialog(() {});
+                  },
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (societyId == null)
+                Text(options.isEmpty ? 'No society is available in your scope yet.' : 'Pick a society to see its joining code.',
+                    style: const TextStyle(color: DpColors.muted))
+              else
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: DpColors.tealSoft, borderRadius: BorderRadius.circular(10)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(name ?? 'Selected Society', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    if (hasSocietyCode(code))
+                      SocietyCodeBadge(code: code, label: 'Joining code')
+                    else
+                      const Text('Code unavailable', style: TextStyle(color: DpColors.muted)),
+                  ]),
+                ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            if (societyId != null && isSocietyHead)
+              FilledButton.icon(
+                key: const ValueKey('residents-add-direct'),
+                icon: const Icon(Icons.person_add_alt_1, size: 16),
+                label: const Text('Add resident directly'),
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  final added = await showAddResidentDirectDialog(context, societyId: societyId, societyName: name ?? 'Society');
+                  if (added && mounted) _load();
+                },
               ),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-          if (societyId != null && isDistributor && widget.societyId == null)
-            FilledButton(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SocietyWorkspaceShell(societyId: societyId, initialTab: 'residents')));
-                if (mounted) _load();
-              },
-              child: const Text('Open approvals'),
-            ),
-        ],
-      ),
+            if (societyId != null && isDistributor && widget.societyId == null)
+              FilledButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => SocietyWorkspaceShell(societyId: societyId, initialTab: 'residents')));
+                  if (mounted) _load();
+                },
+                child: const Text('View requests'),
+              ),
+          ],
+        );
+      }),
     );
   }
 
@@ -256,7 +310,14 @@ class _ResidentsScreenState extends State<ResidentsScreen> {
             icon: const Icon(Icons.open_in_new, size: 16),
             label: const Text('Open Society Workspace'),
           ),
-        DpPrimaryButton(key: const ValueKey('residents-add'), label: 'Add Resident', icon: Icons.person_add_alt_1_outlined, onPressed: _loading ? null : _addResident),
+        // The Distributor does not add residents: it can share a society's
+        // joining code (same popup, no add or approve actions).
+        DpPrimaryButton(
+          key: const ValueKey('residents-add'),
+          label: context.watch<AuthProvider>().isDistributorOversight ? 'Share society code' : 'Add Resident',
+          icon: context.watch<AuthProvider>().isDistributorOversight ? Icons.qr_code_2_outlined : Icons.person_add_alt_1_outlined,
+          onPressed: _loading ? null : _addResident,
+        ),
       ],
       children: [
         DpSummaryRow(cards: [

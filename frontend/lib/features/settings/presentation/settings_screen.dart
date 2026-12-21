@@ -3,9 +3,16 @@ import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/app/theme/theme_provider.dart';
 import 'package:saark_bms_frontend/app/branding/branding_provider.dart';
+import 'package:saark_bms_frontend/features/hierarchy/presentation/widgets/business_role_config.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  /// Workspace whose settings are shown. Only the Distributor may edit the
+  /// network branding; Organisation/Builder workspaces see their business
+  /// profile and the inherited branding read-only.
+  final BusinessRole role;
+  /// Organisation or Builder id for the business profile (child workspaces).
+  final String? businessId;
+  const SettingsScreen({super.key, this.role = BusinessRole.distributor, this.businessId});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -19,6 +26,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _colour = TextEditingController();
   bool _initialisedBrand = false;
   bool _saving = false;
+  Map<String, dynamic>? _profile;
+  bool _profileFailed = false;
+
+  bool get _isDistributorWorkspace => widget.role == BusinessRole.distributor;
 
   @override
   void didChangeDependencies() {
@@ -62,6 +73,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _loadComm();
+    if (!_isDistributorWorkspace) _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    final id = widget.businessId;
+    if (id == null || id.isEmpty) return;
+    final path = widget.role.isBuilderBranch ? '/builders/$id' : '/organisations/$id';
+    try {
+      final res = await context.read<AuthProvider>().api.get(path);
+      if (mounted && res is Map) setState(() => _profile = Map<String, dynamic>.from(res));
+    } catch (_) {
+      if (mounted) setState(() => _profileFailed = true);
+    }
+  }
+
+  Widget _readOnlyRow(String label, Object? value) {
+    final text = value == null || '$value'.trim().isEmpty ? '—' : '$value';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 170, child: Text(label, style: const TextStyle(color: Color(0xFF6B7280)))),
+        Expanded(child: Text(text)),
+      ]),
+    );
+  }
+
+  List<Widget> _childWorkspaceCards(BuildContext context) {
+    final brand = context.watch<BrandingProvider>();
+    final p = _profile;
+    return [
+      Card(child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${widget.role.label} profile', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          if (_profileFailed)
+            const Text('Business profile is unavailable.')
+          else if (p == null)
+            const LinearProgressIndicator()
+          else ...[
+            _readOnlyRow('Business name', p['name']),
+            _readOnlyRow('Business type', widget.role.label),
+            _readOnlyRow('Email', p['email'] ?? p['contactEmail']),
+            _readOnlyRow('Phone', p['phone'] ?? p['contact'] ?? p['contactNumber']),
+            _readOnlyRow('City', p['city']),
+            _readOnlyRow('State', p['state']),
+            _readOnlyRow('Address', p['address']),
+          ],
+        ]),
+      )),
+      const SizedBox(height: 12),
+      Card(child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Network branding', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          const Text('Branding is managed by your network and is shown here read-only.',
+              style: TextStyle(color: Color(0xFF6B7280))),
+          const SizedBox(height: 8),
+          _readOnlyRow('BMS display name', brand.displayName),
+          _readOnlyRow('Primary colour', brand.primaryHex),
+        ]),
+      )),
+      const SizedBox(height: 12),
+    ];
   }
 
   Future<void> _loadComm() async {
@@ -92,10 +168,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Text('System & White-Label Settings',
+        Text(_isDistributorWorkspace ? 'System & White-Label Settings' : '${widget.role.label} Settings',
             style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 16),
-        if (auth.activePortal == 'distributor') Card(child: Padding(
+        if (!_isDistributorWorkspace) ..._childWorkspaceCards(context),
+        if (_isDistributorWorkspace && auth.activePortal == 'distributor') Card(child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Distributor branding', style: Theme.of(context).textTheme.titleMedium),
@@ -124,7 +201,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: Text(
                 'Hardware Status: $_statusLabel (MQTT / LoRaWAN / Modbus disabled in current phase)'),
             value: _simulationMode,
-            onChanged: _toggleSimulation,
+            // Hardware settings stay with the Distributor/Super Admin workspaces.
+            onChanged: _isDistributorWorkspace ? _toggleSimulation : null,
           ),
         ),
       ],

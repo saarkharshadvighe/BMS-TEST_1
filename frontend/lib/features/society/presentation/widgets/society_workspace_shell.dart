@@ -6,7 +6,7 @@ import 'package:saark_bms_frontend/features/platform/presentation/audit_logs_scr
 import 'package:saark_bms_frontend/features/equipment/presentation/devices_screen.dart';
 import 'package:saark_bms_frontend/features/society/presentation/maintenance_screen.dart';
 import 'package:saark_bms_frontend/features/society/presentation/notices_screen.dart';
-import 'package:saark_bms_frontend/features/operations/presentation/operations_dashboard_screen.dart';
+import 'package:saark_bms_frontend/features/society/presentation/residents_issues_screen.dart';
 import 'package:saark_bms_frontend/features/society/presentation/society_flat_details_screen.dart';
 import 'package:saark_bms_frontend/features/society/presentation/society_head_approvals_screen.dart';
 import 'package:saark_bms_frontend/features/society/presentation/society_operations_centre_screen.dart';
@@ -14,6 +14,7 @@ import 'package:saark_bms_frontend/features/society/presentation/society_towers_
 import 'package:saark_bms_frontend/features/users/presentation/staff_screen.dart';
 import 'package:saark_bms_frontend/features/hierarchy/presentation/tower_form_screen.dart';
 import 'society_workspace_kit.dart';
+import 'society_code_copy.dart';
 
 /// UI permission hints mirroring the backend @Roles contracts. The backend
 /// remains authoritative: these only decide which controls are shown.
@@ -22,15 +23,24 @@ class SocietyPermissions {
   const SocietyPermissions(this.role);
 
   static const _admins = {'super_admin', 'distributor_admin', 'organisation_admin', 'builder_admin', 'subbuilder_admin'};
+  /// Administrators who build: the Distributor only onboards and oversees.
+  static const _builders = {'super_admin', 'organisation_admin', 'builder_admin', 'subbuilder_admin'};
 
-  /// towers POST/PATCH roles.
-  bool get manageProperty => _admins.contains(role) || role == 'society_admin';
-  /// residential pending-approvals/approve/reject roles.
-  bool get reviewMembership => const {'super_admin', 'distributor_admin', 'organisation_admin', 'society_admin'}.contains(role);
-  /// societies/:id/appoint-head roles.
-  bool get appointHead => const {'super_admin', 'distributor_admin', 'organisation_admin'}.contains(role);
+  /// The Distributor sees everything in its network but changes nothing below
+  /// its own Organisations and Builders (the backend returns 403).
+  bool get viewOnly => role == 'distributor_admin';
+  /// towers/flats POST/PATCH/DELETE roles.
+  bool get manageProperty => _builders.contains(role) || role == 'society_admin';
+  /// residential pending-approvals (read) roles.
+  bool get viewPendingApprovals => const {'super_admin', 'distributor_admin', 'organisation_admin', 'society_admin'}.contains(role);
+  /// residential approve/reject/revoke roles.
+  bool get reviewMembership => const {'super_admin', 'organisation_admin', 'society_admin'}.contains(role);
+  /// societies/:id/appoint-head (and head/reset-password) roles. The
+  /// Distributor only views Society Heads; its Organisations and Builders
+  /// appoint them with credentials.
+  bool get appointHead => const {'super_admin', 'organisation_admin', 'builder_admin'}.contains(role);
   /// societies/:id/replace-head and revoke-head roles.
-  bool get replaceOrRevokeHead => _admins.contains(role);
+  bool get replaceOrRevokeHead => _builders.contains(role);
   /// admin/invitations resend/revoke roles.
   bool get manageInvitations => _admins.contains(role);
   /// staff list roles.
@@ -51,7 +61,7 @@ String swRoleLabel(String? role) => switch (role) {
 
 String _contextLabel(String? portal) => switch (portal) {
       'society_head' => 'Society Head',
-      'distributor' => 'Distributor View',
+      'distributor' => 'Distributor View · View only',
       'organisation' => 'Organisation View',
       'builder' => 'Builder View',
       'platform_admin' => 'Platform View',
@@ -92,7 +102,7 @@ class _SocietyWorkspaceShellState extends State<SocietyWorkspaceShell> {
     ('equipment', 'Equipment', Icons.settings_input_component_outlined),
     ('staff', 'Staff', Icons.badge_outlined),
     ('maintenance', 'Maintenance', Icons.build_outlined),
-    ('complaints', 'Complaints', Icons.warning_amber_outlined),
+    ('complaints', 'Residents Issues', Icons.report_problem_outlined),
     ('notices', 'Notices', Icons.campaign_outlined),
     ('activity', 'Activity', Icons.receipt_long_outlined),
   ];
@@ -271,7 +281,7 @@ class _SocietyWorkspaceShellState extends State<SocietyWorkspaceShell> {
       case 'maintenance':
         return MaintenanceScreen(key: key, societyId: id, createOnOpen: _createOnOpen);
       case 'complaints':
-        return OperationsDashboardScreen(key: key, societyId: id);
+        return ResidentsIssuesScreen(key: key, societyId: id);
       case 'notices':
         return NoticesScreen(key: key, societyId: id, createOnOpen: _createOnOpen);
       case 'activity':
@@ -324,6 +334,7 @@ class _SocietyWorkspaceShellState extends State<SocietyWorkspaceShell> {
                 parentName: _parentName,
                 parentType: _parentType,
                 societyName: _society?['name']?.toString(),
+                societyCode: _society?['societyCode']?.toString(),
                 pageLabel: _tab == 'overview' ? null : nav.firstWhere((n) => n.$1 == _tab, orElse: () => _nav.first).$2,
                 contextLabel: _contextLabel(auth.activePortal),
                 userName: auth.user?['fullName']?.toString() ?? auth.user?['username']?.toString() ?? 'Signed-in user',
@@ -426,13 +437,14 @@ class _Header extends StatelessWidget {
   final String? parentName;
   final String? parentType;
   final String? societyName;
+  final String? societyCode;
   final String? pageLabel;
   final String contextLabel;
   final String userName;
   final String roleLabel;
   final VoidCallback onSearch;
   final bool compact;
-  const _Header({required this.compact, required this.onSearch, this.parentName, this.parentType, this.societyName, this.pageLabel, required this.contextLabel, required this.userName, required this.roleLabel});
+  const _Header({required this.compact, required this.onSearch, this.parentName, this.parentType, this.societyName, this.societyCode, this.pageLabel, required this.contextLabel, required this.userName, required this.roleLabel});
 
   @override
   Widget build(BuildContext context) {
@@ -457,7 +469,26 @@ class _Header extends StatelessWidget {
               ),
             ],
             const SizedBox(width: 10),
-            if (!narrow) SwBadge(contextLabel, tone: SwTone.selected),
+            // "Distributor View · View only" scales down rather than overflow.
+            if (!narrow)
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SwBadge(contextLabel, key: const ValueKey('society-context-badge'), tone: SwTone.selected),
+                ),
+              ),
+            // Joining code residents use, always one click from copying.
+            if (hasSocietyCode(societyCode)) ...[
+              const SizedBox(width: 10),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: SocietyCodeBadge(code: societyCode, compact: true),
+                ),
+              ),
+            ],
           ]),
         ),
         if (narrow || MediaQuery.sizeOf(context).width < 1100)

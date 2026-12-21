@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:saark_bms_frontend/features/auth/state/auth_provider.dart';
 import 'package:saark_bms_frontend/shared/ui/business_dashboard_kit.dart';
+import 'package:saark_bms_frontend/core/network/api_client.dart';
 
 class BuilderFormScreen extends StatefulWidget {
   final Map<String, dynamic>? existing;
@@ -13,6 +14,15 @@ class BuilderFormScreen extends StatefulWidget {
   final String? lockedParentBuilderName;
   final bool requireParentBuilder;
 
+  /// Own-scope add (Organisation/Builder workspaces): read-only placement text,
+  /// e.g. "Under Dupal Enterprises · Bajaj Industries network". When set, no
+  /// parent/distributor choice is shown; the backend takes scope from the JWT.
+  final String? scopeLine;
+  /// "X of 5 sub-organisations used", shown at the top when a limit applies.
+  final String? usageLine;
+  /// Why creating is not allowed (limit reached); disables Create.
+  final String? blockedReason;
+
   const BuilderFormScreen({
     super.key,
     this.existing,
@@ -23,6 +33,9 @@ class BuilderFormScreen extends StatefulWidget {
     this.lockedParentBuilderId,
     this.lockedParentBuilderName,
     this.requireParentBuilder = false,
+    this.scopeLine,
+    this.usageLine,
+    this.blockedReason,
   });
 
   @override
@@ -105,13 +118,22 @@ class _BuilderFormScreenState extends State<BuilderFormScreen> {
         }}');
         return true;
       }());
-      if (mounted) Navigator.of(context).pop(true);
+      // A create returns the new record so the caller can confirm it and
+      // offer to invite its administrator; an edit returns true.
+      if (mounted) {
+        Navigator.of(context).pop(
+          widget.existing == null && response is Map ? Map<String, dynamic>.from(response) : true,
+        );
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString();
+          _error = e is ApiException ? e.message : 'Could not save: $e';
           _submitting = false;
         });
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text(_error!)),
+        );
       }
     }
   }
@@ -151,20 +173,34 @@ class _BuilderFormScreenState extends State<BuilderFormScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_error != null) ...[
+                    if (widget.usageLine != null) ...[
+                      Text(widget.usageLine!,
+                          key: const ValueKey('form-usage-line'),
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F766E))),
+                      const SizedBox(height: 8),
+                    ],
+                    if (widget.scopeLine != null) ...[
                       Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(10),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                         decoration: BoxDecoration(
-                          color: BmsColors.errorBg,
+                          color: BmsColors.pageBg,
                           borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: BmsColors.border),
                         ),
-                        child: Text(_error!,
-                            style: const TextStyle(
-                                color: BmsColors.errorText, fontSize: 12.5)),
+                        child: Text(widget.scopeLine!,
+                            key: const ValueKey('form-scope-line'),
+                            style: const TextStyle(fontSize: 13, color: BmsColors.primaryText)),
                       ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (widget.blockedReason != null) ...[
+                      Text(widget.blockedReason!,
+                          key: const ValueKey('form-blocked-reason'),
+                          style: const TextStyle(fontSize: 12.5, color: BmsColors.errorText)),
+                      const SizedBox(height: 12),
                     ],
                     if (!isEdit &&
+                        widget.scopeLine == null &&
                         widget.lockedOrganisationId == null &&
                         widget.lockedParentBuilderId == null &&
                         widget.organisations.isNotEmpty) ...[
@@ -185,7 +221,7 @@ class _BuilderFormScreenState extends State<BuilderFormScreen> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (widget.lockedOrganisationId != null) ...[
+                    if (widget.lockedOrganisationId != null && widget.scopeLine == null) ...[
                       InputDecorator(
                         decoration: const InputDecoration(
                           labelText: 'Inherited Organisation',
@@ -197,6 +233,7 @@ class _BuilderFormScreenState extends State<BuilderFormScreen> {
                       const SizedBox(height: 12),
                     ],
                     if (!isEdit &&
+                        widget.scopeLine == null &&
                         widget.lockedParentBuilderId == null &&
                         widget.leadBuilders.isNotEmpty) ...[
                       DropdownButtonFormField<String?>(
@@ -215,7 +252,7 @@ class _BuilderFormScreenState extends State<BuilderFormScreen> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (widget.lockedParentBuilderId != null) ...[
+                    if (widget.lockedParentBuilderId != null && widget.scopeLine == null) ...[
                       InputDecorator(
                         decoration: const InputDecoration(
                           labelText: 'Parent Builder',
@@ -254,6 +291,31 @@ class _BuilderFormScreenState extends State<BuilderFormScreen> {
                       decoration: const InputDecoration(labelText: 'Contact'),
                     ),
                     const SizedBox(height: 18),
+                    // Errors sit next to the Save button so they are always
+                    // seen after pressing it.
+                    if (_error != null) ...[
+                      Container(
+                        key: const ValueKey('form-error'),
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: BmsColors.errorBg,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.error_outline, size: 16, color: BmsColors.errorText),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(_error!,
+                                  style: const TextStyle(
+                                      color: BmsColors.errorText, fontSize: 12.5)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
@@ -265,7 +327,8 @@ class _BuilderFormScreenState extends State<BuilderFormScreen> {
                         ),
                         const SizedBox(width: 10),
                         FilledButton(
-                          onPressed: _submitting ? null : _submit,
+                          key: const ValueKey('form-submit'),
+                          onPressed: _submitting || widget.blockedReason != null ? null : _submit,
                           style: FilledButton.styleFrom(
                               backgroundColor: BmsColors.activeTeal),
                           child: _submitting
