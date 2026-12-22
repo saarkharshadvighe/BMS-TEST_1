@@ -19,13 +19,28 @@ export function selectNextDueDevice(
         !d.rangePollIntent?.active &&
         d.nextPollAtMs <= nowMs,
     )
-    .sort((a, b) => a.deviceId.localeCompare(b.deviceId));
+    .sort(
+      (a, b) =>
+        a.slaveAddress - b.slaveAddress ||
+        a.deviceId.localeCompare(b.deviceId),
+    );
 
   if (eligible.length === 0) return null;
   if (!lastPolledDeviceId || eligible.length === 1) return eligible[0];
 
+  const lastDev = devices.find((d) => d.deviceId === lastPolledDeviceId);
+  if (!lastDev) {
+    const afterById = eligible.findIndex(
+      (d) => d.deviceId.localeCompare(lastPolledDeviceId) > 0,
+    );
+    return afterById >= 0 ? eligible[afterById] : eligible[0];
+  }
+
   const afterIdx = eligible.findIndex(
-    (d) => d.deviceId.localeCompare(lastPolledDeviceId) > 0,
+    (d) =>
+      d.slaveAddress > lastDev.slaveAddress ||
+      (d.slaveAddress === lastDev.slaveAddress &&
+        d.deviceId.localeCompare(lastDev.deviceId) > 0),
   );
   return afterIdx >= 0 ? eligible[afterIdx] : eligible[0];
 }

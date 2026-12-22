@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { DevicesService } from './devices.service';
+import { TankHistoryService } from './tank-history.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -22,7 +23,10 @@ import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorat
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('devices')
 export class DevicesController {
-  constructor(private readonly service: DevicesService) {}
+  constructor(
+    private readonly service: DevicesService,
+    private readonly tankHistory: TankHistoryService,
+  ) {}
 
   @ApiQuery({ name: 'towerId', required: false, description: 'Filter by Tower UUID' })
   @ApiQuery({ name: 'search', required: false, description: 'Search by name, MAC, or slave address' })
@@ -43,6 +47,64 @@ export class DevicesController {
   @Get(':id/tanks')
   getTanks(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.service.getTanksDashboard(user, id);
+  }
+
+  @Get(':id/tanks/:slotNumber/history')
+  async getTankHistory(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Param('slotNumber') slotNumber: string,
+    @Query('range') range?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('maxPoints') maxPoints?: string,
+  ) {
+    await this.service.findOne(user, id);
+    return this.tankHistory.getTankHistory(id, Number(slotNumber), {
+      range,
+      from,
+      to,
+      maxPoints: maxPoints ? Number(maxPoints) : undefined,
+    });
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
+  )
+  @Get(':id/tanks/:slotNumber/anomalies')
+  async getTankAnomalies(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Param('slotNumber') slotNumber: string,
+    @Query('limit') limit?: string,
+  ) {
+    await this.service.findOne(user, id);
+    return this.tankHistory.getSensorAnomalies(
+      id,
+      Number(slotNumber),
+      limit ? Number(limit) : 50,
+    );
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
+  )
+  @Patch(':id/tanks/:slotNumber/name')
+  renameTank(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Param('slotNumber') slotNumber: string,
+    @Body('tankName') tankName: string,
+  ) {
+    return this.service.renameTank(user, id, Number(slotNumber), tankName);
   }
 
   @Get(':id/registers')

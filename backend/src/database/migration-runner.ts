@@ -8,6 +8,9 @@ export const SUPPORTED_MIGRATION_NAMES = new Set([
   'AddWriteCommandsTable1700000000003',
   'AddPerSlaveTimingColumns1700000000004',
   'AddDeviceRecoveryFreshnessConfig1700000000005',
+  'AddRemainingDeviceTimingColumns1700000000006',
+  'AddTankHistoryAndValidationTables1700000000007',
+  'AddLearningProfilesAndMinuteBucket1700000000008',
 ]);
 
 const REQUIRED_SCHEMA_TABLES: Record<string, string[]> = {

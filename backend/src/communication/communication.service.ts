@@ -20,6 +20,7 @@ import {
   resolveEffectiveDeviceTiming,
 } from './device-timing.helper';
 import { BrokerSettings } from './entities/broker-settings.entity';
+import { formatIstDateTime12h } from '../common/utils/ist-time';
 import { Device } from '../devices/entities/device.entity';
 import {
   buildModbusRtuReadBytes,
@@ -335,8 +336,20 @@ export class CommunicationService
   private readonly rangePollByDevice = new Map<string, RangePollState>();
   // Bounded echo suppression (max 500 entries, 30s TTL)
   private readonly recentSentReqKeys = new Map<string, number>();
-  // Bounded diagnostic log buffer (max 150 entries)
+  // Bounded diagnostic log buffer (max 300 entries)
   private readonly modbusLogs: ModbusPacketLog[] = [];
+  private readonly unsolicitedResponses: Array<{
+    id: number;
+    ts: string;
+    topicDeviceId: string;
+    topic: string;
+    slaveId: number;
+    fc: number;
+    byteCount: number;
+    registersCount: number;
+    hex: string;
+    reason: string;
+  }> = [];
   private logSeq = 0;
 
   // Centralized rate limiter & controlled reconnect policy
@@ -364,6 +377,9 @@ export class CommunicationService
   private readonly initialJitterMaxMs = Number(process.env.POLL_JITTER_MAX_MS ?? 5000);
   private readonly postTimeoutGuardMs = Number(
     process.env.POST_TIMEOUT_GUARD_MS ?? (this.isTestEnv ? 500 : 1500),
+  );
+  private loraTurnaroundMs = Number(
+    process.env.LORA_TURNAROUND_MS ?? (this.isTestEnv ? 0 : 250),
   );
   private readonly lateResponseWindowMs = Number(
     process.env.LATE_RESPONSE_WINDOW_MS ?? (this.isTestEnv ? 5000 : 8000),
@@ -991,6 +1007,9 @@ export class CommunicationService
     this.globalInFlight = Math.max(0, this.globalInFlight - 1);
 
     if (finalState === 'timed_out') {
+      this.stateStore.recordDeviceCommunicationFailure(tx.deviceId);
+    }
+    if (finalState === 'timed_out') {
       const nowWall = Date.now();
       const nowMono = performance.now();
       this.metrics.busRecoveryEvents += 1;
@@ -1028,6 +1047,11 @@ export class CommunicationService
           expiresMonoMs: nowMono + quarantineMs,
         });
       }
+    } else if (this.loraTurnaroundMs > 0) {
+      const nowWall = Date.now();
+      const nowMono = performance.now();
+      bus.guardUntilMs = Math.max(bus.guardUntilMs, nowWall + this.loraTurnaroundMs);
+      bus.guardUntilMonoMs = Math.max(bus.guardUntilMonoMs, nowMono + this.loraTurnaroundMs);
     }
 
     if (
@@ -1504,7 +1528,284 @@ export class CommunicationService
 
   clearModbusLogs() {
     this.modbusLogs.length = 0;
+    this.unsolicitedResponses.length = 0;
     return { cleared: true };
+  }
+
+  getQueueDiagnostics() {
+    const nowWall = Date.now();
+    const nowMono = performance.now();
+    const buses = Array.from(this.busByDevice.values()).map((bus) => {
+      const guardRemainingMs = Math.max(0, Math.ceil(bus.guardUntilMonoMs - nowMono));
+      const inFlight = bus.inFlight
+        ? {
+            deviceId: bus.inFlight.deviceId,
+            slaveId: bus.inFlight.slaveId,
+            fc: bus.inFlight.fc,
+            startAddr: bus.inFlight.startAddr,
+            qtyOrVal: bus.inFlight.qtyOrVal,
+            elapsedMs: Math.max(0, Math.round(nowMono - bus.inFlight.sentMonoMs)),
+          }
+        : null;
+      return {
+        physicalBusKey: bus.physicalBusKey,
+        topicDeviceId: bus.topicDeviceId,
+        lastPolledDeviceId: bus.lastPolledDeviceId,
+        inFlight,
+        guardRemainingMs,
+        writeQueueDepth: bus.writeQueue.length,
+        readQueueDepth: bus.readQueue.length,
+        consecutiveTimeouts: bus.consecutiveTimeouts,
+        lastSeenMs: bus.lastSeenMs > 0 ? bus.lastSeenMs : null,
+      };
+    });
+
+    const allDevices = Array.from(this.deviceStates.values());
+    const activeAuto = allDevices
+      .filter((d) => d.isEnabled && d.autoPolling && !d.rangePollIntent?.active)
+      .sort((a, b) => {
+        const aDue = a.nextPollAtMs <= nowWall;
+        const bDue = b.nextPollAtMs <= nowWall;
+        if (aDue !== bDue) return aDue ? -1 : 1;
+        if (aDue && bDue) {
+          const bus = this.busByDevice.get(a.physicalBusKey);
+          const lastDev = bus?.lastPolledDeviceId
+            ? this.deviceStates.get(bus.lastPolledDeviceId)
+            : undefined;
+          if (lastDev && a.physicalBusKey === b.physicalBusKey) {
+            const aAfter =
+              a.slaveAddress > lastDev.slaveAddress ||
+              (a.slaveAddress === lastDev.slaveAddress &&
+                a.deviceId.localeCompare(lastDev.deviceId) > 0);
+            const bAfter =
+              b.slaveAddress > lastDev.slaveAddress ||
+              (b.slaveAddress === lastDev.slaveAddress &&
+                b.deviceId.localeCompare(lastDev.deviceId) > 0);
+            if (aAfter !== bAfter) return aAfter ? -1 : 1;
+          }
+          return (
+            a.slaveAddress - b.slaveAddress ||
+            a.deviceId.localeCompare(b.deviceId)
+          );
+        }
+        return (
+          a.nextPollAtMs - b.nextPollAtMs ||
+          a.slaveAddress - b.slaveAddress ||
+          a.deviceId.localeCompare(b.deviceId)
+        );
+      });
+
+    const queueOrderMap = new Map<string, number>();
+    activeAuto.forEach((d, idx) => queueOrderMap.set(d.deviceId, idx + 1));
+
+    const devices = allDevices
+      .map((d) => {
+        const bus = this.busByDevice.get(d.physicalBusKey);
+        const isInFlight = bus?.inFlight?.deviceId === d.deviceId;
+        const nextPollInMs = d.isEnabled && d.autoPolling
+          ? Math.max(0, Math.round(d.nextPollAtMs - nowWall))
+          : null;
+
+        const storeSnap = this.stateStore.getDeviceSnapshot(d.deviceId);
+        let offlineReason: string | null = null;
+        if (!d.isEnabled) {
+          offlineReason = 'Device is disabled';
+        } else if (!d.autoPolling) {
+          offlineReason = 'Polling paused by user (autoPolling OFF)';
+        } else if (d.availability === 'offline') {
+          offlineReason = d.lastErrorCode
+            ? `${d.lastErrorCode} (${d.consecutiveTimeouts} consecutive timeouts; backoff ${Math.round((d.currentRecoveryIntervalMs ?? d.effectiveIntervalMs) / 1000)}s)`
+            : `No response after ${d.consecutiveTimeouts} consecutive timeouts`;
+        } else if (d.availability === 'degraded' || d.availability === 'recovering') {
+          offlineReason = d.lastErrorCode
+            ? `${d.lastErrorCode} (${d.consecutiveTimeouts} timeout(s))`
+            : `Intermittent / slow responses (${d.consecutiveTimeouts} timeout(s))`;
+        } else if (d.availability === 'initializing' && !d.lastSuccessAtMs) {
+          offlineReason = 'Awaiting first valid response from slave';
+        }
+
+        return {
+          deviceId: d.deviceId,
+          name: `Slave ${d.slaveAddress}`,
+          slaveAddress: d.slaveAddress,
+          topicDeviceId: d.topicDeviceId,
+          physicalBusKey: d.physicalBusKey,
+          isEnabled: d.isEnabled,
+          autoPolling: d.autoPolling,
+          availability: d.availability,
+          connectionStatus: storeSnap?.connectionStatus ?? d.availability,
+          isInFlight,
+          queuePosition: queueOrderMap.get(d.deviceId) ?? null,
+          nextPollInMs,
+          fetchingIntervalMs: d.fetchingIntervalMs,
+          effectiveIntervalMs: d.effectiveIntervalMs,
+          pollingIntervalMs: d.effectiveTiming?.pollingIntervalMs ?? d.effectiveIntervalMs,
+          pollResponseTimeoutMs: d.effectiveTiming?.pollResponseTimeoutMs ?? this.pollTimeoutMs,
+          lateResponseGraceMs: d.effectiveTiming?.lateResponseGraceMs ?? this.lateResponseGraceMs,
+          lastAttemptAtMs: d.lastAttemptAtMs ?? null,
+          lastSuccessAtMs: d.lastSuccessAtMs ?? null,
+          lastRttMs: d.lastLatencyMs ?? null,
+          averageRttMs: d.averageRttMs ?? null,
+          p95RttMs: d.p95RttMs ?? null,
+          consecutiveTimeouts: d.consecutiveTimeouts,
+          lastError: d.lastErrorCode ?? null,
+          offlineReason,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isInFlight !== b.isInFlight) return a.isInFlight ? -1 : 1;
+        if (a.queuePosition !== null && b.queuePosition !== null) {
+          return a.queuePosition - b.queuePosition;
+        }
+        if (a.queuePosition !== null) return -1;
+        if (b.queuePosition !== null) return 1;
+        return a.slaveAddress - b.slaveAddress;
+      });
+
+    return {
+      mqttConnected: this.mqttConnected,
+      loraTurnaroundMs: this.loraTurnaroundMs,
+      postTimeoutGuardMs: this.postTimeoutGuardMs,
+      lateResponseGraceMs: this.lateResponseGraceMs,
+      buses,
+      devices,
+      recentLogs: [...(this.modbusLogs ?? [])].reverse().slice(0, 25),
+      unsolicitedResponses: [...(this.unsolicitedResponses ?? [])].reverse(),
+    };
+  }
+
+  async getLearningDashboardSummary() {
+    const nowMs = Date.now();
+    const nowMono = performance.now();
+    const snaps = this.stateStore.sensorValidator.getAllLearningSnapshots(nowMs, nowMono);
+    const dbDevs = await this.deviceRepo.find({
+      where: { deletedAt: IsNull() },
+      relations: ['tower'],
+    });
+    const devMap = new Map(dbDevs.map((d) => [d.id, d]));
+
+    const sensors = snaps.map((s) => {
+      const dev = devMap.get(s.identity.deviceId);
+      const slotCfg = Array.isArray(dev?.sensorSlots)
+        ? dev!.sensorSlots.find((sl: any) => Number(sl.slotNumber) === s.identity.sensorSlot)
+        : null;
+      return {
+        deviceId: s.identity.deviceId,
+        gatewayId: s.identity.gatewayId,
+        tankId: s.identity.tankId,
+        towerName: (dev as any)?.tower?.name ?? dev?.name ?? '',
+        slaveAddress: dev?.slaveAddress ?? '',
+        tankName: slotCfg?.tankName ?? `Tank ${s.identity.sensorSlot}`,
+        sensorSlot: s.identity.sensorSlot,
+        connectivity: s.connectivity,
+        quality: s.quality,
+        learningState: s.learningState,
+        relearningRequired: s.relearningRequired,
+        learningStartedAtIst: s.learningStartedAtMs ? formatIstDateTime12h(s.learningStartedAtMs) : null,
+        learningCompletedAtIst: s.learningCompletedAtMs ? formatIstDateTime12h(s.learningCompletedAtMs) : null,
+        elapsedLearningMs: s.elapsedLearningMs,
+        remainingLearningMs: s.remainingLearningMs,
+        progressPct: s.progressPct,
+        totalObservations: s.totalObservations,
+        qualifiedObservations: s.qualifiedObservations,
+        rejectedObservations: s.rejectedObservations,
+        communicationFailures: s.communicationFailures,
+        offlineDurationMs: s.offlineDurationMs,
+        lastValidAtIst: s.lastValidAtMs ? formatIstDateTime12h(s.lastValidAtMs) : null,
+        lastRawValue1: s.lastRawValue1,
+        lastRawPct: s.lastRawPct,
+        lastKnownGoodPct: s.lastKnownGood?.waterLevelPct ?? null,
+        lastRejectionReason: s.lastRejectionReason,
+        insufficientReason: s.insufficientReason,
+        confidence: s.learnedProfile?.confidence ?? 0,
+      };
+    });
+
+    return {
+      generatedAtIst: formatIstDateTime12h(nowMs),
+      totalSensors: sensors.length,
+      learnedCount: sensors.filter((x) => x.learningState === 'LEARNED').length,
+      initialLearningCount: sensors.filter((x) => x.learningState === 'INITIAL_LEARNING').length,
+      recoveryLearningCount: sensors.filter((x) => x.learningState === 'RECOVERY_LEARNING').length,
+      insufficientCount: sensors.filter((x) => x.learningState === 'LEARNING_INSUFFICIENT_DATA').length,
+      offlineCount: sensors.filter((x) => x.connectivity === 'OFFLINE' || x.quality === 'OFFLINE').length,
+      sensors,
+    };
+  }
+
+  triggerSensorRelearn(deviceId: string, sensorSlot: number) {
+    const st = this.stateStore.getDeviceSnapshot(deviceId);
+    const rt = this.deviceStates.get(deviceId);
+    if (!st && !rt) {
+      throw new BadRequestException('Device not tracked in active engine');
+    }
+    const snaps = this.stateStore.sensorValidator.getAllLearningSnapshots();
+    const match = snaps.find(
+      (s) => s.identity.deviceId === deviceId && s.identity.sensorSlot === sensorSlot,
+    );
+    if (!match) {
+      throw new BadRequestException('Configured sensor slot not found');
+    }
+    return this.stateStore.sensorValidator.triggerManualRelearn(match.identity);
+  }
+
+  async updatePollingSelection(dto: {
+    mode: 'set_devices' | 'only_selected' | 'resume_all' | 'pause_all';
+    deviceIds?: string[];
+    autoPolling?: boolean;
+  }) {
+    const all = await this.deviceRepo.find({ where: { deletedAt: IsNull() } });
+    const idSet = new Set((dto.deviceIds ?? []).map((x) => String(x)));
+    const updated: Device[] = [];
+
+    for (const dev of all) {
+      let nextAuto = dev.autoPolling;
+      if (dto.mode === 'resume_all') {
+        nextAuto = true;
+      } else if (dto.mode === 'pause_all') {
+        nextAuto = false;
+      } else if (dto.mode === 'only_selected') {
+        nextAuto = idSet.has(dev.id);
+      } else if (dto.mode === 'set_devices' && idSet.has(dev.id)) {
+        nextAuto = Boolean(dto.autoPolling);
+      }
+      if (nextAuto !== dev.autoPolling) {
+        dev.autoPolling = nextAuto;
+        updated.push(dev);
+      }
+    }
+
+    if (updated.length > 0) {
+      await this.deviceRepo.save(updated);
+      const nowMs = Date.now();
+      const touchedBuses = new Set<DeviceBusState>();
+      for (const dev of updated) {
+        this.onDeviceUpserted(dev);
+        if (dev.autoPolling) {
+          const rt = this.deviceStates.get(dev.id);
+          if (rt) {
+            rt.nextPollAtMs = nowMs;
+            rt.currentRecoveryIntervalMs = null;
+            const bus = this.busByDevice.get(rt.physicalBusKey);
+            if (bus) touchedBuses.add(bus);
+          }
+        }
+      }
+      for (const bus of touchedBuses) {
+        this.scheduleBusWakeup(bus, 0);
+      }
+    }
+
+    return this.getQueueDiagnostics();
+  }
+
+  updateLoraGuard(loraTurnaroundMs: number) {
+    const parsed = Number(loraTurnaroundMs);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > 5000) {
+      throw new BadRequestException('loraTurnaroundMs must be between 0 and 5000 ms');
+    }
+    this.loraTurnaroundMs = Math.round(parsed);
+    return { ok: true, loraTurnaroundMs: this.loraTurnaroundMs };
   }
 
   private recordEcho(topic: string, frame: Buffer) {
@@ -1650,8 +1951,8 @@ export class CommunicationService
       this.mqttConnected = false;
     });
 
-    this.client.on('message', (topic, buf) => {
-      this.handleIncomingMqtt(topic, buf);
+    this.client.on('message', (topic, buf, packet) => {
+      this.handleIncomingMqtt(topic, buf, packet);
     });
 
     return this.getStatusSummary();
@@ -1725,7 +2026,17 @@ export class CommunicationService
     this.writeCommands.recoverInterruptedOnRestart();
   }
 
-  private handleIncomingMqtt(topic: string, buf: Buffer) {
+  /**
+   * Handles incoming MQTT frames.
+   * Note: Standard Modbus RTU FC03 responses contain no wire transaction ID or
+   * starting register address; correlation relies on strict single-in-flight
+   * bus ownership, monotonic deadlines, and bounded expired-transaction grace ledgers.
+   */
+  private handleIncomingMqtt(
+    topic: string,
+    buf: Buffer,
+    packet?: { retain?: boolean; dup?: boolean; qos?: number },
+  ) {
     const parts = topic.split('/');
     const modbusIdx = parts.indexOf('MODBUS');
     if (modbusIdx < 1) return;
@@ -1764,6 +2075,21 @@ export class CommunicationService
 
     if (kind !== 'RES') return;
     this.metrics.resIn += 1;
+
+    // Quarantine MQTT retained responses: retained frames are stale broker state,
+    // never live RS485 responses to an active transaction.
+    if (packet?.retain) {
+      this.metrics.invalidRes += 1;
+      this.metrics.unmatchedRes += 1;
+      this.pushModbusLog({
+        direction: 'IN',
+        kind: 'ERR',
+        topic,
+        hex: this.formatHex(buf),
+        decodedSummary: 'Quarantined MQTT RETAINED response on MODBUS/RES (ignored)',
+      });
+      return;
+    }
 
     const busKey = this.busKeyByTopicId.get(topicDeviceId) ?? resolveCanonicalBusKey(topicDeviceId);
     const bus = this.busByDevice.get(busKey);
@@ -1864,6 +2190,110 @@ export class CommunicationService
     }
   }
 
+  private recordUnsolicitedResponse(entry: {
+    topicDeviceId: string;
+    topic: string;
+    slaveId: number;
+    fc: number;
+    byteCount: number;
+    registersCount: number;
+    hex: string;
+    reason: string;
+  }) {
+    if (this.unsolicitedResponses.length >= 50) {
+      this.unsolicitedResponses.shift();
+    }
+    this.unsolicitedResponses.push({
+      id: ++this.logSeq,
+      ts: new Date().toISOString(),
+      ...entry,
+    });
+  }
+
+  private tryRecoverLateResponseFromLedger(
+    topic: string,
+    buf: Buffer,
+    topicDeviceId: string,
+    topicSlave: number,
+    bus: DeviceBusState | undefined,
+    decoded: DecodedModbusResponse,
+    nowMono: number,
+  ): 'recovered' | 'ambiguous' | 'none' {
+    if (!bus) return 'none';
+    const ledger = this.expiredTxLedgerByBus.get(bus.physicalBusKey) ?? [];
+    const matchingEntries = ledger.filter(
+      (e) =>
+        nowMono <= e.expiresMonoMs &&
+        (topicSlave === 0 || topicSlave === e.slaveId) &&
+        decoded.slaveId === e.slaveId &&
+        decoded.functionCode === e.fc &&
+        (e.fc !== 3 || decoded.registers?.length === e.qtyOrVal),
+    );
+    if (matchingEntries.length === 0) return 'none';
+
+    const distinctStarts = new Set(matchingEntries.map((e) => e.startAddr));
+    if (distinctStarts.size > 1) {
+      this.metrics.ambiguousLateResponses += 1;
+      this.metrics.lateRes += 1;
+      this.pushModbusLog({
+        direction: 'IN',
+        kind: 'RES',
+        topic,
+        hex: this.formatHex(buf),
+        decodedSummary: `AMBIGUOUS_LATE_RESPONSE: Slave ${decoded.slaveId} FC0${decoded.functionCode} (${distinctStarts.size} candidate ranges, ignored safely)`,
+      });
+      return 'ambiguous';
+    }
+
+    if (decoded.functionCode !== 3 || !decoded.registers) {
+      return 'none';
+    }
+
+    const entry = matchingEntries[matchingEntries.length - 1];
+    const rt = this.deviceStates.get(entry.deviceId);
+    if (!rt || !rt.isEnabled || rt.configGeneration !== entry.configGeneration) {
+      return 'none';
+    }
+
+    // Consume matching entries for this opId so duplicate MQTT deliveries cannot replay
+    const idx = ledger.indexOf(entry);
+    if (idx >= 0) ledger.splice(idx, 1);
+
+    const nowDoneMs = Date.now();
+    rt.totalValidResponses += 1;
+    rt.totalLateResponses += 1;
+    rt.consecutiveSuccesses += 1;
+    rt.consecutiveTimeouts = 0;
+    rt.consecutiveFailures = 0;
+    rt.backoffMultiplier = 1;
+    rt.currentRecoveryIntervalMs = null;
+    rt.nextRecoveryAtMs = null;
+    rt.lastErrorCode = null;
+    rt.lastResponseAtMs = nowDoneMs;
+    rt.lastSuccessAtMs = nowDoneMs;
+    rt.availability = 'slow';
+    this.metrics.lateRes += 1;
+    this.metrics.pollsOk += 1;
+
+    this.stateStore.applyReadResponse({
+      deviceId: entry.deviceId,
+      startAddr: entry.startAddr,
+      values: decoded.registers,
+      configGeneration: entry.configGeneration,
+      observationSeq: this.stateStore.nextObservationSeq(),
+    });
+
+    this.pushModbusLog({
+      direction: 'IN',
+      kind: 'RES',
+      topic,
+      topicDeviceId,
+      hex: this.formatHex(buf),
+      decodedSummary: `LATE-RECOVERED RES: Slave ${decoded.slaveId} FC03 @${entry.startAddr} (${decoded.registers.length} regs, CRC OK${bus.inFlight ? `, preserved active Slave ${bus.inFlight.slaveId}` : ''})`,
+    });
+    return 'recovered';
+  }
+
   private processValidatedResponseFrame(
     topic: string,
     buf: Buffer,
@@ -1881,38 +2311,16 @@ export class CommunicationService
     }
 
     if (!bus || !bus.inFlight) {
-      const ledger = (bus ? this.expiredTxLedgerByBus.get(bus.physicalBusKey) : undefined) ?? [];
-      const matchingEntries = ledger.filter(
-        (e) =>
-          nowMono <= e.expiresMonoMs &&
-          (topicSlave === 0 || topicSlave === e.slaveId) &&
-          decoded.slaveId === e.slaveId &&
-          decoded.functionCode === e.fc &&
-          (e.fc !== 3 || decoded.registers?.length === e.qtyOrVal),
+      const recovery = this.tryRecoverLateResponseFromLedger(
+        topic,
+        buf,
+        topicDeviceId,
+        topicSlave,
+        bus,
+        decoded,
+        nowMono,
       );
-      const distinctStarts = new Set(matchingEntries.map((e) => e.startAddr));
-      if (matchingEntries.length > 0 && distinctStarts.size > 1) {
-        this.metrics.ambiguousLateResponses += 1;
-        this.metrics.lateRes += 1;
-        this.pushModbusLog({
-          direction: 'IN',
-          kind: 'RES',
-          topic,
-          hex: this.formatHex(buf),
-          decodedSummary: `AMBIGUOUS_LATE_RESPONSE: Slave ${decoded.slaveId} FC0${decoded.functionCode} (${distinctStarts.size} candidate ranges, ignored safely)`,
-        });
-        return;
-      }
-      if (matchingEntries.length === 1 && decoded.functionCode === 3 && decoded.registers) {
-        this.metrics.ambiguousLateResponses += 1;
-        this.metrics.lateRes += 1;
-        this.pushModbusLog({
-          direction: 'IN',
-          kind: 'RES',
-          topic,
-          hex: this.formatHex(buf),
-          decodedSummary: `Late RES after hard timeout (quarantined/ignored safely): Slave ${decoded.slaveId} FC0${decoded.functionCode}`,
-        });
+      if (recovery === 'recovered' || recovery === 'ambiguous') {
         return;
       }
 
@@ -1928,6 +2336,16 @@ export class CommunicationService
         this.metrics.lateRes += 1;
       } else {
         this.metrics.unmatchedRes += 1;
+        this.recordUnsolicitedResponse({
+          topicDeviceId,
+          topic,
+          slaveId: decoded.slaveId,
+          fc: decoded.functionCode,
+          byteCount: decoded.registers ? decoded.registers.length * 2 : 0,
+          registersCount: decoded.registers?.length ?? 0,
+          hex: this.formatHex(buf),
+          reason: 'No active/recent REQ (polling paused or external traffic)',
+        });
       }
       this.pushModbusLog({
         direction: 'IN',
@@ -1936,7 +2354,7 @@ export class CommunicationService
         hex: this.formatHex(buf),
         decodedSummary: isLateMatch
           ? `Late RES after timeout: Slave ${decoded.slaveId} FC0${decoded.functionCode} (topicSlave=${topicSlave}, ignored safely)`
-          : `Unmatched RES: Slave ${decoded.slaveId} FC0${decoded.functionCode} (topicSlave=${topicSlave})`,
+          : `Unsolicited RES (no REQ): Slave ${decoded.slaveId} FC0${decoded.functionCode} (topicSlave=${topicSlave})`,
       });
       return;
     }
@@ -1964,12 +2382,37 @@ export class CommunicationService
         expectedWriteValue: tx.expectedWriteValue,
       })
     ) {
+      if (topicDeviceId === tx.topicDeviceId) {
+        const recovery = this.tryRecoverLateResponseFromLedger(
+          topic,
+          buf,
+          topicDeviceId,
+          topicSlave,
+          bus,
+          decoded,
+          nowMono,
+        );
+        if (recovery === 'recovered' || recovery === 'ambiguous') {
+          return;
+        }
+      }
+
       if (decoded.slaveId !== tx.slaveId) {
         this.metrics.unexpectedSlaveFrames += 1;
       } else if (decoded.functionCode !== tx.fc) {
         this.metrics.unexpectedFunctionFrames += 1;
       }
       this.metrics.unmatchedRes += 1;
+      this.recordUnsolicitedResponse({
+        topicDeviceId,
+        topic,
+        slaveId: decoded.slaveId,
+        fc: decoded.functionCode,
+        byteCount: decoded.registers ? decoded.registers.length * 2 : 0,
+        registersCount: decoded.registers?.length ?? 0,
+        hex: this.formatHex(buf),
+        reason: `No matching recent REQ (active Slave ${tx.slaveId} FC0${tx.fc} preserved)`,
+      });
       this.pushModbusLog({
         direction: 'IN',
         kind: 'RES',
@@ -2263,6 +2706,25 @@ export class CommunicationService
     }
     const due = selectNextDueDevice(busDevices, nowMs, bus.lastPolledDeviceId);
     if (!due) {
+      this.scheduleBusWakeup(bus);
+      return;
+    }
+
+    // Avoid reissuing an indistinguishable same-slave FC03 request while an older
+    // expired request for that slave still has an active grace window in the ledger.
+    const nowMono = performance.now();
+    const outstandingSameSlave = (this.expiredTxLedgerByBus.get(bus.physicalBusKey) ?? []).find(
+      (e) =>
+        nowMono <= e.expiresMonoMs &&
+        e.slaveId === due.slaveAddress &&
+        e.fc === 3 &&
+        e.qtyOrVal === due.registerCount,
+    );
+    if (outstandingSameSlave) {
+      due.nextPollAtMs = Math.max(
+        due.nextPollAtMs,
+        Date.now() + Math.ceil(outstandingSameSlave.expiresMonoMs - nowMono) + 50,
+      );
       this.scheduleBusWakeup(bus);
       return;
     }

@@ -31,6 +31,7 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
   bool _saving = false;
   bool _hardwareOnline = false;
 
+  late final TextEditingController _tankNameCtrl;
   late final TextEditingController _tankHeightCtrl;
   late final TextEditingController _lowerLevelCtrl;
   late final TextEditingController _upperLevelCtrl;
@@ -52,6 +53,8 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
         : <String, dynamic>{};
     _liveSettings = initial;
 
+    _tankNameCtrl = TextEditingController(
+        text: (widget.tank['tankName'] ?? 'Tank $_slotNumber').toString());
     _tankHeightCtrl = TextEditingController(
         text: initial['tankHeightCm'] != null ? '${initial['tankHeightCm']}' : '');
     _lowerLevelCtrl = TextEditingController(
@@ -312,6 +315,30 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
     }
   }
 
+  Future<void> _saveTankName() async {
+    final name = _tankNameCtrl.text.trim();
+    if (name.isEmpty) return;
+    setState(() => _saving = true);
+    try {
+      final api = context.read<AuthProvider>().api;
+      await api.patch(
+        '/devices/${widget.deviceId}/tanks/$_slotNumber/name',
+        {'tankName': name},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Tank display name updated to "$name"')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Rename failed: $e'), backgroundColor: Colors.red),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _resetDefaults() async {
     final defaults = _defaultSettings();
     await _saveField(defaults, 'Default settings');
@@ -479,6 +506,9 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
               builder: (ctx, constraints) {
                 final twoCols = constraints.maxWidth > 760;
                 final cards = <Widget>[
+                  _buildNameCard(
+                    currentName: (widget.tank['tankName'] ?? 'Tank $_slotNumber').toString(),
+                  ),
                   _buildNumberCard(
                     title: 'Tank Height',
                     reg: 'SET_TANK_HEIGHT_$_slotNumber (Holding_Reg[$baseReg])',
@@ -698,6 +728,72 @@ class _TankSensorSettingsScreenState extends State<TankSensorSettingsScreen> {
                 ),
                 const SizedBox(width: 10),
                 _saveButton(onSave),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNameCard({required String currentName}) {
+    return Card(
+      elevation: 1,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Tank Display Name',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      SizedBox(height: 2),
+                      Text('Metadata (No Modbus Write)',
+                          style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    ],
+                  ),
+                ),
+                _liveBadge('Current: $currentName'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            const Text('Edit Tank Name',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _tankNameCtrl,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _saving
+                      ? null
+                      : () => setState(() => _tankNameCtrl.text = currentName),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: _saving ? null : _saveTankName,
+                  child: const Text('Save'),
+                ),
               ],
             ),
           ],

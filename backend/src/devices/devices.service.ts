@@ -776,8 +776,15 @@ export class DevicesService {
             ? Math.round((validCapacity * hwPct) / 100)
             : null;
 
+        const sv = snap?.sensorValidation?.[slot.slotNumber];
+        const effectiveDataQuality = sv?.quality ?? dataQuality;
+        const acceptedAtIso = sv?.acceptedAtMs
+          ? new Date(sv.acceptedAtMs).toISOString()
+          : (snap?.lastSuccessAtMs ? new Date(snap.lastSuccessAtMs).toISOString() : null);
+
         return {
           slotNumber: slot.slotNumber,
+          tankId: (slot as any).tankId ?? `${dev.id}::slot${slot.slotNumber}`,
           tankName: slot.tankName,
           sensorType: slot.sensorType,
           capacityLiters: slot.capacityLiters,
@@ -804,7 +811,12 @@ export class DevicesService {
               : 'Stale',
           isOnline: isDeviceOnline && isRawPctValid,
           isStale: !isDeviceOnline,
-          dataQuality,
+          dataQuality: effectiveDataQuality,
+          sensorQuality: effectiveDataQuality,
+          rejectionReason: sv?.rejectionReason ?? null,
+          anomalyType: sv?.anomalyType ?? null,
+          latestRawValue1: sv?.latestRawValue1 ?? regs[liveBase + 0] ?? null,
+          latestRawPct: sv?.latestRawPct ?? rawPct ?? null,
           faultState,
           sensorConnectState,
           motorStatus: 'UNKNOWN',
@@ -816,9 +828,8 @@ export class DevicesService {
           relayModeRegAddress: setBase + 4,
           relayCmdRegAddress: liveBase + 6,
           relayStatusRegAddress: liveBase + 7,
-          updatedAt: snap?.lastSuccessAtMs
-            ? new Date(snap.lastSuccessAtMs).toISOString()
-            : null,
+          updatedAt: acceptedAtIso,
+          lastAcceptedAt: acceptedAtIso,
         };
       }
 
@@ -1573,5 +1584,75 @@ export class DevicesService {
     });
 
     return { deleted: true, id: existing.id };
+  }
+
+  /**
+   * Admin-only metadata rename for a configured tank slot.
+   * Never sends Modbus writes, never alters slaveAddress/sensorSlot/tankId,
+   * and preserves all historical data.
+   */
+  async renameTank(
+    user: AuthUser,
+    deviceId: string,
+    slotNumber: number,
+    rawName: string,
+  ) {
+    const trimmed = String(rawName ?? '').trim();
+    if (!trimmed || trimmed.length > 80) {
+      throw new BadRequestException('Tank display name must be 1 to 80 characters');
+    }
+    if (!Number.isInteger(slotNumber) || slotNumber < 1 || slotNumber > 8) {
+      throw new BadRequestException('Invalid sensor slot number (1..8)');
+    }
+
+    const dev = await this.findOne(user, deviceId);
+    const slots = Array.isArray(dev.sensorSlots) ? [...dev.sensorSlots] : [];
+    const idx = slots.findIndex((s: any) => Number(s.slotNumber) === slotNumber);
+    if (idx < 0 || !slots[idx].connected) {
+      throw new NotFoundException(`Configured tank slot ${slotNumber} not found`);
+    }
+
+    const prevName = slots[idx].tankName;
+    const tankId = (slots[idx] as any).tankId ?? `${dev.id}::slot${slotNumber}`;
+    slots[idx] = {
+      ...slots[idx],
+      tankId,
+      tankName: trimmed,
+    } as any;
+
+    dev.sensorSlots = slots;
+    dev.updatedBy = user.username;
+    const saved = await this.repo.save(dev);
+
+    this.communicationService?.onDeviceUpserted?.(saved);
+    await RealtimeInvalidationBus.invalidateDevice(saved.id);
+
+    const tower = dev.towerId
+      ? await this.towerRepo.findOne({ where: { id: dev.towerId } })
+      : null;
+    const soc = tower?.societyId
+      ? await this.socRepo.findOne({ where: { id: tower.societyId } })
+      : null;
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'TANK_RENAME',
+      entityType: 'tank_metadata',
+      entityId: tankId,
+      distributorId: soc?.distributorId,
+      organisationId: soc?.organisationId,
+      societyId: soc?.id,
+      previousValues: { tankName: prevName, deviceId: dev.id, sensorSlot: slotNumber },
+      updatedValues: { tankName: trimmed, deviceId: dev.id, sensorSlot: slotNumber },
+    });
+
+    return {
+      ok: true,
+      deviceId: saved.id,
+      sensorSlot: slotNumber,
+      tankId,
+      tankName: trimmed,
+    };
   }
 }

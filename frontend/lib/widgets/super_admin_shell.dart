@@ -10,6 +10,7 @@ import '../screens/societies_screen.dart';
 import '../screens/towers_screen.dart';
 import '../screens/devices_screen.dart';
 import '../screens/broker_settings_screen.dart';
+import '../screens/polling_queue_screen.dart';
 import '../screens/residents_screen.dart';
 import '../screens/hierarchy_explorer_screen.dart';
 import '../screens/audit_logs_screen.dart';
@@ -49,6 +50,8 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
         return const DevicesScreen();
       case 'broker':
         return const BrokerSettingsScreen();
+      case 'polling_queue':
+        return const PollingQueueScreen();
       case 'people':
         return const ResidentsScreen();
       case 'hierarchy':
@@ -64,10 +67,15 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
     }
   }
 
-  Widget _navItem(String key, IconData icon, String label) {
+  Widget _navItem(String key, IconData icon, String label, {bool closeDrawer = false}) {
     final selected = _route == key;
     return InkWell(
-      onTap: () => setState(() => _route = key),
+      onTap: () {
+        setState(() => _route = key);
+        if (closeDrawer && Navigator.of(context).canPop()) {
+          Navigator.of(context).pop();
+        }
+      },
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -115,25 +123,118 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
     );
   }
 
+  Widget _buildSidebarContent(Color navy, {bool isDrawer = false}) {
+    return Container(
+      width: isDrawer ? null : (_collapsed ? 64 : 230),
+      color: navy,
+      child: SafeArea(
+        child: Column(
+          children: [
+            if (!isDrawer)
+              Align(
+                alignment: Alignment.centerRight,
+                child: IconButton(
+                  icon: Icon(
+                    _collapsed ? Icons.chevron_right : Icons.chevron_left,
+                    color: Colors.white70,
+                  ),
+                  onPressed: () => setState(() => _collapsed = !_collapsed),
+                ),
+              )
+            else
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.apartment_rounded, color: Color(0xFF5EEAD4)),
+                    SizedBox(width: 10),
+                    Text('SAARK BMS',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold)),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: ListView(
+                children: [
+                  _sectionLabel('WORKSPACE'),
+                  _navItem('overview', Icons.dashboard_outlined, 'Overview',
+                      closeDrawer: isDrawer),
+                  _navItem('approvals', Icons.fact_check_outlined, 'Approvals',
+                      closeDrawer: isDrawer),
+                  _sectionLabel('MANAGEMENT'),
+                  _navItem('distributors', Icons.hub_outlined, 'Distributors',
+                      closeDrawer: isDrawer),
+                  _navItem('organisations', Icons.corporate_fare,
+                      'Organisations',
+                      closeDrawer: isDrawer),
+                  _navItem('builders', Icons.engineering_outlined, 'Builders',
+                      closeDrawer: isDrawer),
+                  _navItem('societies', Icons.location_city, 'Societies',
+                      closeDrawer: isDrawer),
+                  _navItem('towers', Icons.apartment, 'Towers / Wings',
+                      closeDrawer: isDrawer),
+                  _navItem('devices', Icons.sensors, 'Devices',
+                      closeDrawer: isDrawer),
+                  _navItem('broker', Icons.router, 'Device & Broker',
+                      closeDrawer: isDrawer),
+                  _navItem('polling_queue', Icons.queue_outlined,
+                      'Polling & Queue',
+                      closeDrawer: isDrawer),
+                  _navItem('people', Icons.people_outline, 'People',
+                      closeDrawer: isDrawer),
+                  _navItem(
+                      'hierarchy', Icons.account_tree_outlined, 'Hierarchy',
+                      closeDrawer: isDrawer),
+                  _navItem('activity', Icons.history, 'Activity & Audit',
+                      closeDrawer: isDrawer),
+                  _sectionLabel('ADMINISTRATION'),
+                  _navItem('settings', Icons.settings_outlined, 'Settings',
+                      closeDrawer: isDrawer),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final theme = context.watch<ThemeProvider>();
+    final isMobile = MediaQuery.of(context).size.width < 768;
     const navy = Color(0xFF0D2432);
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F6F8),
+      backgroundColor: theme.isDark
+          ? const Color(0xFF0B1120)
+          : const Color(0xFFF4F6F8),
+      drawer: isMobile
+          ? Drawer(
+              backgroundColor: navy,
+              child: _buildSidebarContent(navy, isDrawer: true),
+            )
+          : null,
       appBar: AppBar(
         backgroundColor: navy,
         foregroundColor: Colors.white,
         title: const Row(
           children: [
             Icon(Icons.apartment_rounded, color: Color(0xFF5EEAD4)),
-            SizedBox(width: 10),
+            SizedBox(width: 8),
             Text('SAARK BMS', style: TextStyle(fontWeight: FontWeight.bold)),
-            SizedBox(width: 10),
-            Text('• Platform Admin',
-                style: TextStyle(fontSize: 13, color: Color(0xFFBDE1DE))),
+            SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                '• Platform Admin',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: Color(0xFFBDE1DE)),
+              ),
+            ),
           ],
         ),
         actions: [
@@ -149,56 +250,14 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
           ),
         ],
       ),
-      body: Row(
-        children: [
-          Container(
-            width: _collapsed ? 64 : 230,
-            color: navy,
-            child: Column(
+      body: isMobile
+          ? _buildBody()
+          : Row(
               children: [
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: IconButton(
-                    icon: Icon(
-                      _collapsed ? Icons.chevron_right : Icons.chevron_left,
-                      color: Colors.white70,
-                    ),
-                    onPressed: () => setState(() => _collapsed = !_collapsed),
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      _sectionLabel('WORKSPACE'),
-                      _navItem('overview', Icons.dashboard_outlined, 'Overview'),
-                      _navItem(
-                          'approvals', Icons.fact_check_outlined, 'Approvals'),
-                      _sectionLabel('MANAGEMENT'),
-                      _navItem(
-                          'distributors', Icons.hub_outlined, 'Distributors'),
-                      _navItem('organisations', Icons.corporate_fare,
-                          'Organisations'),
-                      _navItem(
-                          'builders', Icons.engineering_outlined, 'Builders'),
-                      _navItem('societies', Icons.location_city, 'Societies'),
-                      _navItem('towers', Icons.apartment, 'Towers / Wings'),
-                      _navItem('devices', Icons.sensors, 'Devices'),
-                      _navItem('broker', Icons.router, 'Device & Broker'),
-                      _navItem('people', Icons.people_outline, 'People'),
-                      _navItem(
-                          'hierarchy', Icons.account_tree_outlined, 'Hierarchy'),
-                      _navItem('activity', Icons.history, 'Activity & Audit'),
-                      _sectionLabel('ADMINISTRATION'),
-                      _navItem('settings', Icons.settings_outlined, 'Settings'),
-                    ],
-                  ),
-                ),
+                _buildSidebarContent(navy),
+                Expanded(child: _buildBody()),
               ],
             ),
-          ),
-          Expanded(child: _buildBody()),
-        ],
-      ),
     );
   }
 }

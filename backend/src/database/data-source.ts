@@ -10,6 +10,9 @@ import { Device } from '../devices/entities/device.entity';
 import { MasterController } from '../devices/entities/master-controller.entity';
 import { SlaveController } from '../devices/entities/slave-controller.entity';
 import { DeviceReading } from '../devices/entities/device-reading.entity';
+import { TankHistory } from '../devices/entities/tank-history.entity';
+import { SensorAnomalyEvent } from '../devices/entities/sensor-anomaly-event.entity';
+import { SensorLearningProfile } from '../devices/entities/sensor-learning-profile.entity';
 import { User } from '../users/entities/user.entity';
 import { Role } from '../users/entities/role.entity';
 import { Permission } from '../users/entities/permission.entity';
@@ -38,6 +41,9 @@ export const APP_ENTITIES = [
   MasterController,
   SlaveController,
   DeviceReading,
+  TankHistory,
+  SensorAnomalyEvent,
+  SensorLearningProfile,
   User,
   Role,
   Permission,

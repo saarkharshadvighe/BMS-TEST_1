@@ -6,6 +6,8 @@ import '../providers/auth_provider.dart';
 import '../services/realtime_service.dart';
 import '../utils/write_result_helper.dart';
 import '../widgets/status_badge.dart';
+import '../widgets/tank_history_chart.dart';
+import '../utils/ist_time.dart';
 import 'tank_sensor_settings_screen.dart';
 import 'register_debug_screen.dart';
 
@@ -169,6 +171,35 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
   Widget build(BuildContext context) {
     final simMode = _data?['simulationMode'] == true;
     final device = _data?['device'] as Map<String, dynamic>?;
+    final tanks = List<Map<String, dynamic>>.from(
+        (_data?['tanks'] as List<dynamic>? ?? [])
+            .map((e) => Map<String, dynamic>.from(e)));
+    final connectedCount = _data?['connectedSlotCount'] ?? tanks.length;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_showRegisterDebug) {
+          setState(() => _showRegisterDebug = false);
+          _load();
+        } else if (_selectedTankForSettings != null) {
+          setState(() => _selectedTankForSettings = null);
+          _load();
+        } else {
+          widget.onBack();
+        }
+      },
+      child: _buildBody(context, simMode, device, tanks, connectedCount),
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    bool simMode,
+    Map<String, dynamic>? device,
+    List<Map<String, dynamic>> tanks,
+    dynamic connectedCount,
+  ) {
     if (_showRegisterDebug) {
       return RegisterDebugScreen(
         deviceId: widget.deviceId,
@@ -191,17 +222,12 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
       );
     }
 
-    final tanks = List<Map<String, dynamic>>.from(
-        (_data?['tanks'] as List<dynamic>? ?? [])
-            .map((e) => Map<String, dynamic>.from(e)));
-    final connectedCount = _data?['connectedSlotCount'] ?? tanks.length;
-
     return Column(
       children: [
-        // Top navigation & controller header (mobile-safe, zero clipping)
+        // Top navigation & controller header (mobile & laptop responsive)
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.surface,
             border: Border(
@@ -214,53 +240,58 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
             crossAxisAlignment: WrapCrossAlignment.center,
             alignment: WrapAlignment.spaceBetween,
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 460),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 8),
+              LayoutBuilder(
+                builder: (ctx, box) => ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: math.min(480, box.maxWidth),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(44, 40),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                        ),
+                        onPressed: widget.onBack,
+                        icon: const Icon(Icons.arrow_back, size: 18),
+                        label: Text(
+                          widget.towerName ?? 'Back',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                      onPressed: widget.onBack,
-                      icon: const Icon(Icons.arrow_back, size: 16),
-                      label: Text(
-                        widget.towerName ?? 'Back',
-                        overflow: TextOverflow.ellipsis,
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              device?['name'] ?? 'Controller Dashboard',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            ),
+                            Text(
+                              [
+                                if (widget.societyName != null)
+                                  widget.societyName!,
+                                if (widget.towerName != null) widget.towerName!,
+                                if (device != null && !widget.readOnlyMode)
+                                  'MAC: ${device['macAddress'] ?? device['masterAddress']} • Slave: ${device['slaveAddress']}',
+                              ].join('  •  '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            device?['name'] ?? 'Controller Dashboard',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            [
-                              if (widget.societyName != null)
-                                widget.societyName!,
-                              if (widget.towerName != null) widget.towerName!,
-                              if (device != null)
-                                'MAC: ${device['macAddress'] ?? device['masterAddress']} • Slave: ${device['slaveAddress']}',
-                            ].join('  •  '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
               Wrap(
@@ -416,7 +447,7 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                 crossAxisCount: crossAxisCount,
                                 mainAxisSpacing: 12,
                                 crossAxisSpacing: 12,
-                                mainAxisExtent: 445,
+                                mainAxisExtent: width < 500 ? 660 : 620,
                               ),
                               itemCount: tanks.length,
                               itemBuilder: (ctx, i) {
@@ -426,6 +457,8 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                         (i + 1);
                                 return TankCardWidget(
                                   tank: t,
+                                  deviceId: widget.deviceId,
+                                  readOnlyMode: widget.readOnlyMode,
                                   isUpdatingRelay: _updatingSlot == slot,
                                   onSetRelayMode: widget.readOnlyMode
                                       ? null
@@ -437,6 +470,13 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                       ? null
                                       : () => setState(
                                           () => _selectedTankForSettings = t),
+                                  onRenameTank: widget.readOnlyMode
+                                      ? null
+                                      : () => _renameTankDialog(
+                                          slot,
+                                          (t['tankName'] ?? 'Tank $slot')
+                                              .toString(),
+                                        ),
                                 );
                               },
                             );
@@ -446,11 +486,65 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
       ],
     );
   }
+
+  Future<void> _renameTankDialog(int slot, String currentName) async {
+    final ctrl = TextEditingController(text: currentName);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Rename Tank (Slot #$slot)'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 80,
+          decoration: const InputDecoration(
+            labelText: 'Tank Display Name',
+            hintText: 'e.g. Drinking Water, Overhead Tank',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final v = ctrl.text.trim();
+              if (v.isNotEmpty) Navigator.pop(ctx, v);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (newName == null || newName == currentName || !mounted) return;
+    try {
+      await context.read<AuthProvider>().api.patch(
+        '/devices/${widget.deviceId}/tanks/$slot/name',
+        {'tankName': newName},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Tank renamed to "$newName"')),
+      );
+      _load(silent: true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Rename failed: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
 }
 
 class TankCardWidget extends StatelessWidget {
   final Map<String, dynamic> tank;
+  final String? deviceId;
+  final bool readOnlyMode;
   final VoidCallback? onOpenSettings;
+  final VoidCallback? onRenameTank;
   final ValueChanged<int>? onSetRelayMode;
   final ValueChanged<int>? onSetRelayCommand;
   final bool isUpdatingRelay;
@@ -458,21 +552,18 @@ class TankCardWidget extends StatelessWidget {
   const TankCardWidget({
     super.key,
     required this.tank,
+    this.deviceId,
+    this.readOnlyMode = true,
     this.onOpenSettings,
+    this.onRenameTank,
     this.onSetRelayMode,
     this.onSetRelayCommand,
     this.isUpdatingRelay = false,
   });
 
   String _formatTime(String? iso) {
-    final dt = iso != null ? DateTime.tryParse(iso)?.toLocal() : DateTime.now();
-    final t = dt ?? DateTime.now();
-    final hour12 = t.hour == 0 ? 12 : (t.hour > 12 ? t.hour - 12 : t.hour);
-    final ampm = t.hour >= 12 ? 'PM' : 'AM';
-    final mm = t.minute.toString().padLeft(2, '0');
-    final ss = t.second.toString().padLeft(2, '0');
-    final hh = hour12.toString().padLeft(2, '0');
-    return '$hh:$mm:$ss $ampm';
+    if (iso == null || iso.isEmpty) return '--';
+    return IstTime.formatTime12h(iso);
   }
 
   @override
@@ -505,15 +596,23 @@ class TankCardWidget extends StatelessWidget {
         (tank['measuredWaterLevelCm'] as num?)?.toInt();
     final int? measuredDistCm =
         (tank['measuredDistanceCm'] as num?)?.toInt();
+    final bool inconsistentWaterCm =
+        levelPercent == 0 && measuredWaterCm != null && measuredWaterCm > 0;
+    final bool unverifiedZeroDist =
+        measuredDistCm == 0 && levelPercent != null && levelPercent < 100;
     final int? calcWaterCm = (hasLevel && tankHeightCm != null && tankHeightCm > 0)
         ? ((tankHeightCm * levelPercent) / 100).round()
         : null;
-    final int? waterLevelCm = hasLevel ? (measuredWaterCm ?? calcWaterCm) : null;
+    final int? waterLevelCm = hasLevel
+        ? (inconsistentWaterCm ? null : (measuredWaterCm ?? calcWaterCm))
+        : null;
     final int? distanceCm = hasLevel
-        ? (measuredDistCm ??
-            (calcWaterCm != null && tankHeightCm != null
-                ? (tankHeightCm - calcWaterCm).clamp(0, 9999)
-                : null))
+        ? (unverifiedZeroDist
+            ? null
+            : (measuredDistCm ??
+                (calcWaterCm != null && tankHeightCm != null
+                    ? (tankHeightCm - calcWaterCm).clamp(0, 9999)
+                    : null)))
         : null;
 
     final int relayControlMode = (tank['relayControlMode'] as num?)?.toInt() ??
@@ -591,6 +690,17 @@ class TankCardWidget extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (onRenameTank != null) ...[
+                  IconButton(
+                    tooltip: 'Rename Tank $slotNumber',
+                    icon: Icon(Icons.edit_outlined,
+                        size: 18, color: Colors.grey.shade600),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    onPressed: onRenameTank,
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 if (onOpenSettings != null)
                   IconButton(
                     tooltip: 'Tank $slotNumber Settings',
@@ -749,10 +859,11 @@ class TankCardWidget extends StatelessWidget {
                 runSpacing: 6,
                 children: [
                 Tooltip(
-                  message:
-                      'SET_RELAY_CONTROL_MODE_$slotNumber (Holding_Reg[$modeRegAddr])',
+                  message: readOnlyMode
+                      ? 'Relay Control Mode'
+                      : 'SET_RELAY_CONTROL_MODE_$slotNumber (Holding_Reg[$modeRegAddr])',
                   child: Text(
-                    'Mode (Reg $modeRegAddr)',
+                    readOnlyMode ? 'Mode' : 'Mode (Reg $modeRegAddr)',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w500,
@@ -887,6 +998,37 @@ class TankCardWidget extends StatelessWidget {
               ],
               ),
             ),
+            if (tank['rejectionReason'] != null) ...[
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.orange.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.orange.withValues(alpha: 0.4)),
+                ),
+                child: Text(
+                  'Held last good (${tank['sensorQuality'] ?? 'SUSPECT'}): ${tank['rejectionReason']}',
+                  style: TextStyle(fontSize: 10.5, color: Colors.orange.shade800),
+                ),
+              ),
+            ],
+            if (!readOnlyMode && !isSimulated) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Raw V1: ${tank['latestRawValue1'] ?? '-'} · Raw %: ${tank['latestRawPct'] ?? '-'} · Quality: ${tank['sensorQuality'] ?? tank['dataQuality'] ?? 'UNKNOWN'}',
+                style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+              ),
+            ],
+            if (deviceId != null) ...[
+              const Divider(height: 14),
+              TankHistoryChartWidget(
+                deviceId: deviceId!,
+                sensorSlot: (slotNumber as num).toInt(),
+                tankName: tankName,
+              ),
+            ],
           ],
         ),
       ),

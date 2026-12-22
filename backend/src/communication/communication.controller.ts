@@ -116,6 +116,43 @@ export class CommunicationController {
   }
 
   @Roles(RoleName.SUPER_ADMIN)
+  @Get('queue-diagnostics')
+  getQueueDiagnostics() {
+    return this.service.getQueueDiagnostics();
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Get('learning-status')
+  getLearningStatus() {
+    return this.service.getLearningDashboardSummary();
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Post('learning-relearn')
+  relearnSensor(@Body() dto: { deviceId: string; sensorSlot: number }) {
+    return this.service.triggerSensorRelearn(dto.deviceId, Number(dto.sensorSlot));
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Post('polling-selection')
+  updatePollingSelection(
+    @Body()
+    dto: {
+      mode: 'set_devices' | 'only_selected' | 'resume_all' | 'pause_all';
+      deviceIds?: string[];
+      autoPolling?: boolean;
+    },
+  ) {
+    return this.service.updatePollingSelection(dto);
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
+  @Patch('lora-guard')
+  updateLoraGuard(@Body('loraTurnaroundMs') loraTurnaroundMs: number) {
+    return this.service.updateLoraGuard(loraTurnaroundMs);
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
   @Get('commands/:commandId')
   getWriteCommand(@Param('commandId') commandId: string) {
     return this.service.getWriteCommand(commandId);

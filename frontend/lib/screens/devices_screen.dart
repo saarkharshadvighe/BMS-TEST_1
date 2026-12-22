@@ -240,6 +240,33 @@ class _DevicesScreenState extends State<DevicesScreen> {
       return const Center(child: CircularProgressIndicator());
     }
 
+    final hasSubView = _debugController != null ||
+        _activeController != null ||
+        (_activeTower != null && !_isViewerReadOnly);
+
+    return PopScope(
+      canPop: !hasSubView,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_debugController != null) {
+          setState(() => _debugController = null);
+          _load();
+        } else if (_activeController != null) {
+          final readOnly = _isViewerReadOnly;
+          setState(() {
+            _activeController = null;
+            if (readOnly) _activeTower = null;
+          });
+          _load();
+        } else if (_activeTower != null) {
+          setState(() => _activeTower = null);
+        }
+      },
+      child: _buildCurrentLevel(),
+    );
+  }
+
+  Widget _buildCurrentLevel() {
     if (_debugController != null && !_isViewerReadOnly) {
       return RegisterDebugScreen(
         deviceId: _debugController!['id'],

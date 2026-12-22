@@ -4,6 +4,10 @@ import { Device } from './entities/device.entity';
 import { MasterController } from './entities/master-controller.entity';
 import { SlaveController } from './entities/slave-controller.entity';
 import { DeviceReading } from './entities/device-reading.entity';
+import { TankHistory } from './entities/tank-history.entity';
+import { SensorAnomalyEvent } from './entities/sensor-anomaly-event.entity';
+import { SensorLearningProfile } from './entities/sensor-learning-profile.entity';
+import { TankHistoryService } from './tank-history.service';
 import { Tower } from '../towers/entities/tower.entity';
 import { Society } from '../societies/entities/society.entity';
 import { Organisation } from '../organisations/entities/organisation.entity';
@@ -19,6 +23,9 @@ import { CommunicationModule } from '../communication/communication.module';
       MasterController,
       SlaveController,
       DeviceReading,
+      TankHistory,
+      SensorAnomalyEvent,
+      SensorLearningProfile,
       Tower,
       Society,
       Organisation,
@@ -27,7 +34,7 @@ import { CommunicationModule } from '../communication/communication.module';
     CommunicationModule,
   ],
   controllers: [DevicesController],
-  providers: [DevicesService],
-  exports: [DevicesService],
+  providers: [DevicesService, TankHistoryService],
+  exports: [DevicesService, TankHistoryService],
 })
 export class DevicesModule {}

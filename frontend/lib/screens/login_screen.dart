@@ -14,8 +14,8 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _userCtrl = TextEditingController(text: 'superadmin');
-  final _passCtrl = TextEditingController(text: 'Saark@123');
+  final _userCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
   String _portal = 'Business'; // 'Business' | 'Residential' | 'Operations'
   bool _obscure = true;
   bool _rememberMe = true;

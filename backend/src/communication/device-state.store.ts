@@ -4,6 +4,14 @@ import {
   resolveCanonicalBusKey,
   resolveCanonicalTopicId,
 } from './device-runtime-state';
+import {
+  extractSlotSampleFromRegs,
+  SensorIdentity,
+  SensorQualityStatus,
+  SensorValidationEngine,
+  TankValidationProfile,
+  ValidationDecision,
+} from './sensor-validator';
 
 export type RegisterValidity =
   | 'unknown'
@@ -65,6 +73,15 @@ export interface DeviceStateSnapshot {
   persistedRevision: number;
   persistencePending: boolean;
   persistenceError: string | null;
+  sensorValidation?: Record<number, {
+    quality: SensorQualityStatus;
+    acceptedAtMs: number | null;
+    rejectionReason: string | null;
+    anomalyType: string | null;
+    latestRawValue1: number | null;
+    latestRawPct: number | null;
+    lastKnownGoodPct: number | null;
+  }>;
 }
 
 export interface DeviceStateChangeEvent {
@@ -134,6 +151,15 @@ export class DeviceStateStore {
   private readonly sessionEpoch = Date.now();
   private observationSeq = 0;
   private readonly listeners = new Set<(ev: DeviceStateChangeEvent) => void>();
+  public readonly sensorValidator = new SensorValidationEngine();
+  private readonly sensorConfigs = new Map<string, Array<{ slotNumber: number; tankId: string; profile: TankValidationProfile }>>();
+  private readonly sensorDecisions = new Map<string, Map<number, ValidationDecision>>();
+  private readonly sensorEventListeners = new Set<(ev: {
+    deviceId: string;
+    tankId: string;
+    sensorSlot: number;
+    decision: ValidationDecision;
+  }) => void>();
   private readonly maxListeners = 64;
   private readonly maxPersistenceRetries = Number(process.env.DB_MAX_PERSIST_RETRIES ?? 10);
   private readonly recoveryProbeMs = Number(process.env.DB_RECOVERY_PROBE_MS ?? 15000);
@@ -160,6 +186,75 @@ export class DeviceStateStore {
   nextObservationSeq(): number {
     this.observationSeq += 1;
     return this.observationSeq;
+  }
+
+  onSensorValidation(
+    listener: (ev: {
+      deviceId: string;
+      tankId: string;
+      sensorSlot: number;
+      decision: ValidationDecision;
+    }) => void,
+  ): () => void {
+    this.sensorEventListeners.add(listener);
+    return () => {
+      this.sensorEventListeners.delete(listener);
+    };
+  }
+
+  getValidatedSensorDecision(deviceId: string, slot: number): ValidationDecision | null {
+    return this.sensorDecisions.get(deviceId)?.get(slot) ?? null;
+  }
+
+  configureDeviceSensors(dev: Device): void {
+    const slots = Array.isArray((dev as any).sensorSlots) ? (dev as any).sensorSlots : [];
+    const configured: Array<{ slotNumber: number; tankId: string; profile: TankValidationProfile }> = [];
+    for (const s of slots) {
+      if (!s || !s.connected) continue;
+      const slotNumber = Number(s.slotNumber);
+      if (!Number.isInteger(slotNumber) || slotNumber < 1 || slotNumber > 8) continue;
+      const tankId = String(s.tankId || `${dev.id}::slot${slotNumber}`);
+      const settings = s.settings || {};
+      configured.push({
+        slotNumber,
+        tankId,
+        profile: {
+          capacityLiters: Number(s.capacityLiters) > 0 ? Number(s.capacityLiters) : null,
+          tankHeightCm: Number(settings.tankHeightCm) > 0 ? Number(settings.tankHeightCm) : null,
+          sensorMaxLimitCm: Number(settings.sensorMaxLimitCm) > 0 ? Number(settings.sensorMaxLimitCm) : null,
+          maxFillRateLpm: Number(settings.maxFillRateLpm) > 0 ? Number(settings.maxFillRateLpm) : null,
+          maxDrainRateLpm: Number(settings.maxDrainRateLpm) > 0 ? Number(settings.maxDrainRateLpm) : null,
+          initSamplesRequired: Number(process.env.IPVDE_INIT_SAMPLES ?? 1),
+        },
+      });
+    }
+    this.sensorConfigs.set(dev.id, configured);
+    const st = this.states.get(dev.id);
+    if (st) {
+      const nowMs = Date.now();
+      const nowMono = performance.now();
+      for (const c of configured) {
+        this.sensorValidator.onAutoPollingStateChanged(
+          { gatewayId: st.topicDeviceId, deviceId: dev.id, sensorSlot: c.slotNumber, tankId: c.tankId },
+          Boolean(dev.autoPolling) && dev.isEnabled !== false,
+          nowMs,
+          nowMono,
+        );
+      }
+    }
+  }
+
+  recordDeviceCommunicationFailure(deviceId: string, nowMs = Date.now(), nowMonoMs = performance.now()): void {
+    const st = this.states.get(deviceId);
+    const configured = this.sensorConfigs.get(deviceId);
+    if (!st || !configured) return;
+    for (const c of configured) {
+      this.sensorValidator.recordCommunicationFailure(
+        { gatewayId: st.topicDeviceId, deviceId, sensorSlot: c.slotNumber, tankId: c.tankId },
+        nowMs,
+        nowMonoMs,
+      );
+    }
   }
 
   onStateChange(listener: (ev: DeviceStateChangeEvent) => void): () => void {
@@ -251,6 +346,7 @@ export class DeviceStateStore {
       }
     }
 
+    const initialRev = Math.max(1, Number((dev as any).persistenceRevision) || 1);
     const state: AuthoritativeDeviceState = {
       deviceId: dev.id,
       topicDeviceId: resolveCanonicalTopicId(dev.topicDeviceId, dev.macAddress, dev.id),
@@ -264,7 +360,7 @@ export class DeviceStateStore {
       lastAttemptAtMs: null,
       availability: dev.isEnabled === false ? 'disabled' : 'initializing',
       connectionStatus: dev.connectionStatus === 'Connected' ? 'Connected' : 'Not Connected',
-      stateRevision: 1,
+      stateRevision: initialRev,
       metadataRevision: 1,
       sessionEpoch: this.sessionEpoch,
       configGeneration: effectiveGen,
@@ -272,7 +368,7 @@ export class DeviceStateStore {
       dirty: false,
       dirtyDesired: false,
       firstDirtyAtMs: null,
-      persistedRevision: 1,
+      persistedRevision: initialRev,
       lastPersistedAtMs: null,
       pendingWriteCount: 0,
       persistenceInFlight: false,
@@ -284,6 +380,29 @@ export class DeviceStateStore {
       deleted: false,
     };
     this.states.set(dev.id, state);
+    this.configureDeviceSensors(dev);
+    const configured = this.sensorConfigs.get(dev.id) ?? [];
+    for (const c of configured) {
+      const liveBase = 151 + (c.slotNumber - 1) * 10;
+      if (
+        validity[liveBase + 5] === 'persisted' &&
+        (registers[liveBase + 2] !== 0 || registers[liveBase + 0] !== 0 || registers[liveBase + 5] !== 0)
+      ) {
+        this.sensorValidator.restorePersistedState(
+          { gatewayId: state.topicDeviceId, deviceId: dev.id, sensorSlot: c.slotNumber, tankId: c.tankId },
+          {
+            value1: registers[liveBase + 0],
+            fault: registers[liveBase + 1],
+            connect: registers[liveBase + 2],
+            distanceCm: registers[liveBase + 3],
+            waterLevelCm: registers[liveBase + 4],
+            waterLevelPct: registers[liveBase + 5],
+            acceptedAtMs: 0,
+            observationSeq: 0,
+          },
+        );
+      }
+    }
     return state;
   }
 
@@ -319,6 +438,22 @@ export class DeviceStateStore {
             ? 'UNAVAILABLE'
             : 'STALE';
 
+    const slotDecs = this.sensorDecisions.get(st.deviceId);
+    const sensorValidation: DeviceStateSnapshot['sensorValidation'] = slotDecs && slotDecs.size > 0 ? {} : undefined;
+    if (sensorValidation && slotDecs) {
+      for (const [slotNum, dec] of slotDecs.entries()) {
+        sensorValidation[slotNum] = {
+          quality: dec.quality,
+          acceptedAtMs: dec.lastKnownGood?.acceptedAtMs ?? null,
+          rejectionReason: dec.accepted ? null : (dec.reasons.join('; ') || null),
+          anomalyType: dec.anomalyType,
+          latestRawValue1: dec.latestCandidate.value1,
+          latestRawPct: dec.latestCandidate.waterLevelPct,
+          lastKnownGoodPct: dec.lastKnownGood?.waterLevelPct ?? null,
+        };
+      }
+    }
+
     return {
       deviceId: st.deviceId,
       registers: [...st.registers],
@@ -339,6 +474,7 @@ export class DeviceStateStore {
       persistedRevision: st.persistedRevision,
       persistencePending: st.dirty || st.persistenceInFlight,
       persistenceError: st.persistenceError,
+      sensorValidation,
     };
   }
 
@@ -370,6 +506,10 @@ export class DeviceStateStore {
     const changedAddresses: number[] = [];
     const observedAddrs: number[] = [];
     const maxLen = Math.min(params.values.length, 1000 - params.startAddr);
+    const prevRegs = [...st.registers];
+    const prevValidity = [...st.validity];
+    const prevObsAt = [...st.registerObservedAtMs];
+
     for (let i = 0; i < maxLen; i++) {
       const raw = Number(params.values[i]);
       if (!Number.isFinite(raw)) continue;
@@ -382,6 +522,59 @@ export class DeviceStateStore {
       }
       st.validity[addr] = 'observed';
       st.registerObservedAtMs[addr] = nowMs;
+    }
+
+    // IPVDE Phase 4: Validate configured sensor slots in 150..249 block;
+    // preserve lastKnownGood and its original timestamp when a candidate is rejected.
+    const configuredSlots = this.sensorConfigs.get(params.deviceId);
+    if (configuredSlots && configuredSlots.length > 0 && params.startAddr <= 150 && params.startAddr + maxLen >= 157) {
+      let decMap = this.sensorDecisions.get(params.deviceId);
+      if (!decMap) {
+        decMap = new Map();
+        this.sensorDecisions.set(params.deviceId, decMap);
+      }
+      for (const cfg of configuredSlots) {
+        const liveBase = 151 + (cfg.slotNumber - 1) * 10;
+        if (liveBase + 5 >= params.startAddr + maxLen) continue;
+        const sample = extractSlotSampleFromRegs(st.registers.slice(150, 250), cfg.slotNumber, nowMs, params.observationSeq);
+        if (!sample) continue;
+        const id: SensorIdentity = {
+          gatewayId: st.topicDeviceId,
+          deviceId: st.deviceId,
+          sensorSlot: cfg.slotNumber,
+          tankId: cfg.tankId,
+        };
+        const decision = this.sensorValidator.evaluate(id, sample, cfg.profile);
+        decMap.set(cfg.slotNumber, decision);
+
+        if (!decision.accepted) {
+          // Restore lastKnownGood (or previous) in authoritative registers so rejected spikes never leak to UI
+          const lkg = decision.lastKnownGood;
+          for (let off = 0; off <= 5; off++) {
+            const rAddr = liveBase + off;
+            if (lkg) {
+              const lkgArr = [lkg.value1, lkg.fault, lkg.connect, lkg.distanceCm, lkg.waterLevelCm, lkg.waterLevelPct];
+              st.registers[rAddr] = lkgArr[off];
+              st.validity[rAddr] = prevValidity[rAddr] === 'unknown' ? 'stale' : prevValidity[rAddr];
+              st.registerObservedAtMs[rAddr] = lkg.acceptedAtMs > 0 ? lkg.acceptedAtMs : prevObsAt[rAddr];
+            } else {
+              st.registers[rAddr] = prevRegs[rAddr];
+              st.validity[rAddr] = prevValidity[rAddr];
+              st.registerObservedAtMs[rAddr] = prevObsAt[rAddr];
+            }
+            const cIdx = changedAddresses.indexOf(rAddr);
+            if (cIdx >= 0 && st.registers[rAddr] === prevRegs[rAddr]) {
+              changedAddresses.splice(cIdx, 1);
+            }
+          }
+        }
+
+        for (const fn of this.sensorEventListeners) {
+          try {
+            fn({ deviceId: params.deviceId, tankId: cfg.tankId, sensorSlot: cfg.slotNumber, decision });
+          } catch {}
+        }
+      }
     }
 
     const statusChanged = st.connectionStatus !== 'Connected';

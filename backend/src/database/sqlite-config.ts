@@ -5,6 +5,8 @@ import { AddWriteCommandsTable1700000000003 } from './migrations/1700000000003-A
 import { AddPerSlaveTimingColumns1700000000004 } from './migrations/1700000000004-AddPerSlaveTimingColumns';
 import { AddDeviceRecoveryFreshnessConfig1700000000005 } from './migrations/1700000000005-AddDeviceRecoveryFreshnessConfig';
 import { AddRemainingDeviceTimingColumns1700000000006 } from './migrations/1700000000006-AddRemainingDeviceTimingColumns';
+import { AddTankHistoryAndValidationTables1700000000007 } from './migrations/1700000000007-AddTankHistoryAndValidationTables';
+import { AddLearningProfilesAndMinuteBucket1700000000008 } from './migrations/1700000000008-AddLearningProfilesAndMinuteBucket';
 
 export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOptions {
   const isProd = process.env.NODE_ENV === 'production';
@@ -46,6 +48,8 @@ export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOp
       AddPerSlaveTimingColumns1700000000004,
       AddDeviceRecoveryFreshnessConfig1700000000005,
       AddRemainingDeviceTimingColumns1700000000006,
+      AddTankHistoryAndValidationTables1700000000007,
+      AddLearningProfilesAndMinuteBucket1700000000008,
     ],
     migrationsRun: process.env.DB_RUN_MIGRATIONS === 'true',
   };
