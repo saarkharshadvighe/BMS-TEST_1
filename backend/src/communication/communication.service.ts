@@ -531,7 +531,18 @@ export class CommunicationService
     if (this.isTestIsolationMode()) {
       return;
     }
-    if (process.env.MQTT_AUTO_CONNECT === 'true') {
+    const settings = await this.getBrokerSettings().catch(() => null);
+    const hasEnabledAutoPollDevice =
+      (await this.deviceRepo
+        .count({
+          where: { deletedAt: IsNull(), isEnabled: true, autoPolling: true },
+        })
+        .catch(() => 0)) > 0;
+    const shouldAutoConnect =
+      process.env.MQTT_AUTO_CONNECT === 'true' ||
+      settings?.autoConnectEnabled === true ||
+      (settings?.autoConnectEnabled == null && hasEnabledAutoPollDevice);
+    if (shouldAutoConnect) {
       await this.connect().catch((e) =>
         this.logger.warn(`Auto-connect skipped/failed: ${e.message}`),
       );
@@ -1749,6 +1760,60 @@ export class CommunicationService
     return this.stateStore.sensorValidator.triggerManualRelearn(match.identity);
   }
 
+  async resetSensorLearning(dto: {
+    mode: 'selected' | 'all';
+    sensors?: Array<{ deviceId: string; sensorSlot: number }>;
+  }) {
+    const snaps = this.stateStore.sensorValidator.getAllLearningSnapshots();
+    const targetKeys = new Set(
+      (dto.sensors ?? []).map((s) => `${String(s.deviceId)}::${Number(s.sensorSlot)}`),
+    );
+    const targets =
+      dto.mode === 'all'
+        ? snaps
+        : snaps.filter((s) =>
+            targetKeys.has(`${s.identity.deviceId}::${s.identity.sensorSlot}`),
+          );
+
+    if (dto.mode === 'selected' && targets.length === 0) {
+      throw new BadRequestException('No matching configured sensors selected for learning reset');
+    }
+
+    const nowMs = Date.now();
+    const resetResults = [];
+    for (const t of targets) {
+      const rt = this.deviceStates.get(t.identity.deviceId);
+      const autoPolling = Boolean(rt?.isEnabled && rt?.autoPolling);
+      const snap = this.stateStore.sensorValidator.resetSensorLearning(
+        t.identity,
+        nowMs,
+        undefined,
+        autoPolling,
+      );
+      resetResults.push(snap);
+      try {
+        await this.deviceRepo.manager.query(
+          `DELETE FROM "sensor_learning_profiles" WHERE "device_id" = ? AND "sensor_slot" = ?`,
+          [t.identity.deviceId, t.identity.sensorSlot],
+        );
+      } catch {
+        // Non-fatal if table does not exist in isolated unit tests
+      }
+    }
+
+    return {
+      ok: true,
+      mode: dto.mode,
+      resetCount: resetResults.length,
+      sensors: resetResults.map((s) => ({
+        deviceId: s.identity.deviceId,
+        sensorSlot: s.identity.sensorSlot,
+        learningState: s.learningState,
+        profileVersion: s.profileVersion,
+      })),
+    };
+  }
+
   async updatePollingSelection(dto: {
     mode: 'set_devices' | 'only_selected' | 'resume_all' | 'pause_all';
     deviceIds?: string[];
@@ -1794,6 +1859,14 @@ export class CommunicationService
       for (const bus of touchedBuses) {
         this.scheduleBusWakeup(bus, 0);
       }
+    }
+
+    if (
+      dto.mode === 'resume_all' ||
+      (dto.mode === 'set_devices' && dto.autoPolling) ||
+      (dto.mode === 'only_selected' && idSet.size > 0)
+    ) {
+      await this.setPersistedAutoConnect(true);
     }
 
     return this.getQueueDiagnostics();
@@ -1871,6 +1944,19 @@ export class CommunicationService
     }, delayMs);
   }
 
+  private async setPersistedAutoConnect(enabled: boolean): Promise<void> {
+    if (this.isTestIsolationMode()) return;
+    try {
+      const settings = await this.getBrokerSettings();
+      if (settings.autoConnectEnabled !== enabled) {
+        settings.autoConnectEnabled = enabled;
+        await this.brokerRepo.save(settings);
+      }
+    } catch {
+      // Non-fatal if database is unavailable during shutdown
+    }
+  }
+
   async connect(customClientFactory?: (url: string, opts: mqtt.IClientOptions) => MqttClient) {
     if (
       !this.isTestIsolationMode() &&
@@ -1896,6 +1982,9 @@ export class CommunicationService
     this.disconnectInternal(false);
     this.explicitDisconnect = false;
     this.shuttingDown = false;
+    if (!customClientFactory) {
+      await this.setPersistedAutoConnect(true);
+    }
     this.customClientFactory = customClientFactory;
     this.connectionEpoch += 1;
 
@@ -1960,6 +2049,7 @@ export class CommunicationService
 
   disconnect() {
     this.disconnectInternal(true);
+    void this.setPersistedAutoConnect(false);
   }
 
   private disconnectInternal(explicit: boolean) {

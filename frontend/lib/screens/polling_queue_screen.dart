@@ -25,6 +25,7 @@ class _PollingQueueScreenState extends State<PollingQueueScreen>
   bool _showLearning = true;
   bool _showAllMobileControllers = false;
   final Set<String> _selectedIds = {};
+  final Set<String> _selectedLearningKeys = {};
   final TextEditingController _loraCtrl = TextEditingController(text: '250');
   Timer? _timer;
   late final AnimationController _pulseCtrl;
@@ -109,6 +110,69 @@ class _PollingQueueScreenState extends State<PollingQueueScreen>
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Relearn failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resetLearning({
+    required String mode,
+    List<Map<String, dynamic>>? sensors,
+    String? label,
+  }) async {
+    final targetLabel = mode == 'all'
+        ? 'ALL configured sensors'
+        : (label ?? '${sensors?.length ?? 0} selected sensor(s)');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reset Sensor Learning'),
+        content: Text(
+          'Reset learned baseline & profile for $targetLabel?\n\n'
+          'Use this when a physical sensor is replaced. Tank history is preserved and fresh 30-min learning will start.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Reset Learning'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      final res = await context.read<AuthProvider>().api.post(
+        '/communication/learning-reset',
+        {
+          'mode': mode,
+          if (sensors != null) 'sensors': sensors,
+        },
+      );
+      if (!mounted) return;
+      final count = (res is Map ? res['resetCount'] : null) ?? sensors?.length ?? 0;
+      if (mode == 'all') {
+        _selectedLearningKeys.clear();
+      } else if (sensors != null) {
+        for (final s in sensors) {
+          _selectedLearningKeys.remove('${s['deviceId']}::${s['sensorSlot']}');
+        }
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Reset learning for $count sensor(s)')),
+      );
+      await _load(silent: true);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Reset learning failed: $e')),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1578,6 +1642,67 @@ class _PollingQueueScreenState extends State<PollingQueueScreen>
           ),
           if (_showLearning && sensors.isNotEmpty) ...[
             const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                            for (final s in sensors) {
+                              final m = s as Map;
+                              _selectedLearningKeys.add('${m['deviceId']}::${m['sensorSlot']}');
+                            }
+                          }),
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  child: const Text('Select All', style: TextStyle(fontSize: 11)),
+                ),
+                TextButton(
+                  onPressed: _busy || _selectedLearningKeys.isEmpty
+                      ? null
+                      : () => setState(() => _selectedLearningKeys.clear()),
+                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                  child: const Text('Clear', style: TextStyle(fontSize: 11)),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy || _selectedLearningKeys.isEmpty
+                      ? null
+                      : () {
+                          final list = _selectedLearningKeys
+                              .map((k) {
+                                final parts = k.split('::');
+                                return {
+                                  'deviceId': parts[0],
+                                  'sensorSlot': int.tryParse(parts[1]) ?? 1,
+                                };
+                              })
+                              .toList();
+                          _resetLearning(mode: 'selected', sensors: list);
+                        },
+                  icon: const Icon(Icons.restart_alt, size: 14),
+                  label: Text(
+                    'Reset Selected (${_selectedLearningKeys.length})',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFFD97706),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _resetLearning(mode: 'all'),
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 14),
+                  label: const Text('Reset All', style: TextStyle(fontSize: 11)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    foregroundColor: const Color(0xFFDC2626),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
             LayoutBuilder(
               builder: (ctx, box) {
                 if (box.maxWidth < 720) {
@@ -1586,19 +1711,39 @@ class _PollingQueueScreenState extends State<PollingQueueScreen>
                       final m = Map<String, dynamic>.from(s as Map);
                       final devId = m['deviceId']?.toString() ?? '';
                       final slot = (m['sensorSlot'] as num?)?.toInt() ?? 1;
+                      final selKey = '$devId::$slot';
+                      final isSel = _selectedLearningKeys.contains(selKey);
                       final pct = ((m['progressPct'] as num?)?.toDouble() ?? 0).clamp(0, 100);
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: borderColor),
+                          border: Border.all(
+                            color: isSel ? const Color(0xFFD97706) : borderColor,
+                          ),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
                               children: [
+                                SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: Checkbox(
+                                    value: isSel,
+                                    visualDensity: VisualDensity.compact,
+                                    onChanged: (v) => setState(() {
+                                      if (v == true) {
+                                        _selectedLearningKeys.add(selKey);
+                                      } else {
+                                        _selectedLearningKeys.remove(selKey);
+                                      }
+                                    }),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
                                 Expanded(
                                   child: Text(
                                     '${m['towerName'] ?? ''} · S${m['slaveAddress'] ?? ''} – ${m['tankName'] ?? ''} (S$slot)',
@@ -1606,11 +1751,32 @@ class _PollingQueueScreenState extends State<PollingQueueScreen>
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                TextButton.icon(
+                                TextButton(
                                   onPressed: _busy ? null : () => _triggerRelearn(devId, slot),
-                                  icon: const Icon(Icons.refresh, size: 14),
-                                  label: const Text('Relearn', style: TextStyle(fontSize: 11)),
-                                  style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                                    minimumSize: Size.zero,
+                                  ),
+                                  child: const Text('Relearn', style: TextStyle(fontSize: 11)),
+                                ),
+                                TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _resetLearning(
+                                            mode: 'selected',
+                                            sensors: [
+                                              {'deviceId': devId, 'sensorSlot': slot}
+                                            ],
+                                            label: '${m['towerName'] ?? ''} S${m['slaveAddress'] ?? ''} Slot $slot',
+                                          ),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    foregroundColor: const Color(0xFFDC2626),
+                                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                                    minimumSize: Size.zero,
+                                  ),
+                                  child: const Text('Reset', style: TextStyle(fontSize: 11)),
                                 ),
                               ],
                             ),
@@ -1659,6 +1825,7 @@ class _PollingQueueScreenState extends State<PollingQueueScreen>
                     dataRowMaxHeight: 36,
                     columnSpacing: 14,
                     columns: const [
+                      DataColumn(label: Text('Sel', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('Tower', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('Slave', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                       DataColumn(label: Text('Tank (Slot)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
@@ -1675,7 +1842,20 @@ class _PollingQueueScreenState extends State<PollingQueueScreen>
                       final m = Map<String, dynamic>.from(s as Map);
                       final devId = m['deviceId']?.toString() ?? '';
                       final slot = (m['sensorSlot'] as num?)?.toInt() ?? 1;
+                      final selKey = '$devId::$slot';
+                      final isSel = _selectedLearningKeys.contains(selKey);
                       return DataRow(cells: [
+                        DataCell(Checkbox(
+                          value: isSel,
+                          visualDensity: VisualDensity.compact,
+                          onChanged: (v) => setState(() {
+                            if (v == true) {
+                              _selectedLearningKeys.add(selKey);
+                            } else {
+                              _selectedLearningKeys.remove(selKey);
+                            }
+                          }),
+                        )),
                         DataCell(Text('${m['towerName'] ?? ''}', style: const TextStyle(fontSize: 11))),
                         DataCell(Text('${m['slaveAddress'] ?? ''}', style: const TextStyle(fontSize: 11))),
                         DataCell(Text('${m['tankName'] ?? ''} (S$slot)', style: const TextStyle(fontSize: 11))),
@@ -1686,9 +1866,31 @@ class _PollingQueueScreenState extends State<PollingQueueScreen>
                         DataCell(Text('${m['progressPct'] ?? 0}%', style: const TextStyle(fontSize: 11))),
                         DataCell(Text('${m['lastRawPct'] ?? '-'}% / ${m['lastKnownGoodPct'] ?? '-'}%', style: const TextStyle(fontSize: 11))),
                         DataCell(Text('${m['lastValidAtIst'] ?? '--'}', style: const TextStyle(fontSize: 11))),
-                        DataCell(TextButton(
-                          onPressed: _busy ? null : () => _triggerRelearn(devId, slot),
-                          child: const Text('Relearn', style: TextStyle(fontSize: 11)),
+                        DataCell(Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextButton(
+                              onPressed: _busy ? null : () => _triggerRelearn(devId, slot),
+                              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                              child: const Text('Relearn', style: TextStyle(fontSize: 11)),
+                            ),
+                            TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _resetLearning(
+                                        mode: 'selected',
+                                        sensors: [
+                                          {'deviceId': devId, 'sensorSlot': slot}
+                                        ],
+                                        label: '${m['towerName'] ?? ''} S${m['slaveAddress'] ?? ''} Slot $slot',
+                                      ),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                foregroundColor: const Color(0xFFDC2626),
+                              ),
+                              child: const Text('Reset', style: TextStyle(fontSize: 11)),
+                            ),
+                          ],
                         )),
                       ]);
                     }).toList(),

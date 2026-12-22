@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
@@ -35,6 +36,7 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
   String? _error;
   Map<String, dynamic>? _history;
   int? _selectedIdx;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
@@ -42,15 +44,36 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _fetchHistory();
     });
+    _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted && !_loading) {
+        _fetchHistory(silent: true);
+      }
+    });
   }
 
-  Future<void> _fetchHistory() async {
+  @override
+  void didUpdateWidget(covariant TankHistoryChartWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.deviceId != widget.deviceId || oldWidget.sensorSlot != widget.sensorSlot) {
+      _fetchHistory();
+    }
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _fetchHistory({bool silent = false}) async {
     if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-      _selectedIdx = null;
-    });
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+        _selectedIdx = null;
+      });
+    }
     try {
       final api = context.read<AuthProvider>().api;
       final res = await api.get(
@@ -59,14 +82,17 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
       if (!mounted) return;
       setState(() {
         _history = Map<String, dynamic>.from(res as Map);
+        _error = null;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _error = 'History unavailable';
-        _loading = false;
-      });
+      if (!silent) {
+        setState(() {
+          _error = 'History unavailable';
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -109,6 +135,14 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
                 'Min $minPct% · Avg ${avgPct ?? '-'}% · Max $maxPct%',
                 style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
               ),
+            IconButton(
+              tooltip: 'Refresh history',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+              onPressed: _loading ? null : () => _fetchHistory(),
+              icon: Icon(Icons.refresh, size: 14, color: Colors.grey.shade600),
+            ),
           ],
         ),
         const SizedBox(height: 6),

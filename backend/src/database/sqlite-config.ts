@@ -7,6 +7,7 @@ import { AddDeviceRecoveryFreshnessConfig1700000000005 } from './migrations/1700
 import { AddRemainingDeviceTimingColumns1700000000006 } from './migrations/1700000000006-AddRemainingDeviceTimingColumns';
 import { AddTankHistoryAndValidationTables1700000000007 } from './migrations/1700000000007-AddTankHistoryAndValidationTables';
 import { AddLearningProfilesAndMinuteBucket1700000000008 } from './migrations/1700000000008-AddLearningProfilesAndMinuteBucket';
+import { AddBrokerAutoConnectEnabled1700000000009 } from './migrations/1700000000009-AddBrokerAutoConnectEnabled';
 
 export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOptions {
   const isProd = process.env.NODE_ENV === 'production';
@@ -50,6 +51,7 @@ export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOp
       AddRemainingDeviceTimingColumns1700000000006,
       AddTankHistoryAndValidationTables1700000000007,
       AddLearningProfilesAndMinuteBucket1700000000008,
+      AddBrokerAutoConnectEnabled1700000000009,
     ],
     migrationsRun: process.env.DB_RUN_MIGRATIONS === 'true',
   };

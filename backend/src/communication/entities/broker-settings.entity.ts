@@ -29,6 +29,9 @@ export class BrokerSettings {
   @Column({ name: 'client_id', default: 'SAARK_PLATFORM_21D3599C' })
   clientId: string;
 
+  @Column({ name: 'auto_connect_enabled', type: 'boolean', nullable: true, default: null })
+  autoConnectEnabled: boolean | null;
+
   @UpdateDateColumn({ name: 'updated_at' })
   updatedAt: Date;
 }

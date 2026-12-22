@@ -355,6 +355,44 @@ export class SensorValidationEngine {
     return this.buildSnapshot(st, nowMs, nowMonoMs);
   }
 
+  /**
+   * Full Reset Learning for a replaced/changed physical sensor:
+   * clears learned baseline, LKG, buffers, and fault counters so the new sensor
+   * starts fresh INITIAL_LEARNING without inheriting the previous sensor's profile.
+   */
+  resetSensorLearning(
+    id: SensorIdentity,
+    nowMs = Date.now(),
+    nowMonoMs?: number,
+    autoPollingEnabled = true,
+  ): LearningProgressSnapshot {
+    const st = this.ensureTracker(id);
+    st.learningState = autoPollingEnabled ? 'INITIAL_LEARNING' : 'NOT_LEARNED';
+    st.relearningRequired = false;
+    st.learningStartedAtMs = autoPollingEnabled ? nowMs : null;
+    st.learningStartMonoMs = autoPollingEnabled ? (nowMonoMs ?? nowMs) : null;
+    st.learningCompletedAtMs = null;
+    st.totalObservations = 0;
+    st.qualifiedObservations = 0;
+    st.rejectedObservations = 0;
+    st.persistentFaultCount = 0;
+    st.confirmationReadsRequested = 0;
+    st.lastKnownGood = null;
+    st.latestRaw = null;
+    st.latestCandidate = null;
+    st.lastRejectionReason = null;
+    st.insufficientReason = null;
+    st.qualifiedHistory = [];
+    st.learningSamples = [];
+    st.initBuffer = [];
+    st.suspectBuffer = [];
+    st.learnedProfile = null;
+    st.candidateProfile = null;
+    st.quality = 'NO_DATA';
+    st.profileVersion += 1;
+    return this.buildSnapshot(st, nowMs, nowMonoMs);
+  }
+
   restorePersistedState(id: SensorIdentity, saved: AcceptedSensorState): void {
     const st = this.ensureTracker(id);
     st.quality = 'STALE';

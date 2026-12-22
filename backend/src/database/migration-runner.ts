@@ -11,6 +11,7 @@ export const SUPPORTED_MIGRATION_NAMES = new Set([
   'AddRemainingDeviceTimingColumns1700000000006',
   'AddTankHistoryAndValidationTables1700000000007',
   'AddLearningProfilesAndMinuteBucket1700000000008',
+  'AddBrokerAutoConnectEnabled1700000000009',
 ]);
 
 const REQUIRED_SCHEMA_TABLES: Record<string, string[]> = {

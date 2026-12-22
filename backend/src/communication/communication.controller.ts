@@ -134,6 +134,18 @@ export class CommunicationController {
   }
 
   @Roles(RoleName.SUPER_ADMIN)
+  @Post('learning-reset')
+  resetLearning(
+    @Body()
+    dto: {
+      mode: 'selected' | 'all';
+      sensors?: Array<{ deviceId: string; sensorSlot: number }>;
+    },
+  ) {
+    return this.service.resetSensorLearning(dto);
+  }
+
+  @Roles(RoleName.SUPER_ADMIN)
   @Post('polling-selection')
   updatePollingSelection(
     @Body()

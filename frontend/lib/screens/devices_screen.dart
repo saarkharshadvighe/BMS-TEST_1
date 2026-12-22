@@ -319,30 +319,33 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Expanded(
-                child: DropdownButtonFormField<String>(
-                  initialValue: _selectedSocietyFilterId,
-                  decoration:
-                      const InputDecoration(labelText: 'Filter by Society'),
-                  items: [
-                    const DropdownMenuItem(
-                        value: null, child: Text('All Societies')),
-                    ..._societies.map((s) => DropdownMenuItem<String>(
-                          value: s['id'],
-                          child: Text(s['name'] ?? ''),
-                        )),
-                  ],
-                  onChanged: (v) =>
-                      setState(() => _selectedSocietyFilterId = v),
+        if (!widget.readOnlyResidentMode)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _selectedSocietyFilterId,
+                    decoration:
+                        const InputDecoration(labelText: 'Filter by Society'),
+                    items: [
+                      const DropdownMenuItem(
+                          value: null, child: Text('All Societies')),
+                      ..._societies.map((s) => DropdownMenuItem<String>(
+                            value: s['id'],
+                            child: Text(s['name'] ?? ''),
+                          )),
+                    ],
+                    onChanged: (v) =>
+                        setState(() => _selectedSocietyFilterId = v),
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ),
+              ],
+            ),
+          )
+        else
+          const SizedBox(height: 8),
         Expanded(
           child: filteredSocieties.isEmpty
               ? const Center(child: Text('No societies or towers found.'))
