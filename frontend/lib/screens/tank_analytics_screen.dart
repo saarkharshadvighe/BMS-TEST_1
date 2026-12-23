@@ -25,7 +25,6 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
 
   Map<String, dynamic>? _selectedHistory;
   List<Map<String, dynamic>> _selectedAnomalies = [];
-  final Map<String, Map<String, dynamic>> _tankOverviewCache = {};
 
   @override
   void initState() {
@@ -99,7 +98,6 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
           'tankName': (s['tankName']?.toString().trim().isNotEmpty == true)
               ? s['tankName'].toString().trim()
               : 'Tank $slotNum',
-          'capacityLiters': (s['capacityLiters'] as num?)?.toInt(),
         });
       }
     }
@@ -120,8 +118,6 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
       _selectedSocietyId = socId;
       _selectedTankKey = nextKey;
     });
-    // Load quick summary for all tanks in this society
-    await Future.wait(tanks.map(_loadTankSummary));
     if (nextKey != null) {
       await _loadSelectedTankDetails(nextKey);
     } else {
@@ -129,38 +125,6 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
         _selectedHistory = null;
         _selectedAnomalies = [];
       });
-    }
-  }
-
-  Future<void> _loadTankSummary(Map<String, dynamic> tank) async {
-    final key = tank['key'] as String;
-    final devId = tank['deviceId'] as String;
-    final slot = tank['sensorSlot'] as int;
-    try {
-      final api = context.read<AuthProvider>().api;
-      final res = await Future.wait([
-        api.get('/devices/$devId/tanks/$slot/history?range=available&maxPoints=500'),
-        api.get('/devices/$devId/tanks/$slot/anomalies?limit=200'),
-      ]);
-      if (!mounted) return;
-      final hist = Map<String, dynamic>.from(res[0] as Map);
-      final anom = (res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-      final pts = (hist['points'] as List?) ?? const [];
-      final latest = pts.isNotEmpty ? Map<String, dynamic>.from(pts.last as Map) : null;
-      setState(() {
-        _tankOverviewCache[key] = {
-          'sampleCount': hist['sampleCount'] ?? pts.length,
-          'minPct': hist['minPct'],
-          'avgPct': hist['avgPct'],
-          'maxPct': hist['maxPct'],
-          'latestPct': latest?['waterLevelPct'],
-          'latestLiters': latest?['estimatedLiters'],
-          'latestTimeIst': latest?['timestampIst'],
-          'anomalyCount': anom.length,
-        };
-      });
-    } catch (_) {
-      // Keep UI resilient if one tank has no history yet
     }
   }
 
@@ -227,6 +191,9 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
             ?.map((e) => Map<String, dynamic>.from(e as Map))
             .toList() ??
         const <Map<String, dynamic>>[];
+    final latestPoint = histPoints.isNotEmpty ? histPoints.last : null;
+    final latestPct = latestPoint?['waterLevelPct'];
+    final latestQuality = latestPoint?['quality']?.toString() ?? 'NO_DATA';
 
     final typeCounts = <String, int>{};
     for (final a in _selectedAnomalies) {
@@ -238,371 +205,250 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
       onRefresh: _loadInventory,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Header & Society Selector
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: cardColor,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: borderColor),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.analytics_outlined, color: Color(0xFF0284C7), size: 20),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'Society Tank Graphs & Fluctuations',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                        ),
+            // Top Title + Society & Particular Tank Selectors (matching mockup)
+            LayoutBuilder(
+              builder: (ctx, box) {
+                final isWide = box.maxWidth > 820;
+                final headerTitle = Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                      IconButton(
-                        tooltip: 'Refresh all',
-                        onPressed: _loadInventory,
-                        icon: const Icon(Icons.refresh, size: 20),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  LayoutBuilder(
-                    builder: (ctx, box) {
-                      final isWide = box.maxWidth > 600;
-                      final socDrop = DropdownButtonFormField<String>(
-                        initialValue: _selectedSocietyId,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Society',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        items: _societies
-                            .map((s) => DropdownMenuItem<String>(
-                                  value: s['id']?.toString(),
-                                  child: Text(s['name']?.toString() ?? 'Society'),
-                                ))
-                            .toList(),
-                        onChanged: (v) => _onSocietyChanged(v),
-                      );
-                      final tankDrop = DropdownButtonFormField<String>(
-                        initialValue: _selectedTankKey,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Particular Tank',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        items: tanks
-                            .map((t) => DropdownMenuItem<String>(
-                                  value: t['key'] as String,
-                                  child: Text(
-                                    '${t['towerName']} · ${t['tankName']} (S${t['slaveAddress']} Slot ${t['sensorSlot']})',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) _loadSelectedTankDetails(v);
-                        },
-                      );
-                      if (isWide) {
-                        return Row(
-                          children: [
-                            Expanded(child: socDrop),
-                            const SizedBox(width: 12),
-                            Expanded(child: tankDrop),
-                          ],
-                        );
-                      }
-                      return Column(
+                      child: const Icon(Icons.trending_up, color: Color(0xFF0D9488), size: 22),
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          socDrop,
-                          const SizedBox(height: 10),
-                          tankDrop,
+                          const Text(
+                            'Society Tank Graphs & Fluctuations',
+                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                          ),
+                          Text(
+                            'Real-time tank level, history and sensor analysis',
+                            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                          ),
                         ],
-                      );
+                      ),
+                    ),
+                  ],
+                );
+
+                final socDrop = Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: borderColor),
+                  ),
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _selectedSocietyId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Society',
+                      prefixIcon: Icon(Icons.apartment, size: 18),
+                      border: InputBorder.none,
+                      isDense: true,
+                    ),
+                    items: _societies
+                        .map((s) => DropdownMenuItem<String>(
+                              value: s['id']?.toString(),
+                              child: Text(s['name']?.toString() ?? 'Society'),
+                            ))
+                        .toList(),
+                    onChanged: (v) => _onSocietyChanged(v),
+                  ),
+                );
+
+                final tankDrop = Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: cardColor,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: borderColor),
+                  ),
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _selectedTankKey,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Particular Tank',
+                      prefixIcon: Icon(Icons.water_damage_outlined, size: 18, color: Color(0xFF0D9488)),
+                      border: InputBorder.none,
+                      isDense: true,
+                    ),
+                    items: tanks
+                        .map((t) => DropdownMenuItem<String>(
+                              value: t['key'] as String,
+                              child: Text(
+                                '${t['towerName']} · ${t['tankName']} (S${t['slaveAddress']} Slot ${t['sensorSlot']})',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) _loadSelectedTankDetails(v);
                     },
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
+                );
 
-            // Society-wise Tank Summary Grid
-            if (tanks.isEmpty)
+                if (isWide) {
+                  return Row(
+                    children: [
+                      Expanded(flex: 4, child: headerTitle),
+                      const SizedBox(width: 12),
+                      Expanded(flex: 3, child: socDrop),
+                      const SizedBox(width: 10),
+                      Expanded(flex: 3, child: tankDrop),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    headerTitle,
+                    const SizedBox(height: 12),
+                    socDrop,
+                    const SizedBox(height: 8),
+                    tankDrop,
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 14),
+
+            if (selectedTank == null)
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
                   color: cardColor,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: borderColor),
                 ),
                 child: const Text('No configured tanks found in this society.'),
               )
             else ...[
-              Text(
-                'All Tanks in Society (${tanks.length})',
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 8),
+              // 4 KPI Cards Row (matching mockup)
               LayoutBuilder(
                 builder: (ctx, box) {
-                  final cols = box.maxWidth > 1000
-                      ? 4
-                      : (box.maxWidth > 680 ? 3 : (box.maxWidth > 420 ? 2 : 1));
-                  final spacing = 8.0;
+                  final cols = box.maxWidth > 860 ? 4 : 2;
+                  const spacing = 10.0;
                   final cardW = (box.maxWidth - spacing * (cols - 1)) / cols;
                   return Wrap(
                     spacing: spacing,
                     runSpacing: spacing,
-                    children: tanks.map((t) {
-                      final key = t['key'] as String;
-                      final isSel = key == _selectedTankKey;
-                      final ov = _tankOverviewCache[key];
-                      final anomCnt = (ov?['anomalyCount'] as int?) ?? 0;
-                      return InkWell(
-                        onTap: () => _loadSelectedTankDetails(key),
-                        borderRadius: BorderRadius.circular(10),
-                        child: Container(
-                          width: cardW,
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: cardColor,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: isSel ? const Color(0xFF0284C7) : borderColor,
-                              width: isSel ? 1.8 : 1,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '${t['towerName']} · ${t['tankName']}',
-                                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: (anomCnt > 0 ? const Color(0xFFD97706) : const Color(0xFF16A34A))
-                                          .withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      '$anomCnt fluc',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                        color: anomCnt > 0 ? const Color(0xFFD97706) : const Color(0xFF16A34A),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                ov == null
-                                    ? 'Loading...'
-                                    : 'Now: ${ov['latestPct'] ?? '-'}%',
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                ov == null
-                                    ? 'Samples: --'
-                                    : '${ov['sampleCount'] ?? 0} pts · Min ${ov['minPct'] ?? '-'}% · Max ${ov['maxPct'] ?? '-'}%',
-                                style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }).toList(),
+                    children: [
+                      _statCard(
+                        width: cardW,
+                        cardColor: cardColor,
+                        borderColor: borderColor,
+                        icon: Icons.storage_rounded,
+                        iconColor: const Color(0xFF0284C7),
+                        label: 'Stored Samples (2d)',
+                        value: '${_selectedHistory?['sampleCount'] ?? histPoints.length}',
+                      ),
+                      _statCard(
+                        width: cardW,
+                        cardColor: cardColor,
+                        borderColor: borderColor,
+                        icon: Icons.monitor_heart_outlined,
+                        iconColor: _selectedAnomalies.isNotEmpty
+                            ? const Color(0xFFD97706)
+                            : const Color(0xFF0D9488),
+                        label: 'Sensor Fluctuations',
+                        value: '${_selectedAnomalies.length}',
+                      ),
+                      _statCard(
+                        width: cardW,
+                        cardColor: cardColor,
+                        borderColor: borderColor,
+                        icon: Icons.bar_chart_rounded,
+                        iconColor: const Color(0xFF475569),
+                        label: 'Min / Avg / Max',
+                        value:
+                            '${_selectedHistory?['minPct'] ?? '-'}% / ${_selectedHistory?['avgPct'] ?? '-'}% / ${_selectedHistory?['maxPct'] ?? '-'}%',
+                      ),
+                      _statCard(
+                        width: cardW,
+                        cardColor: cardColor,
+                        borderColor: borderColor,
+                        icon: Icons.water_drop_outlined,
+                        iconColor: const Color(0xFF0D9488),
+                        label: 'Current Level',
+                        value: latestPct != null ? '$latestPct%' : '--',
+                        trailingBadge: _qualityBadge(latestQuality),
+                      ),
+                    ],
                   );
                 },
               ),
-            ],
-
-            // Selected Tank Deep Dive: Scrollable Graph + Fluctuation Count + History Table
-            if (selectedTank != null) ...[
               const SizedBox(height: 14),
+
+              // Main Tall Graph Card
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: cardColor,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: borderColor),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${selectedTank['towerName']} · ${selectedTank['tankName']} (Slave ${selectedTank['slaveAddress']}, Slot ${selectedTank['sensorSlot']})',
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _kpiBox('Stored Samples (2d)', '${_selectedHistory?['sampleCount'] ?? histPoints.length}',
-                            const Color(0xFF0284C7), isDark),
-                        _kpiBox('Sensor Fluctuations', '${_selectedAnomalies.length}',
-                            _selectedAnomalies.isNotEmpty ? const Color(0xFFD97706) : const Color(0xFF16A34A), isDark),
-                        _kpiBox('Min / Avg / Max',
-                            '${_selectedHistory?['minPct'] ?? '-'}% / ${_selectedHistory?['avgPct'] ?? '-'}% / ${_selectedHistory?['maxPct'] ?? '-'}%',
-                            const Color(0xFF475569), isDark),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TankHistoryChartWidget(
-                      key: ValueKey('analytics_${selectedTank['key']}'),
-                      deviceId: selectedTank['deviceId'] as String,
-                      sensorSlot: selectedTank['sensorSlot'] as int,
-                      tankName: selectedTank['tankName'] as String,
-                    ),
-                    const SizedBox(height: 14),
-                    if (_loadingTank)
-                      const LinearProgressIndicator(minHeight: 2)
-                    else ...[
-                      Row(
-                        children: [
-                          const Icon(Icons.warning_amber_rounded, size: 17, color: Color(0xFFD97706)),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              'Sensor Fluctuations & Anomaly Events (${_selectedAnomalies.length})',
-                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (typeCounts.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: typeCounts.entries
-                              .map((e) => Chip(
-                                    visualDensity: VisualDensity.compact,
-                                    label: Text('${e.key}: ${e.value}', style: const TextStyle(fontSize: 10.5)),
-                                  ))
-                              .toList(),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
-                      if (_selectedAnomalies.isEmpty)
-                        Text(
-                          'No sensor fluctuations or anomalies recorded for this tank yet.',
-                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                        )
-                      else
-                        ListView.separated(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: _selectedAnomalies.length > 40 ? 40 : _selectedAnomalies.length,
-                          separatorBuilder: (_, __) => Divider(height: 10, color: borderColor),
-                          itemBuilder: (_, idx) {
-                            final a = _selectedAnomalies[idx];
-                            final ts = a['detectedAtIst']?.toString() ??
-                                IstTime.formatDateTime12h(a['detectedAtUtc']?.toString());
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFD97706).withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Text(
-                                        '${a['anomalyType'] ?? 'ANOMALY'} (${a['severity'] ?? ''})',
-                                        style: const TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFFD97706),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        '$ts IST',
-                                        style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  'Raw: ${a['rawPct'] ?? '-'}% (V1: ${a['rawValue1'] ?? '-'}) → Trusted Held: ${a['acceptedPct'] ?? '-'}%',
-                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                                ),
-                                if (a['reason'] != null)
-                                  Text(
-                                    '${a['reason']}',
-                                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                                  ),
-                              ],
-                            );
-                          },
-                        ),
-                      const SizedBox(height: 14),
-                      const Text(
-                        'Recent 1-Minute Validated Readings (Latest 30)',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 6),
-                      if (histPoints.isEmpty)
-                        Text(
-                          'No validated 1-minute readings stored yet.',
-                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                        )
-                      else
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: DataTable(
-                            headingRowHeight: 30,
-                            dataRowMinHeight: 28,
-                            dataRowMaxHeight: 34,
-                            columnSpacing: 16,
-                            columns: const [
-                              DataColumn(label: Text('Time (IST)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                              DataColumn(label: Text('Level %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                              DataColumn(label: Text('Raw V1', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                              DataColumn(label: Text('Quality', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                            ],
-                            rows: histPoints.reversed.take(30).map((p) {
-                              return DataRow(cells: [
-                                DataCell(Text('${p['timestampIst'] ?? ''}', style: const TextStyle(fontSize: 11))),
-                                DataCell(Text('${p['waterLevelPct'] ?? '-'}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
-                                DataCell(Text('${p['value1'] ?? '-'}', style: const TextStyle(fontSize: 11))),
-                                DataCell(Text('${p['quality'] ?? ''}', style: const TextStyle(fontSize: 11))),
-                              ]);
-                            }).toList(),
-                          ),
-                        ),
-                    ],
-                  ],
+                child: TankHistoryChartWidget(
+                  key: ValueKey('analytics_${selectedTank['key']}'),
+                  deviceId: selectedTank['deviceId'] as String,
+                  sensorSlot: selectedTank['sensorSlot'] as int,
+                  tankName: selectedTank['tankName'] as String,
+                  chartHeight: 200,
+                  inlineRangeChips: true,
                 ),
               ),
+              const SizedBox(height: 14),
+
+              if (_loadingTank)
+                const LinearProgressIndicator(minHeight: 2)
+              else
+                LayoutBuilder(
+                  builder: (ctx, box) {
+                    final isTwoCol = box.maxWidth > 860;
+                    final fluctuationsCard = _buildFluctuationsCard(
+                      cardColor,
+                      borderColor,
+                      typeCounts,
+                    );
+                    final readingsCard = _buildReadingsCard(
+                      cardColor,
+                      borderColor,
+                      histPoints,
+                    );
+
+                    if (isTwoCol) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: fluctuationsCard),
+                          const SizedBox(width: 14),
+                          Expanded(child: readingsCard),
+                        ],
+                      );
+                    }
+                    return Column(
+                      children: [
+                        fluctuationsCard,
+                        const SizedBox(height: 14),
+                        readingsCard,
+                      ],
+                    );
+                  },
+                ),
             ],
           ],
         ),
@@ -610,21 +456,276 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
     );
   }
 
-  Widget _kpiBox(String label, String value, Color color, bool isDark) {
+  Widget _statCard({
+    required double width,
+    required Color cardColor,
+    required Color borderColor,
+    required IconData icon,
+    required Color iconColor,
+    required String label,
+    required String value,
+    Widget? trailingBadge,
+  }) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      width: width,
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: isDark ? 0.18 : 0.09),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
+        color: cardColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: iconColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: iconColor, size: 20),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          if (trailingBadge != null) trailingBadge,
+        ],
+      ),
+    );
+  }
+
+  Widget _qualityBadge(String quality) {
+    final isValid = quality.toUpperCase() == 'VALID';
+    final color = isValid ? const Color(0xFF16A34A) : const Color(0xFFD97706);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(isValid ? Icons.check : Icons.info_outline, size: 12, color: color),
+          const SizedBox(width: 3),
+          Text(
+            quality,
+            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: color),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFluctuationsCard(
+    Color cardColor,
+    Color borderColor,
+    Map<String, int> typeCounts,
+  ) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(label, style: TextStyle(fontSize: 10, color: color, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 2),
-          Text(value, style: TextStyle(fontSize: 13, color: color, fontWeight: FontWeight.w800)),
+          Row(
+            children: [
+              const Icon(Icons.monitor_heart_outlined, size: 18, color: Color(0xFF0D9488)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Sensor Fluctuations & Anomaly Events (${_selectedAnomalies.length})',
+                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          if (typeCounts.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: typeCounts.entries
+                  .map((e) => Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('${e.key}: ${e.value}', style: const TextStyle(fontSize: 10.5)),
+                      ))
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (_selectedAnomalies.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Icon(Icons.assignment_turned_in_outlined,
+                          size: 28, color: Color(0xFF0D9488)),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'No sensor fluctuations or anomalies\nrecorded for this tank yet.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: _selectedAnomalies.length > 40 ? 40 : _selectedAnomalies.length,
+                separatorBuilder: (_, __) => Divider(height: 10, color: borderColor),
+                itemBuilder: (_, idx) {
+                  final a = _selectedAnomalies[idx];
+                  final ts = a['detectedAtIst']?.toString() ??
+                      IstTime.formatDateTime12h(a['detectedAtUtc']?.toString());
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFD97706).withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '${a['anomalyType'] ?? 'ANOMALY'} (${a['severity'] ?? ''})',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFD97706),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '$ts IST',
+                              style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Raw: ${a['rawPct'] ?? '-'}% (V1: ${a['rawValue1'] ?? '-'}) → Trusted Held: ${a['acceptedPct'] ?? '-'}%',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                      ),
+                      if (a['reason'] != null)
+                        Text(
+                          '${a['reason']}',
+                          style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReadingsCard(
+    Color cardColor,
+    Color borderColor,
+    List<Map<String, dynamic>> histPoints,
+  ) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.article_outlined, size: 18, color: Color(0xFF0D9488)),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Recent 1-Minute Validated Readings (Latest 30)',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (histPoints.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Text(
+                'No validated 1-minute readings stored yet.',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              ),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 260),
+              child: SingleChildScrollView(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: DataTable(
+                    headingRowHeight: 30,
+                    dataRowMinHeight: 30,
+                    dataRowMaxHeight: 36,
+                    columnSpacing: 18,
+                    columns: const [
+                      DataColumn(label: Text('Time (IST)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataColumn(label: Text('Level %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataColumn(label: Text('Raw V1', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                      DataColumn(label: Text('Quality', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                    ],
+                    rows: histPoints.reversed.take(30).map((p) {
+                      return DataRow(cells: [
+                        DataCell(Text('${p['timestampIst'] ?? ''}', style: const TextStyle(fontSize: 11))),
+                        DataCell(Text('${p['waterLevelPct'] ?? '-'}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+                        DataCell(Text('${p['value1'] ?? '-'}', style: const TextStyle(fontSize: 11))),
+                        DataCell(_qualityBadge('${p['quality'] ?? ''}')),
+                      ]);
+                    }).toList(),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
