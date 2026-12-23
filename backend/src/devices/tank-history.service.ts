@@ -376,15 +376,19 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
       start = yesterdayStartUtc;
     }
 
-    const rows = await this.historyRepo.find({
-      where: {
-        deviceId,
-        sensorSlot,
-        observedAtUtc: Between(start, end),
-      },
-      order: { observedAtUtc: 'ASC' },
-      take: 3000,
-    });
+    const rows = await this.historyRepo
+      .createQueryBuilder('h')
+      .where('h.device_id = :deviceId', { deviceId })
+      .andWhere('h.sensor_slot = :sensorSlot', { sensorSlot })
+      .andWhere('julianday(h.observed_at_utc) >= julianday(:startIso)', {
+        startIso: start.toISOString(),
+      })
+      .andWhere('julianday(h.observed_at_utc) <= julianday(:endIso)', {
+        endIso: end.toISOString(),
+      })
+      .orderBy('julianday(h.observed_at_utc)', 'ASC')
+      .take(3000)
+      .getMany();
 
     const maxPoints = Math.min(500, Math.max(20, Number(opts.maxPoints || 240)));
     const dev = await this.deviceRepo.findOne({ where: { id: deviceId } });
@@ -409,6 +413,7 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
       for (let i = 0; i < maxPoints; i++) {
         sampled.push(rows[Math.min(rows.length - 1, Math.floor(i * step))]);
       }
+      sampled[sampled.length - 1] = rows[rows.length - 1];
     }
 
     const points = sampled.map((r) => ({
