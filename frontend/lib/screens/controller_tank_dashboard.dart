@@ -727,18 +727,20 @@ class TankCardWidget extends StatelessWidget {
                     cursor: onOpenSettings != null
                         ? SystemMouseCursors.click
                         : SystemMouseCursors.basic,
-                    child: SizedBox(
-                      width: 156,
-                      height: 205,
-                      child: _Animated3DTank(
-                        fillFraction: hasLevel
-                            ? (levelPercent.clamp(0, 100) / 100.0)
-                            : 0.0,
-                        upperFraction: (upperLevel.clamp(0, 100) / 100.0),
-                        lowerFraction: (lowerLevel.clamp(0, 100) / 100.0),
-                        isOnline: isOnline,
-                        hasData: hasLevel,
-                        isStale: isStale || (!isOnline && hasLevel),
+                    child: RepaintBoundary(
+                      child: SizedBox(
+                        width: 156,
+                        height: 205,
+                        child: _Animated3DTank(
+                          fillFraction: hasLevel
+                              ? (levelPercent.clamp(0, 100) / 100.0)
+                              : 0.0,
+                          upperFraction: (upperLevel.clamp(0, 100) / 100.0),
+                          lowerFraction: (lowerLevel.clamp(0, 100) / 100.0),
+                          isOnline: isOnline,
+                          hasData: hasLevel,
+                          isStale: isStale || (!isOnline && hasLevel),
+                        ),
                       ),
                     ),
                   ),
