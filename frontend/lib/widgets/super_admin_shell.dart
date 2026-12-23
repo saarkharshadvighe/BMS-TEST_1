@@ -11,6 +11,7 @@ import '../screens/towers_screen.dart';
 import '../screens/devices_screen.dart';
 import '../screens/broker_settings_screen.dart';
 import '../screens/polling_queue_screen.dart';
+import '../screens/tank_analytics_screen.dart';
 import '../screens/residents_screen.dart';
 import '../screens/hierarchy_explorer_screen.dart';
 import '../screens/audit_logs_screen.dart';
@@ -52,6 +53,8 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
         return const BrokerSettingsScreen();
       case 'polling_queue':
         return const PollingQueueScreen();
+      case 'tank_analytics':
+        return const TankAnalyticsScreen();
       case 'people':
         return const ResidentsScreen();
       case 'hierarchy':
@@ -182,6 +185,9 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
                       closeDrawer: isDrawer),
                   _navItem('polling_queue', Icons.queue_outlined,
                       'Polling & Queue',
+                      closeDrawer: isDrawer),
+                  _navItem('tank_analytics', Icons.analytics_outlined,
+                      'Tank Graphs',
                       closeDrawer: isDrawer),
                   _navItem('people', Icons.people_outline, 'People',
                       closeDrawer: isDrawer),

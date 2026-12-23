@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
@@ -37,16 +38,17 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
   Map<String, dynamic>? _history;
   int? _selectedIdx;
   Timer? _refreshTimer;
+  final ScrollController _scrollCtrl = ScrollController();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _fetchHistory();
+      if (mounted) _fetchHistory(scrollToEnd: true);
     });
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted && !_loading) {
-        _fetchHistory(silent: true);
+        _fetchHistory(silent: true, scrollToEnd: false);
       }
     });
   }
@@ -55,17 +57,48 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
   void didUpdateWidget(covariant TankHistoryChartWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.deviceId != widget.deviceId || oldWidget.sensorSlot != widget.sensorSlot) {
-      _fetchHistory();
+      _fetchHistory(scrollToEnd: true);
     }
   }
 
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _fetchHistory({bool silent = false}) async {
+  /// For zoomed ranges (1h/6h/12h), fetch the full 2-day available dataset
+  /// so the user can scroll left/right across earlier time windows.
+  String get _apiRange {
+    if (_range == '1h' || _range == '6h' || _range == '12h') {
+      return 'available';
+    }
+    return _range;
+  }
+
+  int get _apiMaxPoints => (_apiRange == 'available' || _range == '24h') ? 500 : 240;
+
+  void _jumpToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrollCtrl.hasClients) {
+        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+      }
+    });
+  }
+
+  void _scrollBy(double delta) {
+    if (!_scrollCtrl.hasClients) return;
+    final target = (_scrollCtrl.offset + delta)
+        .clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+    _scrollCtrl.animateTo(
+      target,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  Future<void> _fetchHistory({bool silent = false, bool scrollToEnd = false}) async {
     if (!mounted) return;
     if (!silent) {
       setState(() {
@@ -77,7 +110,7 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
     try {
       final api = context.read<AuthProvider>().api;
       final res = await api.get(
-        '/devices/${widget.deviceId}/tanks/${widget.sensorSlot}/history?range=$_range&maxPoints=240',
+        '/devices/${widget.deviceId}/tanks/${widget.sensorSlot}/history?range=$_apiRange&maxPoints=$_apiMaxPoints',
       );
       if (!mounted) return;
       setState(() {
@@ -85,6 +118,7 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
         _error = null;
         _loading = false;
       });
+      if (scrollToEnd) _jumpToLatest();
     } catch (e) {
       if (!mounted) return;
       if (!silent) {
@@ -94,6 +128,34 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
         });
       }
     }
+  }
+
+  double _windowHours() {
+    switch (_range) {
+      case '1h':
+        return 1.0;
+      case '6h':
+        return 6.0;
+      case '12h':
+        return 12.0;
+      case '24h':
+        return 24.0;
+      default:
+        return 0.0; // fit viewport
+    }
+  }
+
+  double _computeCanvasWidth(double viewportW, List<Map<String, dynamic>> points) {
+    if (points.length < 2) return viewportW;
+    final winHours = _windowHours();
+    if (winHours <= 0) return viewportW;
+    final firstTs = DateTime.tryParse(points.first['timestamp']?.toString() ?? '');
+    final lastTs = DateTime.tryParse(points.last['timestamp']?.toString() ?? '');
+    if (firstTs == null || lastTs == null) return viewportW;
+    final totalHours = lastTs.difference(firstTs).inSeconds / 3600.0;
+    if (totalHours <= winHours) return viewportW;
+    final ratio = (totalHours / winHours).clamp(1.0, 24.0);
+    return (viewportW * ratio).clamp(viewportW, 3600.0);
   }
 
   @override
@@ -140,7 +202,7 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
               visualDensity: VisualDensity.compact,
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-              onPressed: _loading ? null : () => _fetchHistory(),
+              onPressed: _loading ? null : () => _fetchHistory(scrollToEnd: true),
               icon: Icon(Icons.refresh, size: 14, color: Colors.grey.shade600),
             ),
           ],
@@ -157,7 +219,7 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
                 visualDensity: VisualDensity.compact,
                 onSelected: (_) {
                   setState(() => _range = entry.key);
-                  _fetchHistory();
+                  _fetchHistory(scrollToEnd: true);
                 },
               ),
           ],
@@ -173,7 +235,7 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
             children: [
               Expanded(child: Text(_error!, style: const TextStyle(fontSize: 11, color: Colors.red))),
               TextButton.icon(
-                onPressed: _fetchHistory,
+                onPressed: () => _fetchHistory(scrollToEnd: true),
                 icon: const Icon(Icons.refresh, size: 14),
                 label: const Text('Retry', style: TextStyle(fontSize: 11)),
               ),
@@ -196,21 +258,100 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
             ),
           LayoutBuilder(
             builder: (ctx, box) {
-              return GestureDetector(
-                onTapDown: (details) {
-                  if (points.isEmpty || box.maxWidth <= 0) return;
-                  final idx = ((details.localPosition.dx / box.maxWidth) * (points.length - 1))
-                      .round()
-                      .clamp(0, points.length - 1);
-                  setState(() => _selectedIdx = idx);
-                },
-                child: SizedBox(
-                  height: 92,
-                  width: double.infinity,
-                  child: CustomPaint(
-                    painter: _GapAwareLinePainter(points: points),
+              const yAxisWidth = 28.0;
+              final viewportW = (box.maxWidth - yAxisWidth).clamp(40.0, box.maxWidth);
+              final canvasW = _computeCanvasWidth(viewportW, points);
+              final isScrollable = canvasW > viewportW + 2;
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    height: 98,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width: yAxisWidth,
+                          child: CustomPaint(painter: _YAxisPainter()),
+                        ),
+                        Expanded(
+                          child: ScrollConfiguration(
+                            behavior: ScrollConfiguration.of(ctx).copyWith(
+                              dragDevices: {
+                                PointerDeviceKind.touch,
+                                PointerDeviceKind.mouse,
+                                PointerDeviceKind.trackpad,
+                              },
+                            ),
+                            child: Scrollbar(
+                              controller: _scrollCtrl,
+                              thumbVisibility: isScrollable,
+                              thickness: 4,
+                              child: SingleChildScrollView(
+                                controller: _scrollCtrl,
+                                scrollDirection: Axis.horizontal,
+                                child: GestureDetector(
+                                  onTapDown: (details) {
+                                    if (points.isEmpty || canvasW <= 0) return;
+                                    final nearest = _findNearestPointIndex(
+                                      points,
+                                      details.localPosition.dx,
+                                      canvasW,
+                                    );
+                                    setState(() => _selectedIdx = nearest);
+                                  },
+                                  child: SizedBox(
+                                    width: canvasW,
+                                    height: 98,
+                                    child: CustomPaint(
+                                      painter: _GapAwareLinePainter(
+                                        points: points,
+                                        selectedIdx: _selectedIdx,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                  if (isScrollable)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Scroll / drag timeline (${_range.toUpperCase()} view)',
+                            style: TextStyle(fontSize: 9.5, color: Colors.grey.shade600),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                onTap: () => _scrollBy(-viewportW * 0.8),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  child: Icon(Icons.chevron_left, size: 16, color: Colors.grey.shade700),
+                                ),
+                              ),
+                              InkWell(
+                                onTap: () => _scrollBy(viewportW * 0.8),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  child: Icon(Icons.chevron_right, size: 16, color: Colors.grey.shade700),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               );
             },
           ),
@@ -218,26 +359,88 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
       ],
     );
   }
+
+  static int _findNearestPointIndex(
+    List<Map<String, dynamic>> points,
+    double tapX,
+    double width,
+  ) {
+    if (points.length <= 1) return 0;
+    final firstTs = DateTime.tryParse(points.first['timestamp']?.toString() ?? '');
+    final lastTs = DateTime.tryParse(points.last['timestamp']?.toString() ?? '');
+    final totalMs = (firstTs != null && lastTs != null)
+        ? lastTs.difference(firstTs).inMilliseconds
+        : 0;
+    const padRight = 8.0;
+    final drawW = (width - padRight).clamp(10.0, width);
+
+    int bestIdx = 0;
+    double bestDist = double.infinity;
+    for (int i = 0; i < points.length; i++) {
+      final ts = DateTime.tryParse(points[i]['timestamp']?.toString() ?? '');
+      final x = (totalMs > 0 && firstTs != null && ts != null)
+          ? (ts.difference(firstTs).inMilliseconds / totalMs) * drawW
+          : (i / (points.length - 1)) * drawW;
+      final d = (x - tapX).abs();
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+}
+
+class _YAxisPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    const bottomPad = 18.0;
+    final chartH = (size.height - bottomPad - 4).clamp(10.0, size.height);
+    final axisPaint = Paint()
+      ..color = Colors.grey.withValues(alpha: 0.28)
+      ..strokeWidth = 1;
+    canvas.drawLine(
+      Offset(size.width - 1, 4),
+      Offset(size.width - 1, chartH + 4),
+      axisPaint,
+    );
+
+    void drawLabel(String text, double y) {
+      final tp = TextPainter(
+        text: TextSpan(text: text, style: TextStyle(fontSize: 8.5, color: Colors.grey.shade600)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(0, y));
+    }
+
+    drawLabel('100%', 2);
+    drawLabel('50%', chartH * 0.5 - 2);
+    drawLabel('0%', chartH - 4);
+  }
+
+  @override
+  bool shouldRepaint(covariant _YAxisPainter oldDelegate) => false;
 }
 
 class _GapAwareLinePainter extends CustomPainter {
   final List<Map<String, dynamic>> points;
-  _GapAwareLinePainter({required this.points});
+  final int? selectedIdx;
+  _GapAwareLinePainter({required this.points, this.selectedIdx});
 
   @override
   void paint(Canvas canvas, Size size) {
     if (points.isEmpty) return;
-    const leftPad = 28.0;
-    const bottomPad = 14.0;
-    final chartW = (size.width - leftPad - 4).clamp(10.0, size.width);
+    const padRight = 8.0;
+    const bottomPad = 18.0;
+    final chartW = (size.width - padRight).clamp(10.0, size.width);
     final chartH = (size.height - bottomPad - 4).clamp(10.0, size.height);
 
     final gridPaint = Paint()
       ..color = Colors.grey.withValues(alpha: 0.22)
       ..strokeWidth = 1;
-    canvas.drawLine(Offset(leftPad, 4), Offset(leftPad, chartH + 4), gridPaint);
-    canvas.drawLine(Offset(leftPad, chartH * 0.5 + 4), Offset(leftPad + chartW, chartH * 0.5 + 4), gridPaint);
-    canvas.drawLine(Offset(leftPad, chartH + 4), Offset(leftPad + chartW, chartH + 4), gridPaint);
+    canvas.drawLine(const Offset(0, 4), Offset(chartW, 4), gridPaint);
+    canvas.drawLine(Offset(0, chartH * 0.5 + 4), Offset(chartW, chartH * 0.5 + 4), gridPaint);
+    canvas.drawLine(Offset(0, chartH + 4), Offset(chartW, chartH + 4), gridPaint);
 
     void drawLabel(String text, Offset pos) {
       final tp = TextPainter(
@@ -247,15 +450,30 @@ class _GapAwareLinePainter extends CustomPainter {
       tp.paint(canvas, pos);
     }
 
-    drawLabel('100%', const Offset(0, 2));
-    drawLabel('50%', Offset(2, chartH * 0.5 - 2));
-    drawLabel('0%', Offset(6, chartH - 4));
+    final firstTs = DateTime.tryParse(points.first['timestamp']?.toString() ?? '');
+    final lastTs = DateTime.tryParse(points.last['timestamp']?.toString() ?? '');
+    final totalMs = (firstTs != null && lastTs != null)
+        ? lastTs.difference(firstTs).inMilliseconds
+        : 0;
 
-    final firstLabel = IstTime.formatShortTime12h(points.first['timestamp']?.toString());
-    final lastLabel = IstTime.formatShortTime12h(points.last['timestamp']?.toString());
-    drawLabel(firstLabel, Offset(leftPad, chartH + 5));
-    if (points.length > 1) {
-      drawLabel(lastLabel, Offset(leftPad + chartW - 42, chartH + 5));
+    // Draw periodic X-axis time ticks so scrolling always shows IST timestamps
+    if (totalMs > 0 && firstTs != null) {
+      final tickCount = (chartW / 76).floor().clamp(1, 30);
+      for (int t = 0; t <= tickCount; t++) {
+        final frac = tickCount == 0 ? 0.0 : t / tickCount;
+        final x = (frac * chartW).clamp(0.0, chartW - 44);
+        final tickDt = firstTs.add(Duration(milliseconds: (totalMs * frac).round()));
+        final label = IstTime.formatShortTime12h(tickDt.toIso8601String());
+        drawLabel(label, Offset(x, chartH + 6));
+      }
+    } else {
+      drawLabel(IstTime.formatShortTime12h(points.first['timestamp']?.toString()), Offset(0, chartH + 6));
+      if (points.length > 1) {
+        drawLabel(
+          IstTime.formatShortTime12h(points.last['timestamp']?.toString()),
+          Offset((chartW - 44).clamp(0, chartW), chartH + 6),
+        );
+      }
     }
 
     final linePaint = Paint()
@@ -263,27 +481,34 @@ class _GapAwareLinePainter extends CustomPainter {
       ..strokeWidth = 2
       ..style = PaintingStyle.stroke;
     final dotPaint = Paint()..color = const Color(0xFF0284C7);
+    final selectedPaint = Paint()..color = const Color(0xFFF59E0B);
 
     Offset? prevOffset;
     DateTime? prevTime;
     for (int i = 0; i < points.length; i++) {
       final pct = ((points[i]['waterLevelPct'] as num?)?.toDouble() ?? 0).clamp(0, 100);
       final ts = DateTime.tryParse(points[i]['timestamp']?.toString() ?? '');
-      final x = leftPad + (points.length == 1 ? chartW / 2 : (i / (points.length - 1)) * chartW);
+      final x = (totalMs > 0 && firstTs != null && ts != null)
+          ? (ts.difference(firstTs).inMilliseconds / totalMs) * chartW
+          : (points.length == 1 ? chartW / 2 : (i / (points.length - 1)) * chartW);
       final y = 4 + chartH - (pct / 100.0) * chartH;
       final pt = Offset(x, y);
 
-      // Do not interpolate across gaps > 2 minutes (1-minute resolution)
       final isGap = prevTime != null && ts != null && ts.difference(prevTime).inMinutes > 2;
       if (prevOffset != null && !isGap) {
         canvas.drawLine(prevOffset, pt, linePaint);
       }
-      canvas.drawCircle(pt, 2.2, dotPaint);
+      if (selectedIdx == i) {
+        canvas.drawCircle(pt, 4.2, selectedPaint);
+      } else {
+        canvas.drawCircle(pt, 2.2, dotPaint);
+      }
       prevOffset = pt;
       prevTime = ts;
     }
   }
 
   @override
-  bool shouldRepaint(covariant _GapAwareLinePainter oldDelegate) => oldDelegate.points != points;
+  bool shouldRepaint(covariant _GapAwareLinePainter oldDelegate) =>
+      oldDelegate.points != points || oldDelegate.selectedIdx != selectedIdx;
 }
