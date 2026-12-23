@@ -447,7 +447,7 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                 crossAxisCount: crossAxisCount,
                                 mainAxisSpacing: 12,
                                 crossAxisSpacing: 12,
-                                mainAxisExtent: width < 500 ? 660 : 620,
+                                mainAxisExtent: width < 500 ? 700 : 660,
                               ),
                               itemCount: tanks.length,
                               itemBuilder: (ctx, i) {
@@ -663,9 +663,10 @@ class TankCardWidget extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             // Header: Tank Name + Sensor Type subtitle + Settings icon
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -714,32 +715,30 @@ class TankCardWidget extends StatelessWidget {
             ),
             const SizedBox(height: 10),
 
-            // 3D Cylindrical Tank Graphic (double-click %/OFFLINE to open settings if permitted)
-            Expanded(
-              child: Center(
-                child: Tooltip(
-                  message: onOpenSettings != null
-                      ? 'Double-click % / status to open Tank $slotNumber settings'
-                      : '$tankName ($sensorType)',
-                  child: GestureDetector(
-                    onDoubleTap: onOpenSettings,
-                    child: MouseRegion(
-                      cursor: onOpenSettings != null
-                          ? SystemMouseCursors.click
-                          : SystemMouseCursors.basic,
-                      child: SizedBox(
-                        width: 156,
-                        height: 205,
-                        child: _Animated3DTank(
-                          fillFraction: hasLevel
-                              ? (levelPercent.clamp(0, 100) / 100.0)
-                              : 0.0,
-                          upperFraction: (upperLevel.clamp(0, 100) / 100.0),
-                          lowerFraction: (lowerLevel.clamp(0, 100) / 100.0),
-                          isOnline: isOnline,
-                          hasData: hasLevel,
-                          isStale: isStale || (!isOnline && hasLevel),
-                        ),
+            // 3D Cylindrical Tank Graphic (fixed height so all tanks stay uniform size)
+            Center(
+              child: Tooltip(
+                message: onOpenSettings != null
+                    ? 'Double-click % / status to open Tank $slotNumber settings'
+                    : '$tankName ($sensorType)',
+                child: GestureDetector(
+                  onDoubleTap: onOpenSettings,
+                  child: MouseRegion(
+                    cursor: onOpenSettings != null
+                        ? SystemMouseCursors.click
+                        : SystemMouseCursors.basic,
+                    child: SizedBox(
+                      width: 156,
+                      height: 205,
+                      child: _Animated3DTank(
+                        fillFraction: hasLevel
+                            ? (levelPercent.clamp(0, 100) / 100.0)
+                            : 0.0,
+                        upperFraction: (upperLevel.clamp(0, 100) / 100.0),
+                        lowerFraction: (lowerLevel.clamp(0, 100) / 100.0),
+                        isOnline: isOnline,
+                        hasData: hasLevel,
+                        isStale: isStale || (!isOnline && hasLevel),
                       ),
                     ),
                   ),
@@ -1030,6 +1029,7 @@ class TankCardWidget extends StatelessWidget {
               ),
             ],
           ],
+          ),
         ),
       ),
     );
