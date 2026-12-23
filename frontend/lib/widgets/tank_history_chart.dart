@@ -251,8 +251,7 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(
-                '${selected['timestampIst'] ?? IstTime.formatDateTime12h(selected['timestamp']?.toString())} IST · ${selected['waterLevelPct']}%'
-                '${selected['estimatedLiters'] != null ? ' (${selected['estimatedLiters']} L)' : ''} · ${selected['quality']}',
+                '${selected['timestampIst'] ?? IstTime.formatDateTime12h(selected['timestamp']?.toString())} IST · ${selected['waterLevelPct']}% · ${selected['quality']}',
                 style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600),
               ),
             ),

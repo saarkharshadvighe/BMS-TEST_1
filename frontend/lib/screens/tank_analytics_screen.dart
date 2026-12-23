@@ -416,7 +416,7 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                               Text(
                                 ov == null
                                     ? 'Loading...'
-                                    : 'Now: ${ov['latestPct'] ?? '-'}%${ov['latestLiters'] != null ? ' (${ov['latestLiters']} L)' : ''}',
+                                    : 'Now: ${ov['latestPct'] ?? '-'}%',
                                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                               ),
                               const SizedBox(height: 2),
@@ -466,9 +466,6 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                         _kpiBox('Min / Avg / Max',
                             '${_selectedHistory?['minPct'] ?? '-'}% / ${_selectedHistory?['avgPct'] ?? '-'}% / ${_selectedHistory?['maxPct'] ?? '-'}%',
                             const Color(0xFF475569), isDark),
-                        if (selectedTank['capacityLiters'] != null)
-                          _kpiBox('Tank Capacity', '${selectedTank['capacityLiters']} L',
-                              const Color(0xFF0D9488), isDark),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -589,7 +586,6 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                             columns: const [
                               DataColumn(label: Text('Time (IST)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                               DataColumn(label: Text('Level %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                              DataColumn(label: Text('Litres', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                               DataColumn(label: Text('Raw V1', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                               DataColumn(label: Text('Quality', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
                             ],
@@ -597,7 +593,6 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                               return DataRow(cells: [
                                 DataCell(Text('${p['timestampIst'] ?? ''}', style: const TextStyle(fontSize: 11))),
                                 DataCell(Text('${p['waterLevelPct'] ?? '-'}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600))),
-                                DataCell(Text('${p['estimatedLiters'] ?? '--'} L', style: const TextStyle(fontSize: 11))),
                                 DataCell(Text('${p['value1'] ?? '-'}', style: const TextStyle(fontSize: 11))),
                                 DataCell(Text('${p['quality'] ?? ''}', style: const TextStyle(fontSize: 11))),
                               ]);
