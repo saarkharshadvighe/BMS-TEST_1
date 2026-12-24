@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/form_validators.dart';
+import '../widgets/validated_form_fields.dart';
 import 'distributor_portal_screen.dart';
 import 'operations_portal_screen.dart';
 
@@ -14,6 +16,7 @@ class ActivateInvitationScreen extends StatefulWidget {
 }
 
 class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
+  final _formKey = GlobalKey<FormState>();
   final _tokenCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
   final _confirmCtrl = TextEditingController();
@@ -50,21 +53,15 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = ApiErrorMapper.format(e);
         _loading = false;
       });
     }
   }
 
   Future<void> _activate() async {
-    if (_passCtrl.text.length < 12) {
-      setState(() => _error = 'Password must be at least 12 characters');
-      return;
-    }
-    if (_passCtrl.text != _confirmCtrl.text) {
-      setState(() => _error = 'Passwords do not match');
-      return;
-    }
+    if (_loading) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     if (!_acceptedTerms) {
       setState(() => _error = 'Please accept the distributor agreement');
       return;
@@ -79,6 +76,7 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
         {
           'token': _tokenCtrl.text.trim(),
           'password': _passCtrl.text,
+          'confirmPassword': _confirmCtrl.text,
         },
       );
       if (!mounted) return;
@@ -89,7 +87,7 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = ApiErrorMapper.format(e);
         _loading = false;
       });
     }
@@ -113,6 +111,9 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
             margin: const EdgeInsets.all(24),
             child: Padding(
               padding: const EdgeInsets.all(28),
+              child: Form(
+                key: _formKey,
+                autovalidateMode: AutovalidateMode.onUserInteraction,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -176,22 +177,16 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
                     Text('Email: ${_verified!['email']}'),
                     Text('Role: ${_verified!['role']}'),
                     const SizedBox(height: 14),
-                    TextField(
+                    AppPasswordField(
                       controller: _passCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Create Password',
-                        border: OutlineInputBorder(),
-                      ),
+                      label: 'Create Password *',
+                      enabled: !_loading,
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    AppConfirmPasswordField(
                       controller: _confirmCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Confirm Password',
-                        border: OutlineInputBorder(),
-                      ),
+                      passwordController: _passCtrl,
+                      enabled: !_loading,
                     ),
                     const SizedBox(height: 12),
                     CheckboxListTile(
@@ -219,6 +214,7 @@ class _ActivateInvitationScreenState extends State<ActivateInvitationScreen> {
                             const TextStyle(color: Colors.red, fontSize: 12)),
                   ],
                 ],
+              ),
               ),
             ),
           ),

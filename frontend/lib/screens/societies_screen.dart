@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/form_validators.dart';
 import '../widgets/status_badge.dart';
 
 class SocietiesScreen extends StatefulWidget {
@@ -129,8 +130,11 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
                         Expanded(
                           child: TextFormField(
                             controller: postal,
+                            keyboardType: TextInputType.number,
                             decoration:
                                 const InputDecoration(labelText: 'Postal Code'),
+                            validator: (v) =>
+                                AppValidators.pinCode(v, required: false),
                           ),
                         ),
                       ],
@@ -141,16 +145,26 @@ class _SocietiesScreenState extends State<SocietiesScreen> {
                         Expanded(
                           child: TextFormField(
                             controller: contact,
+                            keyboardType: TextInputType.phone,
+                            inputFormatters:
+                                AppValidators.indianMobileInputFormatters,
                             decoration: const InputDecoration(
-                                labelText: 'Contact Number'),
+                              labelText: 'Contact Number',
+                              prefixText: '+91 ',
+                            ),
+                            validator: (v) =>
+                                AppValidators.indianMobile(v, required: false),
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: TextFormField(
                             controller: email,
+                            keyboardType: TextInputType.emailAddress,
                             decoration: const InputDecoration(
                                 labelText: 'Society Email'),
+                            validator: (v) =>
+                                AppValidators.email(v, required: false),
                           ),
                         ),
                       ],

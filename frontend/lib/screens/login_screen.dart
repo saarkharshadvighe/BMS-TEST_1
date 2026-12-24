@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/form_validators.dart';
 import 'business_category_screen.dart';
 import 'residential_portal_screen.dart';
 import 'operations_portal_screen.dart';
@@ -132,6 +133,7 @@ class _LoginScreenState extends State<LoginScreen> {
           constraints: const BoxConstraints(maxWidth: 420),
           child: Form(
             key: _formKey,
+            autovalidateMode: AutovalidateMode.onUserInteraction,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -165,19 +167,27 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 20),
                 TextFormField(
                   controller: _userCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  autofillHints: const [AutofillHints.username, AutofillHints.email],
+                  autocorrect: false,
                   decoration: const InputDecoration(
                     labelText: 'Email or username',
+                    prefixIcon: Icon(Icons.person_outline, size: 20),
                     border: OutlineInputBorder(),
                   ),
-                  validator: (v) =>
-                      v == null || v.trim().isEmpty ? 'Required' : null,
+                  validator: AppValidators.loginIdentifier,
                 ),
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: _passCtrl,
                   obscureText: _obscure,
+                  textInputAction: TextInputAction.done,
+                  autofillHints: const [AutofillHints.password],
+                  onFieldSubmitted: (_) => _loading ? null : _submit(),
                   decoration: InputDecoration(
                     labelText: 'Password',
+                    prefixIcon: const Icon(Icons.lock_outline, size: 20),
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
                       icon: Icon(

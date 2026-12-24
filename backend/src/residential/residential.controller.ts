@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ResidentialService } from './residential.service';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -6,9 +6,22 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { RoleName } from '../common/enums/role.enum';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
+import { RateLimit, RateLimitGuard } from '../common/guards/rate-limit.guard';
+import {
+  RegisterResidentDto,
+  RejectMembershipDto,
+  VerifyEmailDto,
+} from './dto/residential.dto';
+
+const strictPipe = new ValidationPipe({
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  transform: true,
+});
 
 @ApiTags('Residential')
 @Controller('residential')
+@UsePipes(strictPipe)
 export class ResidentialController {
   constructor(private readonly service: ResidentialService) {}
 
@@ -27,13 +40,17 @@ export class ResidentialController {
     return this.service.getPublicFlats(towerId);
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ bucket: 'res-register', maxRequests: 10, windowMs: 15 * 60 * 1000 })
   @Post('register')
-  register(@Body() dto: any) {
+  register(@Body() dto: RegisterResidentDto) {
     return this.service.register(dto);
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ bucket: 'res-verify', maxRequests: 20, windowMs: 15 * 60 * 1000 })
   @Post('verify-email')
-  verifyEmail(@Body() body: { email: string; code: string }) {
+  verifyEmail(@Body() body: VerifyEmailDto) {
     return this.service.verifyEmail(body.email, body.code);
   }
 
@@ -82,7 +99,7 @@ export class ResidentialController {
   reject(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body() body: { reason: string },
+    @Body() body: RejectMembershipDto,
   ) {
     return this.service.rejectMembership(user, id, body?.reason);
   }

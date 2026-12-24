@@ -4,6 +4,7 @@ import '../providers/auth_provider.dart';
 import '../widgets/responsive_form_page.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/user_assignment_helper.dart';
+import '../utils/form_validators.dart';
 
 class UsersScreen extends StatefulWidget {
   const UsersScreen({super.key});
@@ -63,25 +64,34 @@ class _UsersScreenState extends State<UsersScreen> {
             TextFormField(
               controller: fullName,
               decoration: const InputDecoration(labelText: 'Full Name *'),
-              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+              validator: (v) =>
+                  AppValidators.personName(v, label: 'Full Name'),
             ),
             const SizedBox(height: 10),
             TextFormField(
               controller: email,
+              keyboardType: TextInputType.emailAddress,
               decoration: const InputDecoration(labelText: 'Email Address *'),
-              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+              validator: (v) => AppValidators.email(v),
             ),
             const SizedBox(height: 10),
             if (isMobile) ...[
               TextFormField(
                 controller: username,
                 decoration: const InputDecoration(labelText: 'Username *'),
-                validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+                validator: (v) => AppValidators.username(v),
               ),
               const SizedBox(height: 10),
               TextFormField(
                 controller: contact,
-                decoration: const InputDecoration(labelText: 'Contact Number'),
+                keyboardType: TextInputType.phone,
+                inputFormatters: AppValidators.indianMobileInputFormatters,
+                decoration: const InputDecoration(
+                  labelText: 'Contact Number',
+                  prefixText: '+91 ',
+                ),
+                validator: (v) =>
+                    AppValidators.indianMobile(v, required: false),
               ),
             ] else
               Row(
@@ -90,16 +100,22 @@ class _UsersScreenState extends State<UsersScreen> {
                     child: TextFormField(
                       controller: username,
                       decoration: const InputDecoration(labelText: 'Username *'),
-                      validator: (v) =>
-                          (v == null || v.isEmpty) ? 'Required' : null,
+                      validator: (v) => AppValidators.username(v),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: TextFormField(
                       controller: contact,
-                      decoration:
-                          const InputDecoration(labelText: 'Contact Number'),
+                      keyboardType: TextInputType.phone,
+                      inputFormatters:
+                          AppValidators.indianMobileInputFormatters,
+                      decoration: const InputDecoration(
+                        labelText: 'Contact Number',
+                        prefixText: '+91 ',
+                      ),
+                      validator: (v) =>
+                          AppValidators.indianMobile(v, required: false),
                     ),
                   ),
                 ],
@@ -108,9 +124,11 @@ class _UsersScreenState extends State<UsersScreen> {
             TextFormField(
               controller: password,
               obscureText: true,
-              decoration: const InputDecoration(labelText: 'Password *'),
-              validator: (v) =>
-                  (v == null || v.length < 6) ? 'Min 6 chars' : null,
+              decoration: const InputDecoration(
+                labelText: 'Password *',
+                helperText: 'Minimum 10 characters',
+              ),
+              validator: (v) => AppValidators.password(v),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
@@ -178,11 +196,15 @@ class _UsersScreenState extends State<UsersScreen> {
       onSubmit: (ctx) async {
         if (!formKey.currentState!.validate()) return;
         try {
+          final normalizedContact = contact.text.trim().isEmpty
+              ? ''
+              : (AppValidators.normalizeIndianMobile(contact.text) ??
+                  contact.text.trim());
           await api.post('/users', {
             'fullName': fullName.text.trim(),
-            'email': email.text.trim(),
+            'email': AppValidators.normalizeEmail(email.text),
             'username': username.text.trim(),
-            'contactNumber': contact.text.trim(),
+            'contactNumber': normalizedContact,
             'password': password.text,
             'role': role,
             'distributorId': distId,
@@ -193,8 +215,8 @@ class _UsersScreenState extends State<UsersScreen> {
           _load();
         } catch (e) {
           if (ctx.mounted) {
-            ScaffoldMessenger.of(ctx)
-                .showSnackBar(SnackBar(content: Text(e.toString())));
+            ScaffoldMessenger.of(ctx).showSnackBar(
+                SnackBar(content: Text(ApiErrorMapper.format(e))));
           }
         }
       },

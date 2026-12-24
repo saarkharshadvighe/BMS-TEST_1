@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/responsive_form_page.dart';
 import '../widgets/status_badge.dart';
+import '../utils/form_validators.dart';
 
 class DistributorsScreen extends StatefulWidget {
   const DistributorsScreen({super.key});
@@ -122,7 +123,10 @@ class _DistributorsScreenState extends State<DistributorsScreen> {
                   Expanded(
                     child: TextFormField(
                       controller: pincode,
+                      keyboardType: TextInputType.number,
                       decoration: const InputDecoration(labelText: 'Pincode'),
+                      validator: (v) =>
+                          AppValidators.pinCode(v, required: false),
                     ),
                   ),
                 ],
@@ -187,14 +191,26 @@ class _DistributorsScreenState extends State<DistributorsScreen> {
             if (isMobile) ...[
               TextFormField(
                 controller: contactAdmin,
-                decoration:
-                    const InputDecoration(labelText: 'Contact Admin'),
+                keyboardType: TextInputType.phone,
+                inputFormatters: AppValidators.indianMobileInputFormatters,
+                decoration: const InputDecoration(
+                  labelText: 'Contact Admin',
+                  prefixText: '+91 ',
+                ),
+                validator: (v) =>
+                    AppValidators.indianMobile(v, required: false),
               ),
               const SizedBox(height: 10),
               TextFormField(
                 controller: contactSupport,
-                decoration:
-                    const InputDecoration(labelText: 'Contact Support'),
+                keyboardType: TextInputType.phone,
+                inputFormatters: AppValidators.indianMobileInputFormatters,
+                decoration: const InputDecoration(
+                  labelText: 'Contact Support',
+                  prefixText: '+91 ',
+                ),
+                validator: (v) =>
+                    AppValidators.indianMobile(v, required: false),
               ),
             ] else
               Row(
@@ -202,16 +218,30 @@ class _DistributorsScreenState extends State<DistributorsScreen> {
                   Expanded(
                     child: TextFormField(
                       controller: contactAdmin,
-                      decoration:
-                          const InputDecoration(labelText: 'Contact Admin'),
+                      keyboardType: TextInputType.phone,
+                      inputFormatters:
+                          AppValidators.indianMobileInputFormatters,
+                      decoration: const InputDecoration(
+                        labelText: 'Contact Admin',
+                        prefixText: '+91 ',
+                      ),
+                      validator: (v) =>
+                          AppValidators.indianMobile(v, required: false),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: TextFormField(
                       controller: contactSupport,
-                      decoration:
-                          const InputDecoration(labelText: 'Contact Support'),
+                      keyboardType: TextInputType.phone,
+                      inputFormatters:
+                          AppValidators.indianMobileInputFormatters,
+                      decoration: const InputDecoration(
+                        labelText: 'Contact Support',
+                        prefixText: '+91 ',
+                      ),
+                      validator: (v) =>
+                          AppValidators.indianMobile(v, required: false),
                     ),
                   ),
                 ],
@@ -219,7 +249,9 @@ class _DistributorsScreenState extends State<DistributorsScreen> {
             const SizedBox(height: 10),
             TextFormField(
               controller: contactEmail,
+              keyboardType: TextInputType.emailAddress,
               decoration: const InputDecoration(labelText: 'Contact Email'),
+              validator: (v) => AppValidators.email(v, required: false),
             ),
           ],
         ),

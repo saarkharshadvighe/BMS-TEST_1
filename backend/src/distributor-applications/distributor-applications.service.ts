@@ -18,6 +18,15 @@ import { RoleName } from '../common/enums/role.enum';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { MailService } from '../mail/mail.service';
+import {
+  isValidEmail,
+  isValidIndianPinCode,
+  normalizeEmail,
+  normalizeIndianMobile,
+  validatePasswordPolicy,
+  validatePersonName,
+} from '../common/utils/input-validation';
+import { CreateDistributorApplicationDto } from './dto/distributor-applications.dto';
 
 @Injectable()
 export class DistributorApplicationsService {
@@ -35,22 +44,46 @@ export class DistributorApplicationsService {
     return crypto.createHash('sha256').update(token).digest('hex');
   }
 
-  async submit(dto: Partial<DistributorApplication>) {
-    if (
-      !dto.companyName ||
-      !dto.contactName ||
-      !dto.contactEmail ||
-      !dto.contactMobile ||
-      !dto.operatingRegion
-    ) {
+  async submit(dto: CreateDistributorApplicationDto) {
+    let contactName: string;
+    try {
+      contactName = validatePersonName(dto.contactName, 'Contact name');
+    } catch (err: any) {
+      throw new BadRequestException(err?.message || 'Invalid contact name');
+    }
+
+    if (!isValidEmail(dto.contactEmail)) {
+      throw new BadRequestException('Please enter a valid contact email address');
+    }
+    const contactEmail = normalizeEmail(dto.contactEmail);
+
+    const contactMobile = normalizeIndianMobile(dto.contactMobile);
+    if (!contactMobile) {
       throw new BadRequestException(
-        'Company name, contact name, email, mobile, and operating region are required',
+        'Please enter a valid 10-digit Indian mobile number',
       );
+    }
+
+    if (dto.pinCode && dto.pinCode.trim().length > 0 && !isValidIndianPinCode(dto.pinCode)) {
+      throw new BadRequestException('Please enter a valid 6-digit Indian PIN code');
     }
 
     const referenceNumber = `APP-${Date.now().toString(36).toUpperCase()}`;
     const entity = this.appRepo.create({
-      ...dto,
+      companyName: dto.companyName.trim(),
+      registrationNumber: dto.registrationNumber?.trim() || undefined,
+      gstNumber: dto.gstNumber?.trim().toUpperCase() || undefined,
+      address: dto.address?.trim() || undefined,
+      city: dto.city?.trim() || undefined,
+      state: dto.state?.trim() || undefined,
+      pinCode: dto.pinCode?.trim() || undefined,
+      contactName,
+      designation: dto.designation?.trim() || undefined,
+      contactEmail,
+      contactMobile,
+      operatingRegion: dto.operatingRegion.trim(),
+      experience: dto.experience?.trim() || undefined,
+      reason: dto.reason?.trim() || undefined,
       referenceNumber,
       status: 'Submitted',
     });
@@ -307,9 +340,18 @@ export class DistributorApplicationsService {
     };
   }
 
-  async activateInvitation(token: string, password: string, authUser?: AuthUser | null) {
-    if (!password || password.length < 6) {
-      throw new BadRequestException('Password must be at least 6 characters');
+  async activateInvitation(
+    token: string,
+    password: string,
+    authUser?: AuthUser | null,
+    confirmPassword?: string,
+  ) {
+    const pwCheck = validatePasswordPolicy(password);
+    if (!pwCheck.valid) {
+      throw new BadRequestException(pwCheck.reason);
+    }
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      throw new BadRequestException('Passwords do not match');
     }
     const tokenHash = this.hashToken(token.trim());
     return this.dataSource.transaction(async (manager) => {

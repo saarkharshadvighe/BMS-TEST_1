@@ -7,6 +7,8 @@ import {
   Post,
   Query,
   UseGuards,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { DistributorApplicationsService } from './distributor-applications.service';
@@ -16,17 +18,36 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { RoleName } from '../common/enums/role.enum';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
 import { OptionalJwtAuthGuard } from '../common/guards/optional-jwt-auth.guard';
+import { RateLimit, RateLimitGuard } from '../common/guards/rate-limit.guard';
+import {
+  ActivateInvitationDto,
+  ApplicationRemarksDto,
+  CreateDistributorApplicationDto,
+  UpdateApplicationStatusDto,
+  VerifyInvitationDto,
+} from './dto/distributor-applications.dto';
+
+const strictPipe = new ValidationPipe({
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  transform: true,
+});
 
 @ApiTags('Distributor Applications & Invitations')
 @Controller()
+@UsePipes(strictPipe)
 export class DistributorApplicationsController {
   constructor(private readonly service: DistributorApplicationsService) {}
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ bucket: 'dist-apply', maxRequests: 10, windowMs: 15 * 60 * 1000 })
   @Post('distributor-applications')
-  submit(@Body() dto: any) {
+  submit(@Body() dto: CreateDistributorApplicationDto) {
     return this.service.submit(dto);
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ bucket: 'dist-status', maxRequests: 30, windowMs: 15 * 60 * 1000 })
   @Get('distributor-applications/status')
   checkStatus(
     @Query('referenceNumber') referenceNumber: string,
@@ -50,7 +71,7 @@ export class DistributorApplicationsController {
   updateStatus(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body() body: { status: string; remarks?: string },
+    @Body() body: UpdateApplicationStatusDto,
   ) {
     return this.service.updateStatus(user, id, body.status, body.remarks);
   }
@@ -62,7 +83,7 @@ export class DistributorApplicationsController {
   approve(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body() body: { remarks?: string },
+    @Body() body: ApplicationRemarksDto,
   ) {
     return this.service.approve(user, id, body?.remarks);
   }
@@ -74,9 +95,9 @@ export class DistributorApplicationsController {
   reject(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body() body: { remarks: string },
+    @Body() body: ApplicationRemarksDto,
   ) {
-    return this.service.reject(user, id, body?.remarks);
+    return this.service.reject(user, id, body?.remarks ?? '');
   }
 
   @ApiBearerAuth()
@@ -87,17 +108,25 @@ export class DistributorApplicationsController {
     return this.service.resendInvitation(user, id);
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ bucket: 'inv-verify', maxRequests: 20, windowMs: 15 * 60 * 1000 })
   @Post('invitations/verify')
-  verifyInvitation(@Body() body: { token: string }) {
+  verifyInvitation(@Body() body: VerifyInvitationDto) {
     return this.service.verifyInvitation(body.token);
   }
 
+  @UseGuards(RateLimitGuard, OptionalJwtAuthGuard)
+  @RateLimit({ bucket: 'inv-activate', maxRequests: 10, windowMs: 15 * 60 * 1000 })
   @Post('invitations/activate')
-  @UseGuards(OptionalJwtAuthGuard)
   activateInvitation(
-    @Body() body: { token: string; password: string },
+    @Body() body: ActivateInvitationDto,
     @CurrentUser() user: AuthUser | null,
   ) {
-    return this.service.activateInvitation(body.token, body.password, user);
+    return this.service.activateInvitation(
+      body.token,
+      body.password,
+      user,
+      body.confirmPassword,
+    );
   }
 }

@@ -21,6 +21,14 @@ import { RoleName } from '../common/enums/role.enum';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { ScopeHelper } from '../common/helpers/scope.helper';
+import {
+  isValidEmail,
+  normalizeEmail,
+  normalizeIndianMobile,
+  validatePasswordPolicy,
+  validatePersonName,
+} from '../common/utils/input-validation';
+import { RegisterResidentDto } from './dto/residential.dto';
 
 @Injectable()
 export class ResidentialService implements OnModuleInit {
@@ -98,26 +106,41 @@ export class ResidentialService implements OnModuleInit {
     });
   }
 
-  async register(dto: {
-    societyId: string;
-    towerId: string;
-    flatId?: string;
-    flatNumber?: string;
-    residentType: string;
-    fullName: string;
-    email: string;
-    mobile: string;
-    password: string;
-  }) {
-    if (!dto.fullName || !dto.email || !dto.mobile || !dto.password || !dto.towerId) {
-      throw new BadRequestException('All registration fields are required');
-    }
-    if (dto.password.length < 8) {
-      throw new BadRequestException('Password must be at least 8 characters');
+  async register(dto: RegisterResidentDto) {
+    let fullName: string;
+    try {
+      fullName = validatePersonName(dto.fullName, 'Full name');
+    } catch (err: any) {
+      throw new BadRequestException(err?.message || 'Invalid full name');
     }
 
+    if (!isValidEmail(dto.email)) {
+      throw new BadRequestException('Please enter a valid email address');
+    }
+    const email = normalizeEmail(dto.email);
+
+    const mobile = normalizeIndianMobile(dto.mobile);
+    if (!mobile) {
+      throw new BadRequestException(
+        'Please enter a valid 10-digit Indian mobile number',
+      );
+    }
+
+    const pwCheck = validatePasswordPolicy(dto.password);
+    if (!pwCheck.valid) {
+      throw new BadRequestException(pwCheck.reason);
+    }
+    if (dto.confirmPassword !== undefined && dto.password !== dto.confirmPassword) {
+      throw new BadRequestException('Passwords do not match');
+    }
+
+    const society = await this.socRepo.findOne({
+      where: { id: dto.societyId, deletedAt: IsNull(), isEnabled: true },
+    });
+    if (!society) throw new NotFoundException('Selected society not found or inactive');
+
     const tower = await this.towerRepo.findOne({
-      where: { id: dto.towerId, societyId: dto.societyId, deletedAt: IsNull() },
+      where: { id: dto.towerId, societyId: dto.societyId, deletedAt: IsNull(), isEnabled: true },
     });
     if (!tower) throw new NotFoundException('Selected tower not found in society');
 
@@ -125,7 +148,7 @@ export class ResidentialService implements OnModuleInit {
       let flat: Flat | null = null;
       if (dto.flatId) {
         flat = await manager.findOne(Flat, {
-          where: { id: dto.flatId, towerId: dto.towerId, deletedAt: IsNull() },
+          where: { id: dto.flatId, towerId: dto.towerId, deletedAt: IsNull(), isEnabled: true },
         });
         if (!flat) throw new NotFoundException('Selected flat not found in tower');
       } else {
@@ -142,22 +165,23 @@ export class ResidentialService implements OnModuleInit {
               flatType: 'Residential',
               occupancyStatus: 'Occupied',
               isEnabled: true,
-              createdBy: dto.email.trim().toLowerCase(),
+              createdBy: email,
             }),
           );
         }
       }
-      let user = await manager.findOne(User, {
-        where: { email: dto.email.trim().toLowerCase(), deletedAt: IsNull() },
-      });
+      let user = await manager
+        .createQueryBuilder(User, 'u')
+        .where('u.deleted_at IS NULL AND LOWER(TRIM(u.email)) = :email', { email })
+        .getOne();
       if (!user) {
         const passwordHash = await bcrypt.hash(dto.password, 10);
         user = await manager.save(
           manager.create(User, {
-            fullName: dto.fullName.trim(),
-            email: dto.email.trim().toLowerCase(),
-            contactNumber: dto.mobile.trim(),
-            username: dto.email.trim().toLowerCase(),
+            fullName,
+            email,
+            contactNumber: mobile,
+            username: email,
             passwordHash,
             isEnabled: true,
           }),
@@ -189,38 +213,20 @@ export class ResidentialService implements OnModuleInit {
           floorNumber: flat.floorNumber,
           flatNumber: flat.flatNumber,
           residentType: dto.residentType || 'Owner',
-          emailVerified: true,
+          emailVerified: false,
           verificationCodeHash: null,
           verificationExpiresAt: null,
-          status: 'Approved',
-          reviewedAt: new Date(),
+          status: 'Pending Approval',
+          reviewedAt: null,
         }),
       );
-
-      const existingAssign = await manager.findOne(UserRoleAssignment, {
-        where: { userId: user.id, flatId: flat.id, deletedAt: IsNull() },
-      });
-      if (!existingAssign) {
-        await manager.save(
-          manager.create(UserRoleAssignment, {
-            userId: user.id,
-            role: RoleName.VIEWER,
-            societyId: tower.societyId,
-            towerId: tower.id,
-            flatId: flat.id,
-            floorNumber: flat.floorNumber,
-            flatNumber: flat.flatNumber,
-            isEnabled: true,
-            createdBy: user.username,
-          }),
-        );
-      }
 
       return {
         membershipId: mem.id,
         email: user.email,
         status: mem.status,
-        readyToLogin: true,
+        readyToLogin: false,
+        message: 'Registration submitted. Your membership is pending Society Head approval.',
       };
     });
   }
@@ -276,7 +282,6 @@ export class ResidentialService implements OnModuleInit {
     const list = await this.memRepo.find({
       where: {
         status: 'Pending Approval',
-        emailVerified: true,
         ...(user.activeAssignment.role === RoleName.SOCIETY_ADMIN
           ? { societyId: user.activeAssignment.societyId }
           : {}),
@@ -317,7 +322,9 @@ export class ResidentialService implements OnModuleInit {
       });
       if (!mem) throw new NotFoundException('Membership request not found');
       if (mem.status !== 'Pending Approval' || !mem.emailVerified) {
-        throw new ConflictException('Membership is not awaiting approval');
+        throw new ConflictException(
+          'Membership requires verified email and Pending Approval status',
+        );
       }
 
       const tower = await manager.findOne(Tower, {

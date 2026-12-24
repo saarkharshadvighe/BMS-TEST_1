@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/form_validators.dart';
 
 class OperationsPortalScreen extends StatefulWidget {
   const OperationsPortalScreen({super.key});
@@ -10,6 +11,7 @@ class OperationsPortalScreen extends StatefulWidget {
 }
 
 class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
+  final _formKey = GlobalKey<FormState>();
   bool _showLogin = false;
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
@@ -18,6 +20,8 @@ class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
   String? _error;
 
   Future<void> _signIn() async {
+    if (_loading) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -55,7 +59,7 @@ class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
           }
         }
       }
-      if (mounted) setState(() => _error = errorMessage);
+      if (mounted) setState(() => _error = ApiErrorMapper.format(errorMessage));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -85,7 +89,10 @@ class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
               margin: const EdgeInsets.all(24),
               child: Padding(
                 padding: const EdgeInsets.all(28),
-                child: Column(
+                child: Form(
+                  key: _formKey,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -102,19 +109,28 @@ class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
                         textAlign: TextAlign.center,
                         style: TextStyle(color: Color(0xFF64748B))),
                     const SizedBox(height: 20),
-                    TextField(
+                    TextFormField(
                       controller: _emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
+                      autofillHints: const [AutofillHints.username, AutofillHints.email],
                       decoration: const InputDecoration(
-                        labelText: 'Registered email address',
+                        labelText: 'Registered email or username',
+                        prefixIcon: Icon(Icons.person_outline, size: 20),
                         border: OutlineInputBorder(),
                       ),
+                      validator: AppValidators.loginIdentifier,
                     ),
                     const SizedBox(height: 14),
-                    TextField(
+                    TextFormField(
                       controller: _passCtrl,
                       obscureText: _obscure,
+                      textInputAction: TextInputAction.done,
+                      autofillHints: const [AutofillHints.password],
+                      onFieldSubmitted: (_) => _loading ? null : _signIn(),
                       decoration: InputDecoration(
                         labelText: 'Password',
+                        prefixIcon: const Icon(Icons.lock_outline, size: 20),
                         border: const OutlineInputBorder(),
                         suffixIcon: IconButton(
                           icon: Icon(_obscure
@@ -124,6 +140,8 @@ class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
                               setState(() => _obscure = !_obscure),
                         ),
                       ),
+                      validator: (v) =>
+                          (v == null || v.isEmpty) ? 'Password is required' : null,
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: 10),
@@ -147,6 +165,7 @@ class _OperationsPortalScreenState extends State<OperationsPortalScreen> {
                       style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                     ),
                   ],
+                ),
                 ),
               ),
             ),

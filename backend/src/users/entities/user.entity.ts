@@ -19,6 +19,9 @@ export class User extends BaseAuditEntity {
   @Column({ name: 'password_hash' })
   passwordHash: string;
 
+  @Column({ name: 'token_version', type: 'integer', default: 0 })
+  tokenVersion: number;
+
   @OneToMany(() => UserRoleAssignment, (assignment) => assignment.user)
   assignments: UserRoleAssignment[];
 }

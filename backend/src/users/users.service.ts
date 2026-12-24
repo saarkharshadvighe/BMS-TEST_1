@@ -15,6 +15,15 @@ import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
 import { RoleName } from '../common/enums/role.enum';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import {
+  isValidEmail,
+  normalizeEmail,
+  normalizeIndianMobile,
+  normalizeUsername,
+  validatePasswordPolicy,
+  validatePersonName,
+} from '../common/utils/input-validation';
+import { AdminUpdateUserProfileDto, CreateUserDto, UpdateMeDto } from './dto/users.dto';
 
 @Injectable()
 export class UsersService {
@@ -160,18 +169,44 @@ export class UsersService {
     return { count: Number(result?.count ?? 0) };
   }
 
-  async create(user: AuthUser, dto: any) {
-    if (!dto.fullName || !dto.email || !dto.username || !dto.password || !dto.role) {
-      throw new BadRequestException(
-        'fullName, email, username, password, and role are required',
-      );
+  async create(user: AuthUser, dto: CreateUserDto) {
+    let cleanName: string;
+    let cleanUsername: string;
+    try {
+      cleanName = validatePersonName(dto.fullName, 'Full name');
+      cleanUsername = normalizeUsername(dto.username);
+    } catch (e: any) {
+      throw new BadRequestException(e?.message || 'Invalid name or username');
+    }
+
+    if (!isValidEmail(dto.email)) {
+      throw new BadRequestException('Please enter a valid email address');
+    }
+    const cleanEmail = normalizeEmail(dto.email);
+
+    let cleanPhone: string | undefined;
+    if (dto.contactNumber !== undefined && dto.contactNumber.trim() !== '') {
+      const normalized = normalizeIndianMobile(dto.contactNumber);
+      if (!normalized) {
+        throw new BadRequestException('Enter a valid 10-digit Indian mobile number');
+      }
+      cleanPhone = normalized;
+    }
+
+    const pwCheck = validatePasswordPolicy(dto.password);
+    if (!pwCheck.valid) {
+      throw new BadRequestException(pwCheck.reason);
     }
 
     ScopeHelper.assertCanAssignRole(user, dto.role as RoleName);
 
-    const existing = await this.repo.findOne({
-      where: [{ email: dto.email }, { username: dto.username }],
-    });
+    const existing = await this.repo
+      .createQueryBuilder('u')
+      .where('(LOWER(TRIM(u.email)) = :email OR LOWER(TRIM(u.username)) = :username)', {
+        email: cleanEmail,
+        username: cleanUsername,
+      })
+      .getOne();
     if (existing) {
       throw new ConflictException('Email or username already exists');
     }
@@ -180,10 +215,10 @@ export class UsersService {
 
     const saved = await this.dataSource.transaction(async (manager) => {
       const newUser = manager.create(User, {
-        fullName: dto.fullName,
-        email: dto.email,
-        contactNumber: dto.contactNumber,
-        username: dto.username,
+        fullName: cleanName,
+        email: cleanEmail,
+        contactNumber: cleanPhone,
+        username: cleanUsername,
         passwordHash,
         isEnabled: dto.isEnabled ?? true,
         createdBy: user.username,
@@ -198,6 +233,7 @@ export class UsersService {
         organisationId: dto.organisationId || null,
         societyId: dto.societyId || null,
         towerId: dto.towerId || null,
+        flatId: dto.flatId || null,
         createdBy: user.username,
         updatedBy: user.username,
       });
@@ -256,6 +292,9 @@ export class UsersService {
 
     const prev = { isEnabled: existing.isEnabled };
     existing.isEnabled = isEnabled;
+    if (!isEnabled) {
+      existing.tokenVersion = (existing.tokenVersion ?? 0) + 1;
+    }
     existing.updatedBy = user.username;
     const saved = await this.repo.save(existing);
     if (!isEnabled) {
@@ -275,50 +314,146 @@ export class UsersService {
     return this.sanitizeUser(saved);
   }
 
-  async updateMe(
+  async adminUpdateProfile(
     user: AuthUser,
-    dto: {
-      fullName?: string;
-      username?: string;
-      currentPassword?: string;
-      newPassword?: string;
-    },
+    id: string,
+    dto: AdminUpdateUserProfileDto,
   ) {
+    const existing = await this.assertCanManageUser(user, id);
+    const prev = {
+      fullName: existing.fullName,
+      email: existing.email,
+      contactNumber: existing.contactNumber,
+      username: existing.username,
+    };
+
+    if (typeof dto.fullName === 'string') {
+      try {
+        existing.fullName = validatePersonName(dto.fullName, 'Full name');
+      } catch (e: any) {
+        throw new BadRequestException(e?.message || 'Invalid full name');
+      }
+    }
+    if (typeof dto.email === 'string') {
+      if (!isValidEmail(dto.email)) {
+        throw new BadRequestException('Please enter a valid email address');
+      }
+      const cleanEmail = normalizeEmail(dto.email);
+      if (cleanEmail !== existing.email.toLowerCase()) {
+        const conflict = await this.repo
+          .createQueryBuilder('u')
+          .where('LOWER(TRIM(u.email)) = :email', { email: cleanEmail })
+          .andWhere('u.id != :id', { id: existing.id })
+          .getOne();
+        if (conflict) throw new ConflictException('Email is already in use');
+      }
+      existing.email = cleanEmail;
+    }
+    if (typeof dto.contactNumber === 'string') {
+      const trimmed = dto.contactNumber.trim();
+      if (trimmed === '') {
+        existing.contactNumber = null as any;
+      } else {
+        const normalized = normalizeIndianMobile(trimmed);
+        if (!normalized) {
+          throw new BadRequestException('Enter a valid 10-digit Indian mobile number');
+        }
+        existing.contactNumber = normalized;
+      }
+    }
+    if (typeof dto.username === 'string') {
+      let cleanUsername: string;
+      try {
+        cleanUsername = normalizeUsername(dto.username);
+      } catch (e: any) {
+        throw new BadRequestException(e?.message || 'Invalid username');
+      }
+      const conflict = await this.repo
+        .createQueryBuilder('u')
+        .where('LOWER(TRIM(u.username)) = :username', { username: cleanUsername })
+        .andWhere('u.id != :id', { id: existing.id })
+        .getOne();
+      if (conflict) throw new ConflictException('Username is already taken');
+      existing.username = cleanUsername;
+    }
+
+    existing.updatedBy = user.username;
+    const saved = await this.repo.save(existing);
+
+    await this.auditLogsService.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'ADMIN_UPDATE_PROFILE',
+      entityType: 'user',
+      entityId: saved.id,
+      previousValues: prev,
+      updatedValues: {
+        fullName: saved.fullName,
+        email: saved.email,
+        contactNumber: saved.contactNumber,
+        username: saved.username,
+      },
+    });
+
+    return this.sanitizeUser(saved);
+  }
+
+  async updateMe(user: AuthUser, dto: UpdateMeDto) {
     const existing = await this.repo.findOne({
       where: { id: user.userId, deletedAt: IsNull() },
     });
     if (!existing) throw new NotFoundException('User not found');
 
-    const prev = { fullName: existing.fullName, username: existing.username };
+    const prev = {
+      fullName: existing.fullName,
+      username: existing.username,
+      contactNumber: existing.contactNumber,
+    };
 
     if (typeof dto.fullName === 'string') {
-      const trimmedName = dto.fullName.trim();
-      if (!trimmedName) {
-        throw new BadRequestException('Full name cannot be empty');
+      try {
+        existing.fullName = validatePersonName(dto.fullName, 'Full name');
+      } catch (e: any) {
+        throw new BadRequestException(e?.message || 'Full name is invalid');
       }
-      existing.fullName = trimmedName;
+    }
+
+    if (typeof dto.contactNumber === 'string') {
+      const trimmed = dto.contactNumber.trim();
+      if (trimmed !== '') {
+        const normalized = normalizeIndianMobile(trimmed);
+        if (!normalized) {
+          throw new BadRequestException('Enter a valid 10-digit Indian mobile number');
+        }
+        existing.contactNumber = normalized;
+      }
     }
 
     if (typeof dto.username === 'string') {
-      const trimmedUsername = dto.username.trim();
-      if (!trimmedUsername || trimmedUsername.length < 3) {
-        throw new BadRequestException('Username must be at least 3 characters');
+      let cleanUsername: string;
+      try {
+        cleanUsername = normalizeUsername(dto.username);
+      } catch (e: any) {
+        throw new BadRequestException(e?.message || 'Username is invalid');
       }
-      if (trimmedUsername !== existing.username) {
-        const conflict = await this.repo.findOne({
-          where: { username: trimmedUsername, deletedAt: IsNull() },
-        });
+      if (cleanUsername !== existing.username.toLowerCase()) {
+        const conflict = await this.repo
+          .createQueryBuilder('u')
+          .where('LOWER(TRIM(u.username)) = :username', { username: cleanUsername })
+          .andWhere('u.deletedAt IS NULL')
+          .getOne();
         if (conflict && conflict.id !== existing.id) {
           throw new ConflictException('Username is already taken');
         }
-        existing.username = trimmedUsername;
+        existing.username = cleanUsername;
       }
     }
 
     let passwordChanged = false;
     if (typeof dto.newPassword === 'string' && dto.newPassword.length > 0) {
-      if (dto.newPassword.length < 8) {
-        throw new BadRequestException('New password must be at least 8 characters');
+      const pwCheck = validatePasswordPolicy(dto.newPassword);
+      if (!pwCheck.valid) {
+        throw new BadRequestException(pwCheck.reason);
       }
       if (!dto.currentPassword) {
         throw new BadRequestException('Current password is required to set a new password');
@@ -328,11 +463,15 @@ export class UsersService {
         throw new BadRequestException('Current password is incorrect');
       }
       existing.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+      existing.tokenVersion = (existing.tokenVersion ?? 0) + 1;
       passwordChanged = true;
     }
 
     existing.updatedBy = existing.username;
     const saved = await this.repo.save(existing);
+    if (passwordChanged) {
+      await RealtimeInvalidationBus.invalidateUser(saved.id);
+    }
 
     await this.auditLogsService.log({
       userId: saved.id,
@@ -353,10 +492,12 @@ export class UsersService {
 
   async resetPassword(user: AuthUser, id: string, newPassword: string) {
     const existing = await this.assertCanManageUser(user, id);
-    if (typeof newPassword !== 'string' || newPassword.length < 8) {
-      throw new BadRequestException('Password must be at least 8 characters');
+    const pwCheck = validatePasswordPolicy(newPassword);
+    if (!pwCheck.valid) {
+      throw new BadRequestException(pwCheck.reason);
     }
     existing.passwordHash = await bcrypt.hash(newPassword, 10);
+    existing.tokenVersion = (existing.tokenVersion ?? 0) + 1;
     existing.updatedBy = user.username;
     const saved = await this.repo.save(existing);
     if (saved.id !== user.userId) {

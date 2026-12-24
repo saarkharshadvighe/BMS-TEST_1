@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/form_validators.dart';
+import '../widgets/validated_form_fields.dart';
 
 class ResidentRegisterScreen extends StatefulWidget {
   const ResidentRegisterScreen({super.key});
@@ -16,6 +18,7 @@ class _ResidentRegisterScreenState extends State<ResidentRegisterScreen> {
   final _contact = TextEditingController();
   final _username = TextEditingController();
   final _password = TextEditingController();
+  final _confirmPassword = TextEditingController();
   final _flatNumber = TextEditingController();
 
   List<Map<String, dynamic>> _societies = [];
@@ -38,6 +41,7 @@ class _ResidentRegisterScreenState extends State<ResidentRegisterScreen> {
     _contact.dispose();
     _username.dispose();
     _password.dispose();
+    _confirmPassword.dispose();
     _flatNumber.dispose();
     super.dispose();
   }
@@ -68,6 +72,7 @@ class _ResidentRegisterScreenState extends State<ResidentRegisterScreen> {
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     if (!_formKey.currentState!.validate()) return;
     if (_selectedSociety == null) return;
     setState(() {
@@ -76,12 +81,17 @@ class _ResidentRegisterScreenState extends State<ResidentRegisterScreen> {
     });
     try {
       final api = context.read<AuthProvider>().api;
+      final normalizedMobile = _contact.text.trim().isEmpty
+          ? null
+          : (AppValidators.normalizeIndianMobile(_contact.text) ??
+              _contact.text.trim());
       final res = await api.post('/society-ops/public/register', {
         'fullName': _fullName.text.trim(),
-        'email': _email.text.trim(),
-        'contactNumber': _contact.text.trim(),
+        'email': AppValidators.normalizeEmail(_email.text),
+        if (normalizedMobile != null) 'contactNumber': normalizedMobile,
         'username': _username.text.trim(),
         'password': _password.text,
+        'confirmPassword': _confirmPassword.text,
         'societyId': _selectedSociety!['id'],
         if (_selectedTowerId != null) 'requestedTowerId': _selectedTowerId,
         'flatNumber': _flatNumber.text.trim(),
@@ -99,7 +109,7 @@ class _ResidentRegisterScreenState extends State<ResidentRegisterScreen> {
           ),
           content: Text(
             res['message']?.toString() ??
-                'Your profile is now visible to the Society Head for verification and tower assignment.',
+                'Your profile is pending Society Head verification and email ownership verification (temporarily unavailable until email delivery is configured).',
           ),
           actions: [
             FilledButton(
@@ -154,6 +164,7 @@ class _ResidentRegisterScreenState extends State<ResidentRegisterScreen> {
                         )
                       : Form(
                           key: _formKey,
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -251,64 +262,70 @@ class _ResidentRegisterScreenState extends State<ResidentRegisterScreen> {
                               const SizedBox(height: 10),
                               TextFormField(
                                 controller: _fullName,
+                                textCapitalization: TextCapitalization.words,
+                                textInputAction: TextInputAction.next,
                                 decoration: const InputDecoration(
                                   labelText: 'Full Name *',
                                   border: OutlineInputBorder(),
                                   isDense: true,
                                 ),
                                 validator: (v) =>
-                                    (v == null || v.trim().isEmpty)
-                                        ? 'Required'
-                                        : null,
+                                    AppValidators.personName(v, label: 'Full Name'),
                               ),
                               const SizedBox(height: 10),
                               TextFormField(
                                 controller: _email,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.next,
+                                autocorrect: false,
                                 decoration: const InputDecoration(
                                   labelText: 'Email *',
                                   border: OutlineInputBorder(),
                                   isDense: true,
                                 ),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty)
-                                        ? 'Required'
-                                        : null,
+                                validator: (v) => AppValidators.email(v),
                               ),
                               const SizedBox(height: 10),
                               TextFormField(
                                 controller: _contact,
+                                keyboardType: TextInputType.phone,
+                                textInputAction: TextInputAction.next,
+                                inputFormatters:
+                                    AppValidators.indianMobileInputFormatters,
                                 decoration: const InputDecoration(
-                                  labelText: 'Phone Number',
+                                  labelText: 'Mobile Number (optional)',
+                                  prefixText: '+91 ',
                                   border: OutlineInputBorder(),
                                   isDense: true,
                                 ),
+                                validator: (v) => AppValidators.indianMobile(v,
+                                    required: false),
                               ),
                               const SizedBox(height: 10),
                               TextFormField(
                                 controller: _username,
+                                textInputAction: TextInputAction.next,
+                                autocorrect: false,
                                 decoration: const InputDecoration(
                                   labelText: 'Username *',
                                   border: OutlineInputBorder(),
                                   isDense: true,
                                 ),
-                                validator: (v) =>
-                                    (v == null || v.trim().isEmpty)
-                                        ? 'Required'
-                                        : null,
+                                validator: (v) => AppValidators.username(v),
                               ),
                               const SizedBox(height: 10),
-                              TextFormField(
+                              AppPasswordField(
                                 controller: _password,
-                                obscureText: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Password *',
-                                  border: OutlineInputBorder(),
-                                  isDense: true,
-                                ),
-                                validator: (v) =>
-                                    (v == null || v.length < 6)
-                                        ? 'Min 6 characters'
-                                        : null,
+                                label: 'Password *',
+                                enabled: !_submitting,
+                              ),
+                              const SizedBox(height: 10),
+                              AppConfirmPasswordField(
+                                controller: _confirmPassword,
+                                passwordController: _password,
+                                enabled: !_submitting,
+                                onFieldSubmitted: (_) =>
+                                    _submitting ? null : _submit(),
                               ),
                               const SizedBox(height: 16),
                               FilledButton(

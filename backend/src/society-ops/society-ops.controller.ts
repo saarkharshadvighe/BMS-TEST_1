@@ -7,12 +7,16 @@ import {
   Post,
   Query,
   UseGuards,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
 import { SocietyOpsService } from './society-ops.service';
+import { RateLimit, RateLimitGuard } from '../common/guards/rate-limit.guard';
+import { PublicRegisterResidentDto } from './dto/public-register.dto';
 
 @ApiTags('Society Operations')
 @ApiBearerAuth()
@@ -116,6 +120,13 @@ export class SocietyOpsController {
 
 @ApiTags('Public Resident Registration')
 @Controller('society-ops/public')
+@UsePipes(
+  new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    transform: true,
+  }),
+)
 export class PublicSocietyOpsController {
   constructor(private readonly service: SocietyOpsService) {}
 
@@ -124,8 +135,10 @@ export class PublicSocietyOpsController {
     return this.service.getPublicSocieties();
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ bucket: 'pub-register', maxRequests: 10, windowMs: 15 * 60 * 1000 })
   @Post('register')
-  registerResident(@Body() dto: any) {
+  registerResident(@Body() dto: PublicRegisterResidentDto) {
     return this.service.publicRegisterResident(dto);
   }
 }

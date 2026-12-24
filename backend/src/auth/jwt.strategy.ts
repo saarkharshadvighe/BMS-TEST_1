@@ -53,6 +53,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!user || !user.isEnabled) {
       throw new UnauthorizedException('Account is disabled or unavailable');
     }
+    if (
+      typeof payload?.tokenVersion === 'number' &&
+      (user.tokenVersion ?? 0) !== payload.tokenVersion
+    ) {
+      throw new UnauthorizedException('Session has been revoked; please sign in again');
+    }
 
     const assignment = (user.assignments || [])
       .filter((a) => a.isEnabled && !a.deletedAt)

@@ -6,6 +6,7 @@ import '../providers/auth_provider.dart';
 import 'responsive_form_page.dart';
 import 'status_badge.dart';
 import 'user_assignment_helper.dart';
+import '../utils/form_validators.dart';
 
 class ContextualUsersSheet extends StatefulWidget {
   final String entityTitle;
@@ -270,25 +271,32 @@ Future<void> showAddUserWithScopeDialog(
           TextFormField(
             controller: fullName,
             decoration: const InputDecoration(labelText: 'Full Name *'),
-            validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+            validator: (v) => AppValidators.personName(v, label: 'Full Name'),
           ),
           const SizedBox(height: 10),
           TextFormField(
             controller: email,
+            keyboardType: TextInputType.emailAddress,
             decoration: const InputDecoration(labelText: 'Email Address *'),
-            validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+            validator: (v) => AppValidators.email(v),
           ),
           const SizedBox(height: 10),
           if (isMobile) ...[
             TextFormField(
               controller: username,
               decoration: const InputDecoration(labelText: 'Username *'),
-              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
+              validator: (v) => AppValidators.username(v),
             ),
             const SizedBox(height: 10),
             TextFormField(
               controller: contact,
-              decoration: const InputDecoration(labelText: 'Contact Number'),
+              keyboardType: TextInputType.phone,
+              inputFormatters: AppValidators.indianMobileInputFormatters,
+              decoration: const InputDecoration(
+                labelText: 'Contact Number',
+                prefixText: '+91 ',
+              ),
+              validator: (v) => AppValidators.indianMobile(v, required: false),
             ),
           ] else
             Row(
@@ -297,16 +305,21 @@ Future<void> showAddUserWithScopeDialog(
                   child: TextFormField(
                     controller: username,
                     decoration: const InputDecoration(labelText: 'Username *'),
-                    validator: (v) =>
-                        (v == null || v.isEmpty) ? 'Required' : null,
+                    validator: (v) => AppValidators.username(v),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: TextFormField(
                     controller: contact,
-                    decoration:
-                        const InputDecoration(labelText: 'Contact Number'),
+                    keyboardType: TextInputType.phone,
+                    inputFormatters: AppValidators.indianMobileInputFormatters,
+                    decoration: const InputDecoration(
+                      labelText: 'Contact Number',
+                      prefixText: '+91 ',
+                    ),
+                    validator: (v) =>
+                        AppValidators.indianMobile(v, required: false),
                   ),
                 ),
               ],
@@ -315,9 +328,11 @@ Future<void> showAddUserWithScopeDialog(
           TextFormField(
             controller: password,
             obscureText: true,
-            decoration: const InputDecoration(labelText: 'Password *'),
-            validator: (v) =>
-                (v == null || v.length < 6) ? 'Min 6 characters' : null,
+            decoration: const InputDecoration(
+              labelText: 'Password *',
+              helperText: 'Minimum 10 characters',
+            ),
+            validator: (v) => AppValidators.password(v),
           ),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(

@@ -8,6 +8,8 @@ import {
   Post,
   Query,
   UseGuards,
+  UsePipes,
+  ValidationPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UsersService } from './users.service';
@@ -16,10 +18,24 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { RoleName } from '../common/enums/role.enum';
 import { CurrentUser, AuthUser } from '../common/decorators/current-user.decorator';
+import {
+  AdminResetPasswordDto,
+  AdminUpdateUserProfileDto,
+  CreateUserDto,
+  UpdateMeDto,
+  UpdateUserStatusDto,
+} from './dto/users.dto';
+
+const strictPipe = new ValidationPipe({
+  whitelist: true,
+  forbidNonWhitelisted: true,
+  transform: true,
+});
 
 @ApiTags('Users')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
+@UsePipes(strictPipe)
 @Controller('users')
 export class UsersController {
   constructor(private readonly service: UsersService) {}
@@ -42,22 +58,29 @@ export class UsersController {
     RoleName.SOCIETY_HEAD,
   )
   @Post()
-  create(@CurrentUser() user: AuthUser, @Body() dto: any) {
+  create(@CurrentUser() user: AuthUser, @Body() dto: CreateUserDto) {
     return this.service.create(user, dto);
   }
 
   @Patch('me')
-  updateMe(
-    @CurrentUser() user: AuthUser,
-    @Body()
-    dto: {
-      fullName?: string;
-      username?: string;
-      currentPassword?: string;
-      newPassword?: string;
-    },
-  ) {
+  updateMe(@CurrentUser() user: AuthUser, @Body() dto: UpdateMeDto) {
     return this.service.updateMe(user, dto);
+  }
+
+  @Roles(
+    RoleName.SUPER_ADMIN,
+    RoleName.DISTRIBUTOR_ADMIN,
+    RoleName.ORGANISATION_ADMIN,
+    RoleName.SOCIETY_ADMIN,
+    RoleName.SOCIETY_HEAD,
+  )
+  @Patch(':id/profile')
+  updateProfile(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body() dto: AdminUpdateUserProfileDto,
+  ) {
+    return this.service.adminUpdateProfile(user, id, dto);
   }
 
   @Roles(
@@ -71,9 +94,9 @@ export class UsersController {
   updateStatus(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body('isEnabled') isEnabled: boolean,
+    @Body() dto: UpdateUserStatusDto,
   ) {
-    return this.service.updateStatus(user, id, isEnabled);
+    return this.service.updateStatus(user, id, dto.isEnabled);
   }
 
   @Roles(
@@ -87,9 +110,9 @@ export class UsersController {
   resetPassword(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-    @Body('newPassword') newPassword: string,
+    @Body() dto: AdminResetPasswordDto,
   ) {
-    return this.service.resetPassword(user, id, newPassword);
+    return this.service.resetPassword(user, id, dto.newPassword);
   }
 
   @Roles(

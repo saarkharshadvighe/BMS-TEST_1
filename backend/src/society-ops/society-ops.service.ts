@@ -22,6 +22,15 @@ import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RoleName } from '../common/enums/role.enum';
 import { CommunicationService } from '../communication/communication.service';
+import {
+  isValidEmail,
+  normalizeEmail,
+  normalizeIndianMobile,
+  normalizeUsername,
+  validatePasswordPolicy,
+  validatePersonName,
+} from '../common/utils/input-validation';
+import { PublicRegisterResidentDto } from './dto/public-register.dto';
 
 @Injectable()
 export class SocietyOpsService {
@@ -468,29 +477,52 @@ export class SocietyOpsService {
     return result;
   }
 
-  async publicRegisterResident(dto: any) {
-    if (
-      !dto.fullName ||
-      !dto.email ||
-      !dto.username ||
-      !dto.password ||
-      !dto.societyId
-    ) {
-      throw new BadRequestException(
-        'fullName, email, username, password, and societyId are required',
-      );
+  async publicRegisterResident(dto: PublicRegisterResidentDto) {
+    let fullName: string;
+    let username: string;
+    try {
+      fullName = validatePersonName(dto.fullName, 'Full name');
+      username = normalizeUsername(dto.username);
+    } catch (err: any) {
+      throw new BadRequestException(err?.message || 'Invalid name or username');
+    }
+
+    if (!isValidEmail(dto.email)) {
+      throw new BadRequestException('Please enter a valid email address');
+    }
+    const email = normalizeEmail(dto.email);
+
+    const rawMobile = dto.contactNumber ?? dto.mobile;
+    let contactNumber: string | null = null;
+    if (rawMobile && rawMobile.trim().length > 0) {
+      contactNumber = normalizeIndianMobile(rawMobile);
+      if (!contactNumber) {
+        throw new BadRequestException(
+          'Please enter a valid 10-digit Indian mobile number',
+        );
+      }
+    }
+
+    const pwCheck = validatePasswordPolicy(dto.password);
+    if (!pwCheck.valid) {
+      throw new BadRequestException(pwCheck.reason);
+    }
+    if (dto.confirmPassword !== undefined && dto.password !== dto.confirmPassword) {
+      throw new BadRequestException('Passwords do not match');
     }
 
     const soc = await this.socRepo.findOne({
-      where: { id: dto.societyId, deletedAt: IsNull() },
+      where: { id: dto.societyId, deletedAt: IsNull(), isEnabled: true },
     });
-    if (!soc) throw new NotFoundException('Selected society not found');
+    if (!soc) throw new NotFoundException('Selected society not found or inactive');
 
-    const username = dto.username.toString().trim();
-    const email = dto.email.toString().trim().toLowerCase();
-    const existing = await this.userRepo.findOne({
-      where: [{ email }, { username }],
-    });
+    const existing = await this.userRepo
+      .createQueryBuilder('u')
+      .where(
+        'u.deleted_at IS NULL AND (LOWER(TRIM(u.email)) = :email OR LOWER(TRIM(u.username)) = :username)',
+        { email, username },
+      )
+      .getOne();
     if (existing) {
       throw new ConflictException('Username or email already exists');
     }
@@ -500,18 +532,21 @@ export class SocietyOpsService {
       const t = await this.towerRepo.findOne({
         where: { id: dto.requestedTowerId, societyId: soc.id, deletedAt: IsNull() },
       });
-      requestedTowerName = t?.name ?? null;
+      if (!t) {
+        throw new BadRequestException('Selected tower does not belong to this society');
+      }
+      requestedTowerName = t.name;
     }
 
-    const passwordHash = await bcrypt.hash(dto.password.toString(), 10);
+    const passwordHash = await bcrypt.hash(dto.password, 10);
 
     const registration = await this.dataSource.transaction(async (manager) => {
       const createdUser = await manager.save(
         User,
         manager.create(User, {
-          fullName: dto.fullName.toString().trim(),
+          fullName,
           email,
-          contactNumber: dto.contactNumber?.toString().trim() || null,
+          contactNumber,
           username,
           passwordHash,
           isEnabled: false, // Pending verification by Society Head

@@ -170,7 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   controller: _newPassCtrl,
                   obscureText: _obscureNew,
                   decoration: InputDecoration(
-                    labelText: 'New Password (min 8 chars, optional)',
+                    labelText: 'New Password (min 10 chars, optional)',
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
                       icon: Icon(_obscureNew

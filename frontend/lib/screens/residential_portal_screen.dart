@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/form_validators.dart';
 import 'join_society_wizard_screen.dart';
 
 class ResidentialPortalScreen extends StatefulWidget {
@@ -113,10 +114,12 @@ class _ResidentialPortalScreenState extends State<ResidentialPortalScreen> {
                       controller: _emailCtrl,
                       keyboardType: TextInputType.emailAddress,
                       textInputAction: TextInputAction.next,
+                      autovalidateMode: AutovalidateMode.onUserInteraction,
                       decoration: const InputDecoration(
                         labelText: 'Registered email address',
                         border: OutlineInputBorder(),
                       ),
+                      validator: AppValidators.loginIdentifier,
                     ),
                     const SizedBox(height: 14),
                     TextFormField(

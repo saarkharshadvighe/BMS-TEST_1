@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/form_validators.dart';
 
 class DistributorApplicationWizard extends StatefulWidget {
   final String initialCompany;
@@ -21,6 +22,9 @@ class DistributorApplicationWizard extends StatefulWidget {
 
 class _DistributorApplicationWizardState
     extends State<DistributorApplicationWizard> {
+  final _step0Key = GlobalKey<FormState>();
+  final _step1Key = GlobalKey<FormState>();
+  final _step2Key = GlobalKey<FormState>();
   int _step = 0;
   bool _submitting = false;
   Map<String, dynamic>? _submittedApp;
@@ -49,8 +53,12 @@ class _DistributorApplicationWizardState
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     setState(() => _submitting = true);
     try {
+      final normalizedMobile =
+          AppValidators.normalizeIndianMobile(_mobile.text) ??
+              _mobile.text.trim();
       final res = await context.read<AuthProvider>().api.post(
         '/distributor-applications',
         {
@@ -61,8 +69,8 @@ class _DistributorApplicationWizardState
           'state': _state.text.trim(),
           'contactName': _contactName.text.trim(),
           'designation': _designation.text.trim(),
-          'contactEmail': _email.text.trim(),
-          'contactMobile': _mobile.text.trim(),
+          'contactEmail': AppValidators.normalizeEmail(_email.text),
+          'contactMobile': normalizedMobile,
           'operatingRegion': _region.text.trim(),
           'experience': _experience.text.trim(),
           'reason': _reason.text.trim(),
@@ -77,7 +85,7 @@ class _DistributorApplicationWizardState
       if (!mounted) return;
       setState(() => _submitting = false);
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.toString())));
+          .showSnackBar(SnackBar(content: Text(ApiErrorMapper.format(e))));
     }
   }
 
@@ -151,6 +159,18 @@ class _DistributorApplicationWizardState
             child: Stepper(
               currentStep: _step,
               onStepContinue: () {
+                if (_step == 0 &&
+                    !(_step0Key.currentState?.validate() ?? false)) {
+                  return;
+                }
+                if (_step == 1 &&
+                    !(_step1Key.currentState?.validate() ?? false)) {
+                  return;
+                }
+                if (_step == 2 &&
+                    !(_step2Key.currentState?.validate() ?? false)) {
+                  return;
+                }
                 if (_step < 3) {
                   setState(() => _step++);
                 } else {
@@ -185,72 +205,126 @@ class _DistributorApplicationWizardState
                 Step(
                   title: const Text('Business Information'),
                   isActive: _step >= 0,
-                  content: Column(
-                    children: [
-                      TextField(
+                  content: Form(
+                    key: _step0Key,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    child: Column(
+                      children: [
+                        TextFormField(
                           controller: _company,
+                          textInputAction: TextInputAction.next,
                           decoration: const InputDecoration(
-                              labelText: 'Registered Company Name *')),
-                      TextField(
+                              labelText: 'Registered Company Name *'),
+                          validator: (v) => AppValidators.requiredText(
+                              v, 'Company Name',
+                              minLength: 2, maxLength: 120),
+                        ),
+                        TextFormField(
                           controller: _regNo,
+                          textInputAction: TextInputAction.next,
                           decoration: const InputDecoration(
-                              labelText: 'Registration Number')),
-                      TextField(
+                              labelText: 'Registration Number'),
+                        ),
+                        TextFormField(
                           controller: _gst,
+                          textInputAction: TextInputAction.next,
                           decoration:
-                              const InputDecoration(labelText: 'GST Number')),
-                      TextField(
+                              const InputDecoration(labelText: 'GST Number'),
+                        ),
+                        TextFormField(
                           controller: _city,
-                          decoration: const InputDecoration(labelText: 'City')),
-                      TextField(
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(labelText: 'City'),
+                        ),
+                        TextFormField(
                           controller: _state,
+                          textInputAction: TextInputAction.done,
                           decoration:
-                              const InputDecoration(labelText: 'State')),
-                    ],
+                              const InputDecoration(labelText: 'State'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 Step(
                   title: const Text('Contact Information'),
                   isActive: _step >= 1,
-                  content: Column(
-                    children: [
-                      TextField(
+                  content: Form(
+                    key: _step1Key,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    child: Column(
+                      children: [
+                        TextFormField(
                           controller: _contactName,
+                          textCapitalization: TextCapitalization.words,
+                          textInputAction: TextInputAction.next,
                           decoration: const InputDecoration(
-                              labelText: 'Contact Person Name *')),
-                      TextField(
+                              labelText: 'Contact Person Name *'),
+                          validator: (v) => AppValidators.personName(v,
+                              label: 'Contact Person Name'),
+                        ),
+                        TextFormField(
                           controller: _designation,
+                          textInputAction: TextInputAction.next,
                           decoration:
-                              const InputDecoration(labelText: 'Designation')),
-                      TextField(
+                              const InputDecoration(labelText: 'Designation'),
+                        ),
+                        TextFormField(
                           controller: _email,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          autocorrect: false,
                           decoration: const InputDecoration(
-                              labelText: 'Email Address *')),
-                      TextField(
+                              labelText: 'Email Address *'),
+                          validator: (v) => AppValidators.email(v),
+                        ),
+                        TextFormField(
                           controller: _mobile,
+                          keyboardType: TextInputType.phone,
+                          textInputAction: TextInputAction.done,
+                          inputFormatters:
+                              AppValidators.indianMobileInputFormatters,
                           decoration: const InputDecoration(
-                              labelText: 'Mobile Number *')),
-                    ],
+                            labelText: 'Mobile Number *',
+                            prefixText: '+91 ',
+                          ),
+                          validator: (v) => AppValidators.indianMobile(v),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 Step(
                   title: const Text('Business Profile'),
                   isActive: _step >= 2,
-                  content: Column(
-                    children: [
-                      TextField(
+                  content: Form(
+                    key: _step2Key,
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
+                    child: Column(
+                      children: [
+                        TextFormField(
                           controller: _region,
+                          textInputAction: TextInputAction.next,
                           decoration: const InputDecoration(
-                              labelText: 'Preferred Operating Region *')),
-                      TextField(
+                              labelText: 'Preferred Operating Region *'),
+                          validator: (v) => AppValidators.requiredText(
+                              v, 'Operating Region',
+                              minLength: 2, maxLength: 100),
+                        ),
+                        TextFormField(
                           controller: _experience,
+                          textInputAction: TextInputAction.next,
                           decoration: const InputDecoration(
-                              labelText: 'Existing Business Experience')),
-                      TextField(
+                              labelText: 'Existing Business Experience'),
+                        ),
+                        TextFormField(
                           controller: _reason,
+                          textInputAction: TextInputAction.done,
                           decoration: const InputDecoration(
-                              labelText: 'Reason for becoming a distributor')),
-                    ],
+                              labelText: 'Reason for becoming a distributor'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 Step(

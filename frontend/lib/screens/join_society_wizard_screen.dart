@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/auth_provider.dart';
+import '../utils/form_validators.dart';
+import '../widgets/validated_form_fields.dart';
 
 class JoinSocietyWizardScreen extends StatefulWidget {
   const JoinSocietyWizardScreen({super.key});
@@ -30,13 +32,13 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   String _residentType = 'Owner';
 
   // Account fields
+  final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _flatNumCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
-  final _passFocus = FocusNode();
-  bool _obscurePass = true;
+  final _confirmPassCtrl = TextEditingController();
 
   bool _submitted = false;
 
@@ -47,7 +49,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
     _emailCtrl.dispose();
     _mobileCtrl.dispose();
     _passCtrl.dispose();
-    _passFocus.dispose();
+    _confirmPassCtrl.dispose();
     super.dispose();
   }
 
@@ -130,6 +132,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
   }
 
   Future<void> _register() async {
+    if (_loading) return;
     if (_society == null) {
       setState(() => _error = 'Please select your Society');
       return;
@@ -138,14 +141,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       setState(() => _error = 'Please select your Tower / Wing');
       return;
     }
-    if (_nameCtrl.text.trim().isEmpty ||
-        _emailCtrl.text.trim().isEmpty ||
-        _mobileCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'Please fill Full Name, Email and Mobile');
-      return;
-    }
-    if (_passCtrl.text.length < 8) {
-      setState(() => _error = 'Password must be at least 8 characters');
+    if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
     setState(() {
@@ -153,6 +149,9 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
       _error = null;
     });
     try {
+      final normalizedMobile =
+          AppValidators.normalizeIndianMobile(_mobileCtrl.text) ??
+              _mobileCtrl.text.trim();
       await context.read<AuthProvider>().api.post(
         '/residential/register',
         {
@@ -163,9 +162,10 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
             'flatNumber': _flatNumCtrl.text.trim(),
           'residentType': _residentType,
           'fullName': _nameCtrl.text.trim(),
-          'email': _emailCtrl.text.trim(),
-          'mobile': _mobileCtrl.text.trim(),
+          'email': AppValidators.normalizeEmail(_emailCtrl.text),
+          'mobile': normalizedMobile,
           'password': _passCtrl.text,
+          'confirmPassword': _confirmPassCtrl.text,
         },
       );
       if (!mounted) return;
@@ -176,7 +176,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString();
+        _error = ApiErrorMapper.format(e);
         _loading = false;
       });
     }
@@ -208,14 +208,15 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                     const Icon(Icons.check_circle, color: teal, size: 44),
                     const SizedBox(height: 12),
                     const Text(
-                      'Account created!',
+                      'Registration Submitted',
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
+                    const SizedBox(height: 6),
                     const Text(
-                      'Your resident account is active. You can Sign In now using your email and password.',
+                      'Your membership request has been submitted and is pending Society Head approval. Note: New resident activation also requires email ownership verification, which is temporarily unavailable until email delivery is configured.',
                     ),
                     const SizedBox(height: 12),
                     Text('Society: ${_society?['name']}'),
@@ -260,8 +261,11 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
             child: Card(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                child: Form(
+                  key: _formKey,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     const Text(
                       'Create Resident Account',
@@ -391,66 +395,35 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                           setState(() => _residentType = v ?? 'Owner'),
                     ),
                     const SizedBox(height: 14),
-                    TextFormField(
+                    AppPersonNameField(
                       controller: _nameCtrl,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: 'Full Name *',
-                        border: OutlineInputBorder(),
-                      ),
+                      label: 'Full Name *',
+                      enabled: !_loading,
                     ),
                     const SizedBox(height: 12),
-                    TextFormField(
+                    AppEmailField(
                       controller: _emailCtrl,
-                      keyboardType: TextInputType.emailAddress,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: 'Email Address *',
-                        border: OutlineInputBorder(),
-                      ),
+                      label: 'Email Address *',
+                      enabled: !_loading,
                     ),
                     const SizedBox(height: 12),
-                    TextFormField(
+                    AppIndianMobileField(
                       controller: _mobileCtrl,
-                      keyboardType: TextInputType.phone,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(
-                        labelText: 'Mobile Number *',
-                        border: OutlineInputBorder(),
-                      ),
+                      label: 'Mobile Number *',
+                      enabled: !_loading,
                     ),
                     const SizedBox(height: 12),
-                    TextFormField(
+                    AppPasswordField(
                       controller: _passCtrl,
-                      focusNode: _passFocus,
-                      obscureText: _obscurePass,
+                      label: 'Password *',
+                      enabled: !_loading,
+                    ),
+                    const SizedBox(height: 12),
+                    AppConfirmPasswordField(
+                      controller: _confirmPassCtrl,
+                      passwordController: _passCtrl,
+                      enabled: !_loading,
                       onFieldSubmitted: (_) => _loading ? null : _register(),
-                      decoration: InputDecoration(
-                        labelText: 'Password (min 8 chars) *',
-                        border: const OutlineInputBorder(),
-                        suffixIcon: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: 'Clear password',
-                              icon: const Icon(Icons.clear, size: 18),
-                              onPressed: () {
-                                _passCtrl.clear();
-                                _passFocus.requestFocus();
-                              },
-                            ),
-                            IconButton(
-                              icon: Icon(_obscurePass
-                                  ? Icons.visibility_off
-                                  : Icons.visibility),
-                              onPressed: () {
-                                setState(() => _obscurePass = !_obscurePass);
-                                _passFocus.requestFocus();
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: 12),
@@ -483,6 +456,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

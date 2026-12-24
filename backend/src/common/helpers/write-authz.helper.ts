@@ -32,6 +32,10 @@ export async function resolveFreshDbAuthUser(params: {
     if (!freshUser || !freshUser.isEnabled) {
       return null;
     }
+    const jwtVersion = (user as any).tokenVersion;
+    if (jwtVersion !== undefined && Number(freshUser.tokenVersion ?? 1) !== Number(jwtVersion)) {
+      return null;
+    }
 
     const assignmentId = user.workspace?.assignmentId || user.activeAssignment?.id;
     const portal = user.workspace?.portal;

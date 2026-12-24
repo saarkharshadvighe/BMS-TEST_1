@@ -23,17 +23,24 @@ async function bootstrap() {
     }),
   );
 
-  const config = new DocumentBuilder()
-    .setTitle('SAARK BMS API')
-    .setDescription(
-      'Multi-tenant Building Management System API for Saark Exploration Private Limited',
-    )
-    .setVersion('1.0.0')
-    .addBearerAuth()
-    .build();
+  const httpAdapter = app.getHttpAdapter();
+  httpAdapter.get('/health', (_req: any, res: any) => {
+    res.status(200).json({ status: 'ok' });
+  });
 
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document);
+  if (process.env.NODE_ENV !== 'production') {
+    const config = new DocumentBuilder()
+      .setTitle('SAARK BMS API')
+      .setDescription(
+        'Multi-tenant Building Management System API for Saark Exploration Private Limited',
+      )
+      .setVersion('1.0.0')
+      .addBearerAuth()
+      .build();
+
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api/docs', app, document);
+  }
 
   const { RealtimeService } = await import('./realtime/realtime.service');
   app.get(RealtimeService).attachToHttpServer(app.getHttpServer());

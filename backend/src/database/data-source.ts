@@ -14,6 +14,7 @@ import { TankHistory } from '../devices/entities/tank-history.entity';
 import { SensorAnomalyEvent } from '../devices/entities/sensor-anomaly-event.entity';
 import { SensorLearningProfile } from '../devices/entities/sensor-learning-profile.entity';
 import { User } from '../users/entities/user.entity';
+import { PasswordResetToken } from '../auth/entities/password-reset-token.entity';
 import { Role } from '../users/entities/role.entity';
 import { Permission } from '../users/entities/permission.entity';
 import { UserRoleAssignment } from '../users/entities/user-role-assignment.entity';
@@ -45,6 +46,7 @@ export const APP_ENTITIES = [
   SensorAnomalyEvent,
   SensorLearningProfile,
   User,
+  PasswordResetToken,
   Role,
   Permission,
   UserRoleAssignment,
