@@ -85,14 +85,17 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
     }, 500);
     if (typeof this.flushTimer.unref === 'function') this.flushTimer.unref();
 
-    // Startup & periodic 15-min retention check (only deletes > 2 IST calendar days)
-    this.cleanupTwoDayRetention().catch(() => {});
-    this.retentionTimer = setInterval(() => {
+    // Automatic history deletion is disabled by default to preserve all historical data.
+    // Opt-in only when ENABLE_HISTORY_RETENTION === 'true'.
+    if (process.env.ENABLE_HISTORY_RETENTION === 'true') {
       this.cleanupTwoDayRetention().catch(() => {});
-    }, 15 * 60 * 1000);
-    if (typeof this.retentionTimer.unref === 'function') this.retentionTimer.unref();
+      this.retentionTimer = setInterval(() => {
+        this.cleanupTwoDayRetention().catch(() => {});
+      }, 15 * 60 * 1000);
+      if (typeof this.retentionTimer.unref === 'function') this.retentionTimer.unref();
 
-    this.scheduleNextIstMidnightCleanup();
+      this.scheduleNextIstMidnightCleanup();
+    }
   }
 
   async onModuleDestroy() {
@@ -357,10 +360,10 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
         end = new Date(todayStartUtc.getTime() - 1);
         break;
       case 'available':
-        start = yesterdayStartUtc;
+        start = new Date(0);
         break;
       case 'custom': {
-        start = opts.from ? new Date(opts.from) : yesterdayStartUtc;
+        start = opts.from ? new Date(opts.from) : new Date(0);
         end = opts.to ? new Date(opts.to) : now;
         if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
           throw new BadRequestException('Invalid custom date range');
@@ -369,11 +372,6 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
       }
       default:
         start = new Date(now.getTime() - 24 * 3600 * 1000);
-    }
-
-    // Enforce 2-calendar-day retention boundary
-    if (start < yesterdayStartUtc) {
-      start = yesterdayStartUtc;
     }
 
     const rows = await this.historyRepo
