@@ -3,16 +3,20 @@ import {
   Injectable,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, LessThan, Repository } from 'typeorm';
+import { Between, In, LessThan, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 import { TankHistory } from './entities/tank-history.entity';
+import { AdminRegisterHistory } from './entities/admin-register-history.entity';
 import { SensorAnomalyEvent } from './entities/sensor-anomaly-event.entity';
 import { SensorLearningProfile } from './entities/sensor-learning-profile.entity';
 import { Device } from './entities/device.entity';
 import { CommunicationService } from '../communication/communication.service';
 import { ValidationDecision } from '../communication/sensor-validator';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { AuthUser } from '../common/decorators/current-user.decorator';
 import {
   formatIstDateTime12h,
   getIstDayStartUtc,
@@ -50,10 +54,29 @@ interface PendingAnomalyRow {
   observationSeq: number;
 }
 
+interface PendingAdminRegisterRow {
+  id: string;
+  deviceId: string;
+  tankId: string;
+  sensorSlot: number;
+  observedAtUtc: Date;
+  value1: number | null;
+  fault: number | null;
+  connect: number | null;
+  distanceCm: number | null;
+  waterLevelCm: number | null;
+  waterLevelPct: number | null;
+  isValid: boolean;
+  quality: string;
+  rejectionReason: string | null;
+  observationSeq: number;
+}
+
 @Injectable()
 export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
   private readonly historyByBucket = new Map<string, PendingHistoryRow>();
   private anomalyQueue: PendingAnomalyRow[] = [];
+  private adminRegisterQueue: PendingAdminRegisterRow[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
   private retentionTimer: NodeJS.Timeout | null = null;
   private midnightTimer: NodeJS.Timeout | null = null;
@@ -71,6 +94,11 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
     @InjectRepository(Device)
     private readonly deviceRepo: Repository<Device>,
     private readonly commService: CommunicationService,
+    @Optional()
+    @InjectRepository(AdminRegisterHistory)
+    private readonly adminHistoryRepo?: Repository<AdminRegisterHistory>,
+    @Optional()
+    private readonly auditLogsService?: AuditLogsService,
   ) {}
 
   async onModuleInit() {
@@ -242,14 +270,48 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
-    if (this.historyByBucket.size + this.anomalyQueue.length >= 50) {
+    const cand = decision.latestCandidate;
+    if (this.adminHistoryRepo && cand) {
+      this.adminRegisterQueue.push({
+        id: uuidv4(),
+        deviceId,
+        tankId,
+        sensorSlot,
+        observedAtUtc: new Date(cand.timestampMs),
+        value1: cand.value1 ?? null,
+        fault: cand.fault ?? null,
+        connect: cand.connect ?? null,
+        distanceCm: cand.distanceCm ?? null,
+        waterLevelCm: cand.waterLevelCm ?? null,
+        waterLevelPct: cand.waterLevelPct ?? null,
+        isValid: Boolean(decision.accepted),
+        quality: decision.quality || (decision.accepted ? 'VALID' : 'INVALID'),
+        rejectionReason: decision.accepted
+          ? null
+          : decision.reasons.join('; ') || decision.anomalyType || 'Rejected',
+        observationSeq: cand.observationSeq ?? 0,
+      });
+    }
+
+    if (
+      this.historyByBucket.size +
+        this.anomalyQueue.length +
+        this.adminRegisterQueue.length >=
+      50
+    ) {
       this.flushBatches().catch(() => {});
     }
   }
 
   async flushBatches(): Promise<void> {
     if (this.flushing) return;
-    if (this.historyByBucket.size === 0 && this.anomalyQueue.length === 0) return;
+    if (
+      this.historyByBucket.size === 0 &&
+      this.anomalyQueue.length === 0 &&
+      this.adminRegisterQueue.length === 0
+    ) {
+      return;
+    }
     this.flushing = true;
     try {
       if (this.historyByBucket.size > 0) {
@@ -295,6 +357,10 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
       if (this.anomalyQueue.length > 0) {
         const batch = this.anomalyQueue.splice(0, 200);
         await this.anomalyRepo.insert(batch);
+      }
+      if (this.adminRegisterQueue.length > 0 && this.adminHistoryRepo) {
+        const batch = this.adminRegisterQueue.splice(0, 200);
+        await this.adminHistoryRepo.insert(batch);
       }
     } finally {
       this.flushing = false;
@@ -388,7 +454,7 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
       .take(3000)
       .getMany();
 
-    const maxPoints = Math.min(500, Math.max(20, Number(opts.maxPoints || 240)));
+    const maxPoints = Math.min(2000, Math.max(20, Number(opts.maxPoints || 240)));
     const dev = await this.deviceRepo.findOne({ where: { id: deviceId } });
     const slotCfg = Array.isArray((dev as any)?.sensorSlots)
       ? (dev as any).sensorSlots.find((s: any) => Number(s.slotNumber) === sensorSlot)
@@ -453,5 +519,259 @@ export class TankHistoryService implements OnModuleInit, OnModuleDestroy {
       ...r,
       detectedAtIst: formatIstDateTime12h(r.detectedAtUtc),
     }));
+  }
+
+  private buildAdminHistoryFilterQuery(opts: {
+    deviceId?: string;
+    sensorSlot?: number;
+    validity?: 'all' | 'valid' | 'invalid';
+    from?: string;
+    to?: string;
+    search?: string;
+  }) {
+    if (!this.adminHistoryRepo) {
+      throw new BadRequestException('Admin register history repository unavailable');
+    }
+    const qb = this.adminHistoryRepo.createQueryBuilder('h');
+    if (opts.deviceId && opts.deviceId.trim()) {
+      qb.andWhere('h.device_id = :deviceId', { deviceId: opts.deviceId.trim() });
+    }
+    if (
+      opts.sensorSlot !== undefined &&
+      Number.isInteger(opts.sensorSlot) &&
+      opts.sensorSlot >= 1 &&
+      opts.sensorSlot <= 8
+    ) {
+      qb.andWhere('h.sensor_slot = :sensorSlot', { sensorSlot: opts.sensorSlot });
+    }
+    if (opts.validity === 'valid') {
+      qb.andWhere('h.is_valid = 1');
+    } else if (opts.validity === 'invalid') {
+      qb.andWhere('h.is_valid = 0');
+    }
+    if (opts.from && opts.from.trim()) {
+      const fromDt = new Date(opts.from.trim());
+      if (Number.isNaN(fromDt.getTime())) {
+        throw new BadRequestException('Invalid "from" timestamp');
+      }
+      qb.andWhere('julianday(h.observed_at_utc) >= julianday(:fromIso)', {
+        fromIso: fromDt.toISOString(),
+      });
+    }
+    if (opts.to && opts.to.trim()) {
+      const toDt = new Date(opts.to.trim());
+      if (Number.isNaN(toDt.getTime())) {
+        throw new BadRequestException('Invalid "to" timestamp');
+      }
+      qb.andWhere('julianday(h.observed_at_utc) <= julianday(:toIso)', {
+        toIso: toDt.toISOString(),
+      });
+    }
+    if (opts.search && opts.search.trim()) {
+      const q = `%${opts.search.trim().toLowerCase()}%`;
+      qb.andWhere(
+        '(LOWER(h.quality) LIKE :q OR LOWER(COALESCE(h.rejection_reason, \'\')) LIKE :q)',
+        { q },
+      );
+    }
+    return qb;
+  }
+
+  async getAdminRegisterHistory(opts: {
+    deviceId?: string;
+    sensorSlot?: number;
+    validity?: 'all' | 'valid' | 'invalid';
+    from?: string;
+    to?: string;
+    search?: string;
+    sortBy?: string;
+    sortOrder?: 'ASC' | 'DESC';
+    page?: number;
+    limit?: number;
+  }) {
+    await this.flushBatches();
+    const page = Math.max(1, Number(opts.page || 1));
+    const limit = Math.min(200, Math.max(10, Number(opts.limit || 50)));
+    const sortDir = opts.sortOrder === 'ASC' ? 'ASC' : 'DESC';
+
+    const sortColumnMap: Record<string, string> = {
+      observedAtUtc: 'julianday(h.observed_at_utc)',
+      deviceId: 'h.device_id',
+      sensorSlot: 'h.sensor_slot',
+      value1: 'h.value1',
+      waterLevelPct: 'h.water_level_pct',
+      waterLevelCm: 'h.water_level_cm',
+      distanceCm: 'h.distance_cm',
+      quality: 'h.quality',
+      isValid: 'h.is_valid',
+    };
+    const sortExpr = sortColumnMap[opts.sortBy || 'observedAtUtc'] || 'julianday(h.observed_at_utc)';
+
+    const qb = this.buildAdminHistoryFilterQuery(opts);
+    const total = await qb.getCount();
+    const rows = await qb
+      .orderBy(sortExpr, sortDir)
+      .addOrderBy('h.observation_seq', sortDir)
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getMany();
+
+    const devices = await this.deviceRepo.find();
+    const deviceMap = new Map(devices.map((d) => [d.id, d]));
+
+    const items = rows.map((r) => {
+      const dev = deviceMap.get(r.deviceId);
+      const baseAddr = 151 + (r.sensorSlot - 1) * 10;
+      const slots = Array.isArray((dev as any)?.sensorSlots) ? (dev as any).sensorSlots : [];
+      const slotCfg = slots.find((s: any) => Number(s.slotNumber) === r.sensorSlot);
+      return {
+        id: r.id,
+        deviceId: r.deviceId,
+        deviceName: dev?.name || r.deviceId,
+        slaveId: dev?.slaveAddress || '-',
+        macAddress: dev?.macAddress || '-',
+        tankId: r.tankId,
+        tankName: slotCfg?.tankName || `Tank ${r.sensorSlot}`,
+        sensorSlot: r.sensorSlot,
+        observedAtUtc: r.observedAtUtc.toISOString(),
+        observedAtIst: formatIstDateTime12h(r.observedAtUtc),
+        registers: {
+          value1Addr: baseAddr,
+          faultAddr: baseAddr + 1,
+          connectAddr: baseAddr + 2,
+          distanceAddr: baseAddr + 3,
+          waterLevelCmAddr: baseAddr + 4,
+          waterLevelPctAddr: baseAddr + 5,
+        },
+        value1: r.value1,
+        fault: r.fault,
+        connect: r.connect,
+        distanceCm: r.distanceCm,
+        waterLevelCm: r.waterLevelCm,
+        waterLevelPct: r.waterLevelPct,
+        isValid: Boolean(r.isValid),
+        quality: r.quality,
+        rejectionReason: r.rejectionReason,
+        observationSeq: r.observationSeq,
+      };
+    });
+
+    return {
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      items,
+    };
+  }
+
+  async previewDeleteAdminHistoryByRange(opts: {
+    from: string;
+    to: string;
+    deviceId?: string;
+    sensorSlot?: number;
+    validity?: 'all' | 'valid' | 'invalid';
+  }) {
+    if (!opts.from || !opts.to) {
+      throw new BadRequestException('Both "from" and "to" timestamps are required');
+    }
+    const fromDt = new Date(opts.from);
+    const toDt = new Date(opts.to);
+    if (Number.isNaN(fromDt.getTime()) || Number.isNaN(toDt.getTime()) || fromDt > toDt) {
+      throw new BadRequestException('Invalid date/time range');
+    }
+    await this.flushBatches();
+    const count = await this.buildAdminHistoryFilterQuery(opts).getCount();
+    return {
+      count,
+      from: fromDt.toISOString(),
+      to: toDt.toISOString(),
+    };
+  }
+
+  async deleteAdminHistorySelected(user: AuthUser, ids: string[]) {
+    if (!this.adminHistoryRepo) {
+      throw new BadRequestException('Admin register history repository unavailable');
+    }
+    const uniqueIds = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
+    if (uniqueIds.length === 0) {
+      throw new BadRequestException('No history record IDs provided');
+    }
+    if (uniqueIds.length > 500) {
+      throw new BadRequestException('Cannot delete more than 500 rows in a single batch');
+    }
+
+    const res = await this.adminHistoryRepo.delete({ id: In(uniqueIds) });
+    const deleted = Number(res.affected ?? 0);
+
+    await this.auditLogsService?.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'DELETE_ADMIN_HISTORY_SELECTED',
+      entityType: 'admin_register_history',
+      entityId: uniqueIds[0],
+      updatedValues: { requestedCount: uniqueIds.length, deleted },
+    });
+
+    return { deleted };
+  }
+
+  async deleteAdminHistoryByRange(
+    user: AuthUser,
+    opts: {
+      from: string;
+      to: string;
+      deviceId?: string;
+      sensorSlot?: number;
+      validity?: 'all' | 'valid' | 'invalid';
+    },
+  ) {
+    if (!this.adminHistoryRepo) {
+      throw new BadRequestException('Admin register history repository unavailable');
+    }
+    const preview = await this.previewDeleteAdminHistoryByRange(opts);
+    if (preview.count === 0) {
+      return { deleted: 0, from: preview.from, to: preview.to };
+    }
+
+    const qb = this.adminHistoryRepo
+      .createQueryBuilder()
+      .delete()
+      .from(AdminRegisterHistory)
+      .where('julianday(observed_at_utc) >= julianday(:fromIso)', { fromIso: preview.from })
+      .andWhere('julianday(observed_at_utc) <= julianday(:toIso)', { toIso: preview.to });
+
+    if (opts.deviceId && opts.deviceId.trim()) {
+      qb.andWhere('device_id = :deviceId', { deviceId: opts.deviceId.trim() });
+    }
+    if (opts.sensorSlot !== undefined && Number.isInteger(opts.sensorSlot)) {
+      qb.andWhere('sensor_slot = :sensorSlot', { sensorSlot: opts.sensorSlot });
+    }
+    if (opts.validity === 'valid') {
+      qb.andWhere('is_valid = 1');
+    } else if (opts.validity === 'invalid') {
+      qb.andWhere('is_valid = 0');
+    }
+
+    const res = await qb.execute();
+    const deleted = Number(res.affected ?? 0);
+
+    await this.auditLogsService?.log({
+      userId: user.userId,
+      userName: user.username,
+      actionType: 'DELETE_ADMIN_HISTORY_RANGE',
+      entityType: 'admin_register_history',
+      entityId: opts.deviceId || 'all-devices',
+      updatedValues: {
+        from: preview.from,
+        to: preview.to,
+        deviceId: opts.deviceId || null,
+        sensorSlot: opts.sensorSlot ?? null,
+        validity: opts.validity || 'all',
+        deleted,
+      },
+    });
+
+    return { deleted, from: preview.from, to: preview.to };
   }
 }

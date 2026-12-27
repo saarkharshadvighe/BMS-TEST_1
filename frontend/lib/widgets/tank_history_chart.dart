@@ -74,12 +74,12 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
 
   String get _apiRange {
     if (_range == '1h' || _range == '6h' || _range == '12h') {
-      return 'available';
+      return '24h';
     }
     return _range;
   }
 
-  int get _apiMaxPoints => (_apiRange == 'available' || _range == '24h') ? 500 : 240;
+  int get _apiMaxPoints => (_apiRange == 'available' || _apiRange == '24h') ? 1500 : 1440;
 
   void _jumpToLatest() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -549,6 +549,12 @@ class _GapAwareLinePainter extends CustomPainter {
     final dotPaint = Paint()..color = const Color(0xFF0D9488);
     final selectedPaint = Paint()..color = const Color(0xFF0F2937);
 
+    // Adaptive gap threshold: 1-min data uses 5 min; downsampled multi-day views scale with average step
+    final avgStepMinutes = (totalMs > 0 && points.length > 1)
+        ? (totalMs / (points.length - 1)) / 60000.0
+        : 1.0;
+    final gapThresholdMinutes = (avgStepMinutes * 2.5).clamp(5.0, 60.0);
+
     // Build gap-aware segments for both line & soft gradient fill
     final segments = <List<Offset>>[];
     List<Offset> currentSeg = [];
@@ -565,7 +571,9 @@ class _GapAwareLinePainter extends CustomPainter {
       final pt = Offset(x, y);
       allPts.add(pt);
 
-      final isGap = prevTime != null && ts != null && ts.difference(prevTime).inMinutes > 2;
+      final isGap = prevTime != null &&
+          ts != null &&
+          ts.difference(prevTime).inSeconds > (gapThresholdMinutes * 60);
       if (isGap && currentSeg.isNotEmpty) {
         segments.add(currentSeg);
         currentSeg = [];
@@ -586,6 +594,7 @@ class _GapAwareLinePainter extends CustomPainter {
     ).createShader(Rect.fromLTWH(0, 6, chartW, chartH));
     final fillPaint = Paint()..shader = fillShader;
 
+    final isolatedPoints = <Offset>[];
     for (final seg in segments) {
       if (seg.length >= 2) {
         final fillPath = Path()..moveTo(seg.first.dx, baseY);
@@ -598,7 +607,13 @@ class _GapAwareLinePainter extends CustomPainter {
         fillPath.close();
         canvas.drawPath(fillPath, fillPaint);
         canvas.drawPath(linePath, linePaint);
+      } else if (seg.length == 1) {
+        isolatedPoints.add(seg.first);
       }
+    }
+
+    for (final pt in isolatedPoints) {
+      canvas.drawCircle(pt, 2.5, dotPaint);
     }
 
     for (int i = 0; i < allPts.length; i++) {

@@ -9,6 +9,7 @@ import { AddTankHistoryAndValidationTables1700000000007 } from './migrations/170
 import { AddLearningProfilesAndMinuteBucket1700000000008 } from './migrations/1700000000008-AddLearningProfilesAndMinuteBucket';
 import { AddBrokerAutoConnectEnabled1700000000009 } from './migrations/1700000000009-AddBrokerAutoConnectEnabled';
 import { AddUserTokenVersionAndResetTokens1700000000010 } from './migrations/1700000000010-AddUserTokenVersionAndResetTokens';
+import { AddAdminRegisterHistory1700000000011 } from './migrations/1700000000011-AddAdminRegisterHistory';
 
 export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOptions {
   const isProd = process.env.NODE_ENV === 'production';
@@ -54,6 +55,7 @@ export function buildSqliteTypeOrmOptions(entities: Function[]): TypeOrmModuleOp
       AddLearningProfilesAndMinuteBucket1700000000008,
       AddBrokerAutoConnectEnabled1700000000009,
       AddUserTokenVersionAndResetTokens1700000000010,
+      AddAdminRegisterHistory1700000000011,
     ],
     migrationsRun: process.env.DB_RUN_MIGRATIONS === 'true',
   };

@@ -12,6 +12,7 @@ import '../screens/devices_screen.dart';
 import '../screens/broker_settings_screen.dart';
 import '../screens/polling_queue_screen.dart';
 import '../screens/tank_analytics_screen.dart';
+import '../screens/admin/admin_history_screen.dart' deferred as admin_history_mod;
 import '../screens/residents_screen.dart';
 import '../screens/hierarchy_explorer_screen.dart';
 import '../screens/audit_logs_screen.dart';
@@ -55,6 +56,16 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
         return const PollingQueueScreen();
       case 'tank_analytics':
         return const TankAnalyticsScreen();
+      case 'admin_history':
+        return FutureBuilder<void>(
+          future: admin_history_mod.loadLibrary(),
+          builder: (ctx, snap) {
+            if (snap.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            return admin_history_mod.AdminHistoryScreen();
+          },
+        );
       case 'people':
         return const ResidentsScreen();
       case 'hierarchy':
@@ -188,6 +199,9 @@ class _SuperAdminShellState extends State<SuperAdminShell> {
                       closeDrawer: isDrawer),
                   _navItem('tank_analytics', Icons.analytics_outlined,
                       'Tank Graphs',
+                      closeDrawer: isDrawer),
+                  _navItem('admin_history', Icons.table_chart_outlined,
+                      'History',
                       closeDrawer: isDrawer),
                   _navItem('people', Icons.people_outline, 'People',
                       closeDrawer: isDrawer),

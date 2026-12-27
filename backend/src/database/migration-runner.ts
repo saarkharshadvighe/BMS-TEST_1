@@ -13,6 +13,7 @@ export const SUPPORTED_MIGRATION_NAMES = new Set([
   'AddLearningProfilesAndMinuteBucket1700000000008',
   'AddBrokerAutoConnectEnabled1700000000009',
   'AddUserTokenVersionAndResetTokens1700000000010',
+  'AddAdminRegisterHistory1700000000011',
 ]);
 
 const REQUIRED_SCHEMA_TABLES: Record<string, string[]> = {

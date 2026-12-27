@@ -140,7 +140,7 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
     try {
       final api = context.read<AuthProvider>().api;
       final res = await Future.wait([
-        api.get('/devices/$devId/tanks/$slot/history?range=available&maxPoints=500'),
+        api.get('/devices/$devId/tanks/$slot/history?range=available&maxPoints=1500'),
         api.get('/devices/$devId/tanks/$slot/anomalies?limit=200'),
       ]);
       if (!mounted) return;
