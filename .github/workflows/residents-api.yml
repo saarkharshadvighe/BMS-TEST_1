@@ -85,3 +85,5 @@ jobs:
           ssh-keygen -y -P '' -f "$k" >/dev/null
           digest=$(sha256sum api.tar.gz | cut -d' ' -f1)
           ssh -T -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$h" -i "$k" residents-api-ci@72.61.242.187 "publish $GITHUB_SHA $digest" < api.tar.gz
+
+# Activate Residents API deployment
