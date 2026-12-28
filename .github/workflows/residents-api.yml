@@ -1,0 +1,87 @@
+name: Residents API
+on:
+  push:
+    branches: [saark-bms-production-ready]
+    paths: ['backend/**', '.github/workflows/residents-api.yml']
+  pull_request:
+    branches: [saark-bms-production-ready]
+    paths: ['backend/**', '.github/workflows/residents-api.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - name: Install and build
+        working-directory: backend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          test -s dist/main.js
+      - name: Test login and SQLite compatibility
+        working-directory: backend
+        env:
+          NODE_ENV: test
+          SQLITE_DB_PATH: ':memory:'
+          MQTT_TEST_ISOLATED: 'true'
+        run: node --test test/auth-login-regression.test.cjs test/admin-history.test.cjs test/gate2-gate7-compat-migration.test.cjs
+      - name: Require review for new database code
+        run: |
+          test "$(git rev-parse HEAD:backend/src/database)" = 3ced49acca279f26b2d4c3cef199e64a39fd8882 || {
+            echo 'Review schema changes on a backup before updating the approved Git tree.'; exit 1;
+          }
+      - name: Package production runtime
+        working-directory: backend
+        run: |
+          npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+          node -e "require('sqlite3'); require('mqtt')"
+          tar --exclude='*/.bin' --exclude='*.map' --exclude='*.sqlite*' --exclude='.env*' -czf ../api.tar.gz dist node_modules package.json package-lock.json
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: residents-api
+          path: api.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+  deploy:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/saark-bms-production-ready' && vars.RESIDENTS_API_ENABLED == 'true'
+    environment: residents-api-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: residents-api-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: residents-api
+      - name: Verify production head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/saark-bms-production-ready" --jq .sha)" = "$GITHUB_SHA"
+      - name: Send to restricted API receiver
+        env:
+          KEY: ${{ secrets.RESIDENTS_API_SSH_KEY }}
+          PIN: ${{ secrets.RESIDENTS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          k="$RUNNER_TEMP/api_key"
+          h="$RUNNER_TEMP/api_hosts"
+          trap 'rm -f "$k" "$h"' EXIT
+          printf '%s\n' "$KEY" | tr -d '\r' > "$k"
+          printf '%s\n' "$PIN" | tr -d '\r' > "$h"
+          unset KEY PIN
+          ssh-keygen -y -P '' -f "$k" >/dev/null
+          digest=$(sha256sum api.tar.gz | cut -d' ' -f1)
+          ssh -T -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$h" -i "$k" residents-api-ci@72.61.242.187 "publish $GITHUB_SHA $digest" < api.tar.gz
