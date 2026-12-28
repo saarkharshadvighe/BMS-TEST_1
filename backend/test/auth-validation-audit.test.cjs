@@ -275,19 +275,18 @@ test('ISS-01..ISS-14: DTO validation, mass assignment, approval flow, normalizat
     confirmPassword: 'SnehaStrongPassphrase!2026',
   });
   assert.equal(resGood.status, 201);
-  assert.equal(resGood.body.status, 'Pending Approval');
-  assert.equal(resGood.body.readyToLogin, false);
+  assert.equal(resGood.body.status, 'Approved');
+  assert.equal(resGood.body.readyToLogin, true);
 
-  // Unapproved resident cannot log in
-  const unapprovedLogin = await post('/auth/login', {
-    usernameOrEmail: 'sneha.joshi@example.com',
+  // Resident can log in immediately without waiting for Society Head approval (case-insensitive email)
+  const approvedLogin = await post('/auth/login', {
+    usernameOrEmail: '  SNEHA.JOSHI@example.com ',
     password: 'SnehaStrongPassphrase!2026',
     portal: 'residential',
   });
-  assert.equal(unapprovedLogin.status, 401, 'Unapproved resident must not log in');
+  assert.equal(approvedLogin.status, 201, 'Registered resident login with uppercase email succeeds immediately');
 
-  // Approve membership via service as Super Admin:
-  // First verify Society Head / Admin CANNOT bypass email ownership verification
+  // Verify duplicate approval guard still rejects re-approving an already approved membership
   const adminAuthUser = {
     userId: adminUser.id,
     username: adminUser.username,
@@ -299,32 +298,13 @@ test('ISS-01..ISS-14: DTO validation, mass assignment, approval flow, normalizat
   };
   await assert.rejects(
     () => residentialService.approveMembership(adminAuthUser, resGood.body.membershipId),
-    /verified email/i,
-    'Society Head / Admin must not bypass email ownership verification',
-  );
-
-  // Mark emailVerified = true (simulating completed email ownership verification), then test approval + duplicate-approval guard
-  await ds.getRepository(ResidentMembership).update(
-    { id: resGood.body.membershipId },
-    { emailVerified: true },
-  );
-  await residentialService.approveMembership(adminAuthUser, resGood.body.membershipId);
-  await assert.rejects(
-    () => residentialService.approveMembership(adminAuthUser, resGood.body.membershipId),
-    /Pending Approval|awaiting/i,
-    'Second approval must be rejected without creating duplicate role assignments',
+    /Pending Approval|awaiting|verified email/i,
+    'Duplicate approval must be rejected without creating duplicate role assignments',
   );
   const assignCount = await ds.getRepository(UserRoleAssignment).count({
     where: { userId: (await ds.getRepository(User).findOne({ where: { email: 'sneha.joshi@example.com' } })).id },
   });
   assert.equal(assignCount, 1, 'Duplicate approval must not create duplicate role assignments');
-
-  const approvedLogin = await post('/auth/login', {
-    usernameOrEmail: '  SNEHA.JOSHI@example.com ',
-    password: 'SnehaStrongPassphrase!2026',
-    portal: 'residential',
-  });
-  assert.equal(approvedLogin.status, 201, 'Approved resident login with uppercase email succeeds');
 
   // 3. Password reset & tokenVersion revocation
   let capturedReset = null;

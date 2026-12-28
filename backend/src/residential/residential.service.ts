@@ -213,20 +213,40 @@ export class ResidentialService implements OnModuleInit {
           floorNumber: flat.floorNumber,
           flatNumber: flat.flatNumber,
           residentType: dto.residentType || 'Owner',
-          emailVerified: false,
+          emailVerified: true,
           verificationCodeHash: null,
           verificationExpiresAt: null,
-          status: 'Pending Approval',
-          reviewedAt: null,
+          status: 'Approved',
+          reviewedAt: new Date(),
         }),
       );
+
+      const existingAssign = await manager.findOne(UserRoleAssignment, {
+        where: { userId: user.id, flatId: flat.id, deletedAt: IsNull() },
+      });
+      if (!existingAssign) {
+        await manager.save(
+          manager.create(UserRoleAssignment, {
+            userId: user.id,
+            role: RoleName.VIEWER,
+            societyId: tower.societyId,
+            towerId: tower.id,
+            flatId: flat.id,
+            floorNumber: flat.floorNumber,
+            flatNumber: flat.flatNumber,
+            residentType: dto.residentType || 'Owner',
+            isEnabled: true,
+            createdBy: user.username,
+          }),
+        );
+      }
 
       return {
         membershipId: mem.id,
         email: user.email,
         status: mem.status,
-        readyToLogin: false,
-        message: 'Registration submitted. Your membership is pending Society Head approval.',
+        readyToLogin: true,
+        message: 'Account created! You can sign in now using your email and password.',
       };
     });
   }

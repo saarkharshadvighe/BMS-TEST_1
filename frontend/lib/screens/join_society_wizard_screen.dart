@@ -208,7 +208,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                     const Icon(Icons.check_circle, color: teal, size: 44),
                     const SizedBox(height: 12),
                     const Text(
-                      'Registration Submitted',
+                      'Account Created!',
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.bold,
@@ -216,7 +216,7 @@ class _JoinSocietyWizardScreenState extends State<JoinSocietyWizardScreen> {
                     ),
                     const SizedBox(height: 6),
                     const Text(
-                      'Your membership request has been submitted and is pending Society Head approval. Note: New resident activation also requires email ownership verification, which is temporarily unavailable until email delivery is configured.',
+                      'Your resident account is active. You can Sign In now using your email and password.',
                     ),
                     const SizedBox(height: 12),
                     Text('Society: ${_society?['name']}'),
