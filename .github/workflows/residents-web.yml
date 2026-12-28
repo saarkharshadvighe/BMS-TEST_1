@@ -1,0 +1,78 @@
+name: Residents web
+on:
+  push:
+    branches: [saark-bms-production-ready]
+    paths: ['frontend/**', '.github/workflows/residents-web.yml']
+  pull_request:
+    branches: [saark-bms-production-ready]
+    paths: ['frontend/**', '.github/workflows/residents-web.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Flutter 3.50.1
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch 3.50.1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Test and compile residents web
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          flutter config --no-analytics
+          flutter pub get --enforce-lockfile
+          flutter test --no-pub
+          flutter build web --release --no-pub --dart-define=API_BASE_URL=https://residents.saark.in/api
+          cd build/web
+          grep -Fq 'https://residents.saark.in/api' main.dart.js
+          if grep -Fq 'http://72.61.242.187:3001' main.dart.js; then exit 1; fi
+          zip -qr "$GITHUB_WORKSPACE/web.zip" . -x '*.map' '.*' '*/.*'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: residents-web
+          path: web.zip
+          retention-days: 5
+          if-no-files-found: error
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/saark-bms-production-ready'
+    environment: residents-production
+    concurrency:
+      group: residents-web-production
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: residents-web
+      - name: Reject a stale release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/saark-bms-production-ready" --jq .sha)
+          test "$head" = "$GITHUB_SHA" || { echo "Branch advanced. Rerun on latest commit."; exit 1; }
+      - name: Publish through restricted SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.RESIDENTS_SSH_KEY }}
+          PIN: ${{ secrets.RESIDENTS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/residents_key"
+          hosts="$RUNNER_TEMP/residents_hosts"
+          trap 'rm -f "$key" "$hosts"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$key"
+          printf '%s\n' "$PIN" | tr -d '\r' > "$hosts"
+          unset DEPLOY_KEY PIN
+          digest=$(sha256sum web.zip | cut -d' ' -f1)
+          ssh -T -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$hosts" -i "$key" residents-ci@72.61.242.187 "deploy $GITHUB_SHA $digest" < web.zip
