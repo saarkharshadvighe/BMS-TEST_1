@@ -30,7 +30,7 @@ jobs:
           flutter config --no-analytics
           flutter pub get --enforce-lockfile
           flutter test --no-pub
-          flutter build web --release --no-pub --dart-define=API_BASE_URL=https://residents.saark.in/api
+          flutter build web --release --pwa-strategy=none --no-pub --dart-define=API_BASE_URL=https://residents.saark.in/api
           cd build/web
           grep -Fq 'https://residents.saark.in/api' main.dart.js
           if grep -Fq 'http://72.61.242.187:3001' main.dart.js; then exit 1; fi
