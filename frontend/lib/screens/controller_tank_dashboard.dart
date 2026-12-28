@@ -433,13 +433,54 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                       : LayoutBuilder(
                           builder: (ctx, constraints) {
                             final width = constraints.maxWidth;
+                            if (width < 600) {
+                              return ListView.separated(
+                                padding: const EdgeInsets.all(12),
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                cacheExtent: 600,
+                                itemCount: tanks.length,
+                                separatorBuilder: (_, __) =>
+                                    const SizedBox(height: 12),
+                                itemBuilder: (ctx, i) {
+                                  final t = tanks[i];
+                                  final slot =
+                                      (t['slotNumber'] as num?)?.toInt() ??
+                                          (i + 1);
+                                  return RepaintBoundary(
+                                    child: TankCardWidget(
+                                      tank: t,
+                                      deviceId: widget.deviceId,
+                                      readOnlyMode: widget.readOnlyMode,
+                                      scrollableBody: false,
+                                      isUpdatingRelay: _updatingSlot == slot,
+                                      onSetRelayMode: widget.readOnlyMode
+                                          ? null
+                                          : (mode) => _setRelayMode(slot, mode),
+                                      onSetRelayCommand: widget.readOnlyMode
+                                          ? null
+                                          : (cmd) =>
+                                              _setRelayCommand(slot, cmd),
+                                      onOpenSettings: widget.readOnlyMode
+                                          ? null
+                                          : () => setState(() =>
+                                              _selectedTankForSettings = t),
+                                      onRenameTank: widget.readOnlyMode
+                                          ? null
+                                          : () => _renameTankDialog(
+                                                slot,
+                                                (t['tankName'] ?? 'Tank $slot')
+                                                    .toString(),
+                                              ),
+                                    ),
+                                  );
+                                },
+                              );
+                            }
                             final crossAxisCount = width > 1100
                                 ? 4
                                 : width > 780
                                     ? 3
-                                    : width > 500
-                                        ? 2
-                                        : 1;
+                                    : 2;
                             return GridView.builder(
                               padding: const EdgeInsets.all(16),
                               gridDelegate:
@@ -447,7 +488,7 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                 crossAxisCount: crossAxisCount,
                                 mainAxisSpacing: 12,
                                 crossAxisSpacing: 12,
-                                mainAxisExtent: width < 500 ? 700 : 660,
+                                mainAxisExtent: 660,
                               ),
                               itemCount: tanks.length,
                               itemBuilder: (ctx, i) {
@@ -455,28 +496,31 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                 final slot =
                                     (t['slotNumber'] as num?)?.toInt() ??
                                         (i + 1);
-                                return TankCardWidget(
-                                  tank: t,
-                                  deviceId: widget.deviceId,
-                                  readOnlyMode: widget.readOnlyMode,
-                                  isUpdatingRelay: _updatingSlot == slot,
-                                  onSetRelayMode: widget.readOnlyMode
-                                      ? null
-                                      : (mode) => _setRelayMode(slot, mode),
-                                  onSetRelayCommand: widget.readOnlyMode
-                                      ? null
-                                      : (cmd) => _setRelayCommand(slot, cmd),
-                                  onOpenSettings: widget.readOnlyMode
-                                      ? null
-                                      : () => setState(
-                                          () => _selectedTankForSettings = t),
-                                  onRenameTank: widget.readOnlyMode
-                                      ? null
-                                      : () => _renameTankDialog(
-                                          slot,
-                                          (t['tankName'] ?? 'Tank $slot')
-                                              .toString(),
-                                        ),
+                                return RepaintBoundary(
+                                  child: TankCardWidget(
+                                    tank: t,
+                                    deviceId: widget.deviceId,
+                                    readOnlyMode: widget.readOnlyMode,
+                                    scrollableBody: true,
+                                    isUpdatingRelay: _updatingSlot == slot,
+                                    onSetRelayMode: widget.readOnlyMode
+                                        ? null
+                                        : (mode) => _setRelayMode(slot, mode),
+                                    onSetRelayCommand: widget.readOnlyMode
+                                        ? null
+                                        : (cmd) => _setRelayCommand(slot, cmd),
+                                    onOpenSettings: widget.readOnlyMode
+                                        ? null
+                                        : () => setState(
+                                            () => _selectedTankForSettings = t),
+                                    onRenameTank: widget.readOnlyMode
+                                        ? null
+                                        : () => _renameTankDialog(
+                                            slot,
+                                            (t['tankName'] ?? 'Tank $slot')
+                                                .toString(),
+                                          ),
+                                  ),
                                 );
                               },
                             );
@@ -548,6 +592,7 @@ class TankCardWidget extends StatelessWidget {
   final ValueChanged<int>? onSetRelayMode;
   final ValueChanged<int>? onSetRelayCommand;
   final bool isUpdatingRelay;
+  final bool scrollableBody;
 
   const TankCardWidget({
     super.key,
@@ -559,6 +604,7 @@ class TankCardWidget extends StatelessWidget {
     this.onSetRelayMode,
     this.onSetRelayCommand,
     this.isUpdatingRelay = false,
+    this.scrollableBody = true,
   });
 
   String _formatTime(String? iso) {
@@ -653,20 +699,9 @@ class TankCardWidget extends StatelessWidget {
                         : 'NORMAL')
                 : (distanceCm != null ? '$distanceCm cm' : '--');
 
-    return Card(
-      elevation: 1.5,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: Theme.of(context).dividerColor.withValues(alpha: 0.45),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
             // Header: Tank Name + Sensor Type subtitle + Settings icon
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1031,8 +1066,21 @@ class TankCardWidget extends StatelessWidget {
               ),
             ],
           ],
-          ),
+    );
+
+    return Card(
+      elevation: 1.5,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: Theme.of(context).dividerColor.withValues(alpha: 0.45),
         ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: scrollableBody
+            ? SingleChildScrollView(child: content)
+            : content,
       ),
     );
   }
