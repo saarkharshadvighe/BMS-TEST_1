@@ -224,171 +224,190 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
 
     return Column(
       children: [
-        // Top navigation & controller header (mobile & laptop responsive)
+        // Compact top navigation & controller header (mobile & laptop responsive)
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.surface,
             border: Border(
               bottom: BorderSide(color: Theme.of(context).dividerColor),
             ),
           ),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            alignment: WrapAlignment.spaceBetween,
-            children: [
-              LayoutBuilder(
-                builder: (ctx, box) => ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: math.min(480, box.maxWidth),
+          child: LayoutBuilder(
+            builder: (ctx, box) {
+              final isCompact = box.maxWidth < 680;
+              final hwConnected = _data?['connectionStatus'] == 'Connected' ||
+                  device?['connectionStatus'] == 'Connected';
+              final statusColor = simMode
+                  ? Colors.teal
+                  : hwConnected
+                      ? const Color(0xFF16A34A)
+                      : Colors.amber.shade800;
+              final statusLabel = simMode
+                  ? 'Sim • $connectedCount/8'
+                  : hwConnected
+                      ? 'Live • $connectedCount/8'
+                      : 'Offline • $connectedCount/8';
+
+              final titleBlock = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Back to ${widget.towerName ?? 'Towers'}',
+                    onPressed: widget.onBack,
+                    icon: const Icon(Icons.arrow_back, size: 20),
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 34, minHeight: 34),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(44, 40),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 8),
-                        ),
-                        onPressed: widget.onBack,
-                        icon: const Icon(Icons.arrow_back, size: 18),
-                        label: Text(
-                          widget.towerName ?? 'Back',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Flexible(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
                           children: [
-                            Text(
-                              device?['name'] ?? 'Controller Dashboard',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            Flexible(
+                              child: Text(
+                                device?['name'] ?? 'Controller Dashboard',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.bold),
+                              ),
                             ),
-                            Text(
-                              [
-                                if (widget.societyName != null)
-                                  widget.societyName!,
-                                if (widget.towerName != null) widget.towerName!,
-                                if (device != null && !widget.readOnlyMode)
-                                  'MAC: ${device['macAddress'] ?? device['masterAddress']} • Slave: ${device['slaveAddress']}',
-                              ].join('  •  '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: statusColor.withValues(alpha: 0.35)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.circle,
+                                      size: 7, color: statusColor),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    statusLabel,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: statusColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
-                      ),
-                    ],
+                        Text(
+                          [
+                            if (widget.societyName != null) widget.societyName!,
+                            if (widget.towerName != null) widget.towerName!,
+                            if (device != null && !widget.readOnlyMode)
+                              'S${device['slaveAddress']} · ${device['macAddress'] ?? device['masterAddress']}',
+                          ].join(' • '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                ],
+              );
+
+              final actionsBlock = Wrap(
+                spacing: 4,
+                runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (device != null)
-                    StatusBadge.connection(
-                        device['connectionStatus'] ?? 'Not Connected'),
                   if (!widget.readOnlyMode)
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text('Live Sim', style: TextStyle(fontSize: 12)),
-                        const SizedBox(width: 4),
-                        Switch(
-                          value: simMode,
-                          onChanged: _toggleSimulation,
+                        Text('Sim',
+                            style: TextStyle(
+                                fontSize: 11, color: Colors.grey.shade700)),
+                        Transform.scale(
+                          scale: 0.75,
+                          child: Switch(
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            value: simMode,
+                            onChanged: _toggleSimulation,
+                          ),
                         ),
                       ],
                     ),
                   if (device != null && !widget.readOnlyMode) ...[
-                    OutlinedButton.icon(
+                    IconButton(
+                      tooltip: 'Register Debug',
                       onPressed: () =>
                           setState(() => _showRegisterDebug = true),
-                      icon: const Icon(Icons.bug_report_outlined, size: 16),
-                      label: const Text('Debug'),
+                      icon: const Icon(Icons.bug_report_outlined, size: 18),
+                      visualDensity: VisualDensity.compact,
                     ),
-                    FilledButton.icon(
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        textStyle: const TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.w600),
+                      ),
                       onPressed: () async {
                         await widget.onEditDevice(device);
                         await _load();
                       },
-                      icon: const Icon(Icons.tune, size: 16),
+                      icon: const Icon(Icons.tune, size: 15),
                       label: const Text('8 Slots'),
                     ),
                   ],
+                  IconButton(
+                    tooltip: 'Refresh',
+                    onPressed: _load,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ],
-              ),
-            ],
-          ),
-        ),
+              );
 
-        // Info bar
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Builder(
-            builder: (context) {
-              final hwConnected = _data?['connectionStatus'] == 'Connected' ||
-                  device?['connectionStatus'] == 'Connected';
-              return Card(
-                color: simMode
-                    ? Colors.teal.withValues(alpha: 0.08)
-                    : hwConnected
-                        ? Colors.green.withValues(alpha: 0.08)
-                        : Colors.amber.withValues(alpha: 0.10),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Row(
-                    children: [
-                      Icon(
-                        simMode
-                            ? Icons.water_drop
-                            : hwConnected
-                                ? Icons.sensors
-                                : Icons.info_outline,
-                        size: 18,
-                        color: simMode
-                            ? Colors.teal
-                            : hwConnected
-                                ? Colors.green.shade700
-                                : Colors.amber.shade800,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          simMode
-                              ? 'Simulation ON — $connectedCount/8 tank(s) live (3s).'
-                              : hwConnected
-                                  ? 'Hardware Connected — $connectedCount/8 tank(s) live.'
-                                  : widget.readOnlyMode
-                                      ? 'Hardware Not Connected — $connectedCount tank(s).'
-                                      : 'Hardware Not Connected — $connectedCount tank(s). Toggle "Live Sim" to preview.',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Refresh',
-                        onPressed: _load,
-                        icon: const Icon(Icons.refresh, size: 18),
-                        visualDensity: VisualDensity.compact,
+              if (isCompact) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    titleBlock,
+                    if (!widget.readOnlyMode) ...[
+                      const SizedBox(height: 2),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: actionsBlock,
                       ),
                     ],
-                  ),
-                ),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: titleBlock),
+                  const SizedBox(width: 8),
+                  actionsBlock,
+                ],
               );
             },
           ),
