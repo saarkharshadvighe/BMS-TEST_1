@@ -93,13 +93,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // Water level 180 cm shown; Distance/Fault clutter hidden on tank card
+    // Water level 180 cm shown; Distance/Fault/Status clutter hidden on tank card
     expect(find.text('180 cm'), findsOneWidget);
     expect(find.text('Distance'), findsNothing);
     expect(find.text('No Fault'), findsNothing);
-    // Unknown and Invalid tanks render accurately
-    expect(find.text('No Data'), findsOneWidget);
-    expect(find.text('Invalid Data'), findsOneWidget);
+    expect(find.text('No Data'), findsNothing);
+    expect(find.text('Invalid Data'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -167,7 +166,7 @@ void main() {
 
     expect(find.text('45%'), findsOneWidget);
     expect(find.text('0%'), findsOneWidget);
-    expect(find.text('Stale'), findsOneWidget);
+    expect(find.text('Stale'), findsNothing);
     expect(find.text('NO DATA'), findsNothing);
     expect(tester.takeException(), isNull);
   });

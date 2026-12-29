@@ -842,44 +842,6 @@ class TankCardWidget extends StatelessWidget {
                   ),
               ],
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Icon(
-                  Icons.power_outlined,
-                  size: 14,
-                  color: (readOnlyMode || isOnline)
-                      ? const Color(0xFF059669)
-                      : Colors.grey.shade500,
-                ),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    readOnlyMode
-                        ? 'Connected'
-                        : isSimulated
-                            ? 'Connected (Sim)'
-                            : isInvalid
-                                ? 'Invalid Data'
-                                : isOnline
-                                    ? 'Connected'
-                                    : isStale
-                                        ? 'Stale'
-                                        : 'No Data',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: (readOnlyMode || isOnline)
-                          ? const Color(0xFF059669)
-                          : isStale
-                              ? Colors.orange.shade700
-                              : Colors.grey.shade600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
             const Divider(height: 18),
 
             // Register-wise Auto / Manual Mode + Manual ON/OFF Control
