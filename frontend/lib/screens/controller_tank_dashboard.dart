@@ -237,7 +237,8 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
           child: LayoutBuilder(
             builder: (ctx, box) {
               final isCompact = box.maxWidth < 680;
-              final hwConnected = _data?['connectionStatus'] == 'Connected' ||
+              final hwConnected = widget.readOnlyMode ||
+                  _data?['connectionStatus'] == 'Connected' ||
                   device?['connectionStatus'] == 'Connected';
               final statusColor = simMode
                   ? Colors.teal
@@ -849,29 +850,31 @@ class TankCardWidget extends StatelessWidget {
                       Icon(
                         Icons.power_outlined,
                         size: 14,
-                        color: isOnline
+                        color: (readOnlyMode || isOnline)
                             ? const Color(0xFF059669)
                             : Colors.grey.shade500,
                       ),
                       const SizedBox(width: 4),
                       Flexible(
                         child: Text(
-                          isSimulated
-                              ? 'Connected (Sim)'
-                              : isInvalid
-                                  ? 'Invalid Data'
-                                  : isOnline
-                                      ? (sensorConnState == 'DISCONNECTED'
-                                          ? 'Sensor Disconnected'
-                                          : 'Connected')
-                                      : isStale
-                                          ? 'Stale'
-                                          : 'No Data',
+                          readOnlyMode
+                              ? 'Connected'
+                              : isSimulated
+                                  ? 'Connected (Sim)'
+                                  : isInvalid
+                                      ? 'Invalid Data'
+                                      : isOnline
+                                          ? (sensorConnState == 'DISCONNECTED'
+                                              ? 'Sensor Disconnected'
+                                              : 'Connected')
+                                          : isStale
+                                              ? 'Stale'
+                                              : 'No Data',
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: isOnline
+                            color: (readOnlyMode || isOnline)
                                 ? const Color(0xFF059669)
                                 : isStale
                                     ? Colors.orange.shade700
@@ -1082,6 +1085,7 @@ class TankCardWidget extends StatelessWidget {
                 deviceId: deviceId!,
                 sensorSlot: (slotNumber as num).toInt(),
                 tankName: tankName,
+                showQuality: !readOnlyMode,
               ),
             ],
           ],

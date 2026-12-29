@@ -11,6 +11,7 @@ class TankHistoryChartWidget extends StatefulWidget {
   final String? tankName;
   final double chartHeight;
   final bool inlineRangeChips;
+  final bool showQuality;
 
   const TankHistoryChartWidget({
     super.key,
@@ -19,6 +20,7 @@ class TankHistoryChartWidget extends StatefulWidget {
     this.tankName,
     this.chartHeight = 98,
     this.inlineRangeChips = false,
+    this.showQuality = true,
   });
 
   @override
@@ -50,7 +52,7 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _fetchHistory(scrollToEnd: true);
     });
-    _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    _refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted && !_loading) {
         _fetchHistory(silent: true, scrollToEnd: false);
       }
@@ -301,7 +303,9 @@ class _TankHistoryChartWidgetState extends State<TankHistoryChartWidget> {
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  '${selected['timestampIst'] ?? IstTime.formatDateTime12h(selected['timestamp']?.toString())} IST  ·  Level: ${selected['waterLevelPct']}%  ·  ${selected['quality']}',
+                  widget.showQuality
+                      ? '${selected['timestampIst'] ?? IstTime.formatDateTime12h(selected['timestamp']?.toString())} IST  ·  Level: ${selected['waterLevelPct']}%  ·  ${selected['quality']}'
+                      : '${selected['timestampIst'] ?? IstTime.formatDateTime12h(selected['timestamp']?.toString())} IST  ·  Level: ${selected['waterLevelPct']}%',
                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white),
                 ),
               ),

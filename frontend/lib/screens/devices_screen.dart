@@ -436,11 +436,13 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                       (sum, d) =>
                                           sum + _connectedSlotsOf(d).length,
                                     );
-                                    final connectedCount = towerDevices
-                                        .where((d) =>
-                                            d['connectionStatus'] ==
-                                            'Connected')
-                                        .length;
+                                    final connectedCount = widget.readOnlyResidentMode
+                                        ? towerDevices.length
+                                        : towerDevices
+                                            .where((d) =>
+                                                d['connectionStatus'] ==
+                                                'Connected')
+                                            .length;
                                     final allConnected =
                                         towerDevices.isNotEmpty &&
                                             connectedCount ==

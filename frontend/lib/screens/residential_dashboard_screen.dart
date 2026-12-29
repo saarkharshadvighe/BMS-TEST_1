@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../widgets/status_badge.dart';
 import 'devices_screen.dart';
+import 'tank_analytics_screen.dart';
 
 class ResidentialDashboardScreen extends StatefulWidget {
   const ResidentialDashboardScreen({super.key});
@@ -99,9 +100,7 @@ class _ResidentialDashboardScreenState
       towerGroups.putIfAbsent(tName, () => []).add(d);
     }
     final towerNames = towerGroups.keys.toList()..sort();
-    final onlineCount = _devices
-        .where((d) => d['connectionStatus']?.toString() == 'Connected')
-        .length;
+    final onlineCount = _devices.length;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF3F6F9),
@@ -244,11 +243,7 @@ class _ResidentialDashboardScreenState
                       const SizedBox(height: 8),
                       ...towerNames.take(5).map((tName) {
                         final devs = towerGroups[tName]!;
-                        final connCount = devs
-                            .where((d) =>
-                                d['connectionStatus']?.toString() ==
-                                'Connected')
-                            .length;
+                        final connCount = devs.length;
                         return Card(
                           margin: const EdgeInsets.only(bottom: 10),
                           shape: RoundedRectangleBorder(
@@ -289,6 +284,7 @@ class _ResidentialDashboardScreenState
                   ),
                 ),
                 const DevicesScreen(readOnlyResidentMode: true),
+                const TankAnalyticsScreen(residentMode: true),
                 Column(
                   children: [
                     Padding(
@@ -354,6 +350,8 @@ class _ResidentialDashboardScreenState
           NavigationDestination(icon: Icon(Icons.home_outlined), label: 'Home'),
           NavigationDestination(
               icon: Icon(Icons.water_drop_outlined), label: 'Towers & Tanks'),
+          NavigationDestination(
+              icon: Icon(Icons.analytics_outlined), label: 'Tank Graphs'),
           NavigationDestination(
               icon: Icon(Icons.report_problem_outlined), label: 'Complaints'),
           NavigationDestination(

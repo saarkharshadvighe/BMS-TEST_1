@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
@@ -5,7 +6,8 @@ import '../utils/ist_time.dart';
 import '../widgets/tank_history_chart.dart';
 
 class TankAnalyticsScreen extends StatefulWidget {
-  const TankAnalyticsScreen({super.key});
+  final bool residentMode;
+  const TankAnalyticsScreen({super.key, this.residentMode = false});
 
   @override
   State<TankAnalyticsScreen> createState() => _TankAnalyticsScreenState();
@@ -15,6 +17,7 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
   bool _loadingInit = true;
   bool _loadingTank = false;
   String? _error;
+  Timer? _autoRefreshTimer;
 
   List<Map<String, dynamic>> _societies = [];
   List<Map<String, dynamic>> _towers = [];
@@ -30,6 +33,17 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
   void initState() {
     super.initState();
     _loadInventory();
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted && _selectedTankKey != null && !_loadingTank) {
+        _loadSelectedTankDetails(_selectedTankKey!, silent: true);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _autoRefreshTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadInventory() async {
@@ -128,31 +142,45 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
     }
   }
 
-  Future<void> _loadSelectedTankDetails(String key) async {
+  Future<void> _loadSelectedTankDetails(String key, {bool silent = false}) async {
     final parts = key.split('::');
     if (parts.length != 2) return;
     final devId = parts[0];
     final slot = int.tryParse(parts[1]) ?? 1;
-    setState(() {
-      _selectedTankKey = key;
-      _loadingTank = true;
-    });
+    if (!silent) {
+      setState(() {
+        _selectedTankKey = key;
+        _loadingTank = true;
+      });
+    }
     try {
       final api = context.read<AuthProvider>().api;
-      final res = await Future.wait([
-        api.get('/devices/$devId/tanks/$slot/history?range=available&maxPoints=1500'),
-        api.get('/devices/$devId/tanks/$slot/anomalies?limit=200'),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _selectedHistory = Map<String, dynamic>.from(res[0] as Map);
-        _selectedAnomalies =
-            (res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        _loadingTank = false;
-      });
+      if (widget.residentMode) {
+        final hist = await api.get(
+          '/devices/$devId/tanks/$slot/history?range=available&maxPoints=1500',
+        );
+        if (!mounted) return;
+        setState(() {
+          _selectedHistory = Map<String, dynamic>.from(hist as Map);
+          _selectedAnomalies = const [];
+          _loadingTank = false;
+        });
+      } else {
+        final res = await Future.wait([
+          api.get('/devices/$devId/tanks/$slot/history?range=available&maxPoints=1500'),
+          api.get('/devices/$devId/tanks/$slot/anomalies?limit=200'),
+        ]);
+        if (!mounted) return;
+        setState(() {
+          _selectedHistory = Map<String, dynamic>.from(res[0] as Map);
+          _selectedAnomalies =
+              (res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          _loadingTank = false;
+        });
+      }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loadingTank = false);
+      if (!silent) setState(() => _loadingTank = false);
     }
   }
 
@@ -229,12 +257,16 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'Society Tank Graphs & Fluctuations',
-                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                          Text(
+                            widget.residentMode
+                                ? 'Society Tank Graphs'
+                                : 'Society Tank Graphs & Fluctuations',
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                           ),
                           Text(
-                            'Real-time tank level, history and sensor analysis',
+                            widget.residentMode
+                                ? 'Live water level & history for your society'
+                                : 'Real-time tank level, history and sensor analysis',
                             style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                           ),
                         ],
@@ -289,7 +321,9 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                         .map((t) => DropdownMenuItem<String>(
                               value: t['key'] as String,
                               child: Text(
-                                '${t['towerName']} · ${t['tankName']} (S${t['slaveAddress']} Slot ${t['sensorSlot']})',
+                                widget.residentMode
+                                    ? '${t['towerName']} · ${t['tankName']}'
+                                    : '${t['towerName']} · ${t['tankName']} (S${t['slaveAddress']} Slot ${t['sensorSlot']})',
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ))
@@ -304,8 +338,10 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                   return Row(
                     children: [
                       Expanded(flex: 4, child: headerTitle),
-                      const SizedBox(width: 12),
-                      Expanded(flex: 3, child: socDrop),
+                      if (!widget.residentMode) ...[
+                        const SizedBox(width: 12),
+                        Expanded(flex: 3, child: socDrop),
+                      ],
                       const SizedBox(width: 10),
                       Expanded(flex: 3, child: tankDrop),
                     ],
@@ -316,8 +352,10 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                   children: [
                     headerTitle,
                     const SizedBox(height: 12),
-                    socDrop,
-                    const SizedBox(height: 8),
+                    if (!widget.residentMode) ...[
+                      socDrop,
+                      const SizedBox(height: 8),
+                    ],
                     tankDrop,
                   ],
                 );
@@ -337,36 +375,40 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                 child: const Text('No configured tanks found in this society.'),
               )
             else ...[
-              // 4 KPI Cards Row (matching mockup)
+              // KPI Cards Row
               LayoutBuilder(
                 builder: (ctx, box) {
-                  final cols = box.maxWidth > 860 ? 4 : 2;
+                  final cols = widget.residentMode
+                      ? (box.maxWidth > 600 ? 2 : 2)
+                      : (box.maxWidth > 860 ? 4 : 2);
                   const spacing = 10.0;
                   final cardW = (box.maxWidth - spacing * (cols - 1)) / cols;
                   return Wrap(
                     spacing: spacing,
                     runSpacing: spacing,
                     children: [
-                      _statCard(
-                        width: cardW,
-                        cardColor: cardColor,
-                        borderColor: borderColor,
-                        icon: Icons.storage_rounded,
-                        iconColor: const Color(0xFF0284C7),
-                        label: 'Stored Samples (2d)',
-                        value: '${_selectedHistory?['sampleCount'] ?? histPoints.length}',
-                      ),
-                      _statCard(
-                        width: cardW,
-                        cardColor: cardColor,
-                        borderColor: borderColor,
-                        icon: Icons.monitor_heart_outlined,
-                        iconColor: _selectedAnomalies.isNotEmpty
-                            ? const Color(0xFFD97706)
-                            : const Color(0xFF0D9488),
-                        label: 'Sensor Fluctuations',
-                        value: '${_selectedAnomalies.length}',
-                      ),
+                      if (!widget.residentMode) ...[
+                        _statCard(
+                          width: cardW,
+                          cardColor: cardColor,
+                          borderColor: borderColor,
+                          icon: Icons.storage_rounded,
+                          iconColor: const Color(0xFF0284C7),
+                          label: 'Stored Samples (2d)',
+                          value: '${_selectedHistory?['sampleCount'] ?? histPoints.length}',
+                        ),
+                        _statCard(
+                          width: cardW,
+                          cardColor: cardColor,
+                          borderColor: borderColor,
+                          icon: Icons.monitor_heart_outlined,
+                          iconColor: _selectedAnomalies.isNotEmpty
+                              ? const Color(0xFFD97706)
+                              : const Color(0xFF0D9488),
+                          label: 'Sensor Fluctuations',
+                          value: '${_selectedAnomalies.length}',
+                        ),
+                      ],
                       _statCard(
                         width: cardW,
                         cardColor: cardColor,
@@ -385,7 +427,9 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                         iconColor: const Color(0xFF0D9488),
                         label: 'Current Level',
                         value: latestPct != null ? '$latestPct%' : '--',
-                        trailingBadge: _qualityBadge(latestQuality),
+                        trailingBadge: widget.residentMode
+                            ? null
+                            : _qualityBadge(latestQuality),
                       ),
                     ],
                   );
@@ -409,8 +453,10 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                   tankName: selectedTank['tankName'] as String,
                   chartHeight: 200,
                   inlineRangeChips: true,
+                  showQuality: !widget.residentMode,
                 ),
               ),
+              if (!widget.residentMode) ...[
               const SizedBox(height: 14),
 
               if (_loadingTank)
@@ -449,6 +495,7 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                     );
                   },
                 ),
+              ],
             ],
           ],
         ),
