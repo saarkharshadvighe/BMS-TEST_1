@@ -29,6 +29,17 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
   Map<String, dynamic>? _selectedHistory;
   List<Map<String, dynamic>> _selectedAnomalies = [];
 
+  // Admin Register Data Table state (all responses till now, filterable by register e.g. 155, 166)
+  List<Map<String, dynamic>> _regHistoryItems = [];
+  int _regTotal = 0;
+  int _regPage = 1;
+  int _regTotalPages = 1;
+  int _regLimit = 50;
+  int? _selectedRegisterAddr; // null = all 6 registers for the slot
+  String _regSortBy = 'observedAtUtc';
+  String _regSortOrder = 'DESC';
+  final TextEditingController _regFilterCtrl = TextEditingController();
+
   @override
   void initState() {
     super.initState();
@@ -43,6 +54,7 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
   @override
   void dispose() {
     _autoRefreshTimer?.cancel();
+    _regFilterCtrl.dispose();
     super.dispose();
   }
 
@@ -151,6 +163,9 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
       setState(() {
         _selectedTankKey = key;
         _loadingTank = true;
+        _regPage = 1;
+        _selectedRegisterAddr = null;
+        _regFilterCtrl.clear();
       });
     }
     try {
@@ -166,15 +181,28 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
           _loadingTank = false;
         });
       } else {
+        final effectiveSlot = _effectiveSlotForRegisterFilter(slot);
+        final sortByParam = _effectiveSortByForRegisterFilter();
         final res = await Future.wait([
           api.get('/devices/$devId/tanks/$slot/history?range=available&maxPoints=1500'),
           api.get('/devices/$devId/tanks/$slot/anomalies?limit=200'),
+          api.get(
+            '/admin/history?deviceId=$devId&sensorSlot=$effectiveSlot'
+            '&sortBy=$sortByParam&sortOrder=$_regSortOrder'
+            '&page=$_regPage&limit=$_regLimit',
+          ),
         ]);
         if (!mounted) return;
+        final regRes = Map<String, dynamic>.from(res[2] as Map);
         setState(() {
           _selectedHistory = Map<String, dynamic>.from(res[0] as Map);
           _selectedAnomalies =
               (res[1] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          _regHistoryItems = ((regRes['items'] as List?) ?? const [])
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          _regTotal = (regRes['total'] as num?)?.toInt() ?? 0;
+          _regTotalPages = (regRes['totalPages'] as num?)?.toInt() ?? 1;
           _loadingTank = false;
         });
       }
@@ -182,6 +210,62 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
       if (!mounted) return;
       if (!silent) setState(() => _loadingTank = false);
     }
+  }
+
+  int _effectiveSlotForRegisterFilter(int defaultSlot) {
+    final addr = _selectedRegisterAddr;
+    if (addr != null && addr >= 151 && addr <= 228) {
+      final offset = addr - 151;
+      if (offset % 10 <= 7) {
+        return (offset ~/ 10) + 1;
+      }
+    }
+    return defaultSlot;
+  }
+
+  String _effectiveSortByForRegisterFilter() {
+    if (_regSortBy == 'value' && _selectedRegisterAddr != null) {
+      final off = (_selectedRegisterAddr! - 151) % 10;
+      switch (off) {
+        case 0:
+          return 'value1';
+        case 3:
+          return 'distanceCm';
+        case 4:
+          return 'waterLevelCm';
+        case 5:
+          return 'waterLevelPct';
+        default:
+          return 'observedAtUtc';
+      }
+    }
+    return _regSortBy == 'value' ? 'waterLevelPct' : _regSortBy;
+  }
+
+  Future<void> _reloadRegisterTableOnly() async {
+    if (_selectedTankKey == null || widget.residentMode) return;
+    final parts = _selectedTankKey!.split('::');
+    if (parts.length != 2) return;
+    final devId = parts[0];
+    final slot = int.tryParse(parts[1]) ?? 1;
+    final effectiveSlot = _effectiveSlotForRegisterFilter(slot);
+    final sortByParam = _effectiveSortByForRegisterFilter();
+    try {
+      final api = context.read<AuthProvider>().api;
+      final regRes = Map<String, dynamic>.from(await api.get(
+        '/admin/history?deviceId=$devId&sensorSlot=$effectiveSlot'
+        '&sortBy=$sortByParam&sortOrder=$_regSortOrder'
+        '&page=$_regPage&limit=$_regLimit',
+      ) as Map);
+      if (!mounted) return;
+      setState(() {
+        _regHistoryItems = ((regRes['items'] as List?) ?? const [])
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+        _regTotal = (regRes['total'] as num?)?.toInt() ?? 0;
+        _regTotalPages = (regRes['totalPages'] as num?)?.toInt() ?? 1;
+      });
+    } catch (_) {}
   }
 
   @override
@@ -457,44 +541,15 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
                 ),
               ),
               if (!widget.residentMode) ...[
-              const SizedBox(height: 14),
-
-              if (_loadingTank)
-                const LinearProgressIndicator(minHeight: 2)
-              else
-                LayoutBuilder(
-                  builder: (ctx, box) {
-                    final isTwoCol = box.maxWidth > 860;
-                    final fluctuationsCard = _buildFluctuationsCard(
-                      cardColor,
-                      borderColor,
-                      typeCounts,
-                    );
-                    final readingsCard = _buildReadingsCard(
-                      cardColor,
-                      borderColor,
-                      histPoints,
-                    );
-
-                    if (isTwoCol) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: fluctuationsCard),
-                          const SizedBox(width: 14),
-                          Expanded(child: readingsCard),
-                        ],
-                      );
-                    }
-                    return Column(
-                      children: [
-                        fluctuationsCard,
-                        const SizedBox(height: 14),
-                        readingsCard,
-                      ],
-                    );
-                  },
-                ),
+                const SizedBox(height: 14),
+                if (_loadingTank)
+                  const LinearProgressIndicator(minHeight: 2)
+                else
+                  _buildRegisterDataTableCard(
+                    cardColor,
+                    borderColor,
+                    selectedTank['sensorSlot'] as int,
+                  ),
               ],
             ],
           ],
@@ -579,139 +634,29 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
     );
   }
 
-  Widget _buildFluctuationsCard(
+  Widget _buildRegisterDataTableCard(
     Color cardColor,
     Color borderColor,
-    Map<String, int> typeCounts,
+    int sensorSlot,
   ) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: borderColor),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.monitor_heart_outlined, size: 18, color: Color(0xFF0D9488)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Sensor Fluctuations & Anomaly Events (${_selectedAnomalies.length})',
-                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
-          ),
-          if (typeCounts.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: typeCounts.entries
-                  .map((e) => Chip(
-                        visualDensity: VisualDensity.compact,
-                        label: Text('${e.key}: ${e.value}', style: const TextStyle(fontSize: 10.5)),
-                      ))
-                  .toList(),
-            ),
-          ],
-          const SizedBox(height: 10),
-          if (_selectedAnomalies.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 28),
-              child: Center(
-                child: Column(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0D9488).withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(Icons.assignment_turned_in_outlined,
-                          size: 28, color: Color(0xFF0D9488)),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      'No sensor fluctuations or anomalies\nrecorded for this tank yet.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 260),
-              child: ListView.separated(
-                shrinkWrap: true,
-                itemCount: _selectedAnomalies.length > 40 ? 40 : _selectedAnomalies.length,
-                separatorBuilder: (_, __) => Divider(height: 10, color: borderColor),
-                itemBuilder: (_, idx) {
-                  final a = _selectedAnomalies[idx];
-                  final ts = a['detectedAtIst']?.toString() ??
-                      IstTime.formatDateTime12h(a['detectedAtUtc']?.toString());
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFD97706).withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              '${a['anomalyType'] ?? 'ANOMALY'} (${a['severity'] ?? ''})',
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFFD97706),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '$ts IST',
-                              style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        'Raw: ${a['rawPct'] ?? '-'}% (V1: ${a['rawValue1'] ?? '-'}) → Trusted Held: ${a['acceptedPct'] ?? '-'}%',
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                      ),
-                      if (a['reason'] != null)
-                        Text(
-                          '${a['reason']}',
-                          style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+    final effectiveSlot = _effectiveSlotForRegisterFilter(sensorSlot);
+    final baseAddr = 151 + (effectiveSlot - 1) * 10;
+    final slotRegs = <Map<String, dynamic>>[
+      {'addr': baseAddr + 0, 'label': 'Reg ${baseAddr + 0} (VALUE1)', 'field': 'value1', 'unit': ''},
+      {'addr': baseAddr + 1, 'label': 'Reg ${baseAddr + 1} (FAULT)', 'field': 'fault', 'unit': ''},
+      {'addr': baseAddr + 2, 'label': 'Reg ${baseAddr + 2} (CONNECT)', 'field': 'connect', 'unit': ''},
+      {'addr': baseAddr + 3, 'label': 'Reg ${baseAddr + 3} (Dist cm)', 'field': 'distanceCm', 'unit': ' cm'},
+      {'addr': baseAddr + 4, 'label': 'Reg ${baseAddr + 4} (Level cm)', 'field': 'waterLevelCm', 'unit': ' cm'},
+      {'addr': baseAddr + 5, 'label': 'Reg ${baseAddr + 5} (Level %)', 'field': 'waterLevelPct', 'unit': '%'},
+    ];
 
-  Widget _buildReadingsCard(
-    Color cardColor,
-    Color borderColor,
-    List<Map<String, dynamic>> histPoints,
-  ) {
+    final selectedRegDef = _selectedRegisterAddr == null
+        ? null
+        : slotRegs.cast<Map<String, dynamic>?>().firstWhere(
+              (r) => r?['addr'] == _selectedRegisterAddr,
+              orElse: () => null,
+            );
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
@@ -723,56 +668,249 @@ class _TankAnalyticsScreenState extends State<TankAnalyticsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Icon(Icons.article_outlined, size: 18, color: Color(0xFF0D9488)),
-              SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Recent 1-Minute Validated Readings (Latest 30)',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.table_chart_outlined, size: 18, color: Color(0xFF0D9488)),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Register Data Table — All Responses ($_regTotal)',
+                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 190,
+                    child: TextField(
+                      controller: _regFilterCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        hintText: 'Register e.g. 155, 166',
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        suffixIcon: _regFilterCtrl.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 16),
+                                onPressed: () {
+                                  _regFilterCtrl.clear();
+                                  setState(() {
+                                    _selectedRegisterAddr = null;
+                                    _regPage = 1;
+                                  });
+                                  _reloadRegisterTableOnly();
+                                },
+                              )
+                            : null,
+                      ),
+                      onChanged: (val) {
+                        final parsed = int.tryParse(val.trim());
+                        setState(() {
+                          _selectedRegisterAddr = parsed;
+                          _regPage = 1;
+                        });
+                        _reloadRegisterTableOnly();
+                      },
+                    ),
+                  ),
+                  DropdownButton<String>(
+                    value: _regSortOrder,
+                    isDense: true,
+                    items: const [
+                      DropdownMenuItem(value: 'DESC', child: Text('Newest First', style: TextStyle(fontSize: 12))),
+                      DropdownMenuItem(value: 'ASC', child: Text('Oldest First', style: TextStyle(fontSize: 12))),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() {
+                        _regSortOrder = v;
+                        _regPage = 1;
+                      });
+                      _reloadRegisterTableOnly();
+                    },
+                  ),
+                  DropdownButton<int>(
+                    value: _regLimit,
+                    isDense: true,
+                    items: const [
+                      DropdownMenuItem(value: 25, child: Text('25 / page', style: TextStyle(fontSize: 12))),
+                      DropdownMenuItem(value: 50, child: Text('50 / page', style: TextStyle(fontSize: 12))),
+                      DropdownMenuItem(value: 100, child: Text('100 / page', style: TextStyle(fontSize: 12))),
+                      DropdownMenuItem(value: 200, child: Text('200 / page', style: TextStyle(fontSize: 12))),
+                    ],
+                    onChanged: (v) {
+                      if (v == null) return;
+                      setState(() {
+                        _regLimit = v;
+                        _regPage = 1;
+                      });
+                      _reloadRegisterTableOnly();
+                    },
+                  ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          if (histPoints.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Text(
-                'No validated 1-minute readings stored yet.',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-              ),
-            )
-          else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 260),
-              child: SingleChildScrollView(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: DataTable(
-                    headingRowHeight: 30,
-                    dataRowMinHeight: 30,
-                    dataRowMaxHeight: 36,
-                    columnSpacing: 18,
-                    columns: const [
-                      DataColumn(label: Text('Time (IST)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('Level %', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('Raw V1', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('Quality', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                    ],
-                    rows: histPoints.reversed.take(30).map((p) {
-                      return DataRow(cells: [
-                        DataCell(Text('${p['timestampIst'] ?? ''}', style: const TextStyle(fontSize: 11))),
-                        DataCell(Text('${p['waterLevelPct'] ?? '-'}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
-                        DataCell(Text('${p['value1'] ?? '-'}', style: const TextStyle(fontSize: 11))),
-                        DataCell(_qualityBadge('${p['quality'] ?? ''}')),
-                      ]);
-                    }).toList(),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text('All (Reg $baseAddr–${baseAddr + 5})', style: const TextStyle(fontSize: 11)),
+                    selected: _selectedRegisterAddr == null,
+                    onSelected: (_) {
+                      _regFilterCtrl.clear();
+                      setState(() {
+                        _selectedRegisterAddr = null;
+                        _regPage = 1;
+                      });
+                      _reloadRegisterTableOnly();
+                    },
                   ),
                 ),
+                ...slotRegs.map((r) {
+                  final addr = r['addr'] as int;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(r['label'] as String, style: const TextStyle(fontSize: 11)),
+                      selected: _selectedRegisterAddr == addr,
+                      onSelected: (_) {
+                        _regFilterCtrl.text = '$addr';
+                        setState(() {
+                          _selectedRegisterAddr = addr;
+                          _regPage = 1;
+                        });
+                        _reloadRegisterTableOnly();
+                      },
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (_regHistoryItems.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: Text(
+                  'No register responses recorded yet.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                ),
+              ),
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                headingRowHeight: 34,
+                dataRowMinHeight: 32,
+                dataRowMaxHeight: 38,
+                columnSpacing: 20,
+                columns: [
+                  DataColumn(
+                    label: InkWell(
+                      onTap: () {
+                        setState(() {
+                          _regSortBy = 'observedAtUtc';
+                          _regSortOrder = _regSortOrder == 'DESC' ? 'ASC' : 'DESC';
+                          _regPage = 1;
+                        });
+                        _reloadRegisterTableOnly();
+                      },
+                      child: Row(
+                        children: [
+                          const Text('Response Time (IST)', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                          const SizedBox(width: 4),
+                          Icon(_regSortOrder == 'DESC' ? Icons.arrow_downward : Icons.arrow_upward, size: 13),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (selectedRegDef != null) ...[
+                    DataColumn(
+                      label: Text(selectedRegDef['label'] as String, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                    ),
+                  ] else ...[
+                    DataColumn(label: Text('Reg ${baseAddr + 0}\nVALUE1', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Reg ${baseAddr + 1}\nFAULT', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Reg ${baseAddr + 2}\nCONNECT', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Reg ${baseAddr + 3}\nDist (cm)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Reg ${baseAddr + 4}\nLevel (cm)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                    DataColumn(label: Text('Reg ${baseAddr + 5}\nLevel (%)', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                  ],
+                  const DataColumn(label: Text('Quality', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold))),
+                ],
+                rows: _regHistoryItems.map((item) {
+                  final ts = item['observedAtIst']?.toString() ?? '';
+                  final quality = item['quality']?.toString() ?? (item['isValid'] == true ? 'VALID' : 'INVALID');
+                  if (selectedRegDef != null) {
+                    final field = selectedRegDef['field'] as String;
+                    final unit = selectedRegDef['unit'] as String;
+                    final val = item[field];
+                    return DataRow(cells: [
+                      DataCell(Text(ts, style: const TextStyle(fontSize: 11.5))),
+                      DataCell(Text(val != null ? '$val$unit' : '--', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
+                      DataCell(_qualityBadge(quality)),
+                    ]);
+                  }
+                  return DataRow(cells: [
+                    DataCell(Text(ts, style: const TextStyle(fontSize: 11.5))),
+                    DataCell(Text('${item['value1'] ?? '--'}', style: const TextStyle(fontSize: 11.5))),
+                    DataCell(Text('${item['fault'] ?? '--'}', style: const TextStyle(fontSize: 11.5))),
+                    DataCell(Text('${item['connect'] ?? '--'}', style: const TextStyle(fontSize: 11.5))),
+                    DataCell(Text(item['distanceCm'] != null ? '${item['distanceCm']}' : '--', style: const TextStyle(fontSize: 11.5))),
+                    DataCell(Text(item['waterLevelCm'] != null ? '${item['waterLevelCm']}' : '--', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600))),
+                    DataCell(Text(item['waterLevelPct'] != null ? '${item['waterLevelPct']}%' : '--', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700))),
+                    DataCell(_qualityBadge(quality)),
+                  ]);
+                }).toList(),
               ),
             ),
+          if (_regTotalPages > 1) ...[
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Text('Page $_regPage of $_regTotalPages', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _regPage > 1
+                      ? () {
+                          setState(() => _regPage--);
+                          _reloadRegisterTableOnly();
+                        }
+                      : null,
+                  child: const Text('Prev'),
+                ),
+                const SizedBox(width: 6),
+                OutlinedButton(
+                  onPressed: _regPage < _regTotalPages
+                      ? () {
+                          setState(() => _regPage++);
+                          _reloadRegisterTableOnly();
+                        }
+                      : null,
+                  child: const Text('Next'),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
