@@ -804,7 +804,7 @@ class TankCardWidget extends StatelessWidget {
             ),
             const SizedBox(height: 10),
 
-            // 2x2 Telemetry Grid
+            // Telemetry Summary
             Row(
               children: [
                 Expanded(
@@ -823,82 +823,57 @@ class TankCardWidget extends StatelessWidget {
                     ],
                   ),
                 ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(rightMetricTitle,
-                          style: TextStyle(
-                              fontSize: 11, color: Colors.grey.shade600)),
-                      const SizedBox(height: 2),
-                      Text(
-                        rightMetricValue,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                    ],
+                if (rightMetricTitle != 'Distance')
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(rightMetricTitle,
+                            style: TextStyle(
+                                fontSize: 11, color: Colors.grey.shade600)),
+                        const SizedBox(height: 2),
+                        Text(
+                          rightMetricValue,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
               ],
             ),
             const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.power_outlined,
-                        size: 14,
-                        color: (readOnlyMode || isOnline)
-                            ? const Color(0xFF059669)
-                            : Colors.grey.shade500,
-                      ),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          readOnlyMode
-                              ? 'Connected'
-                              : isSimulated
-                                  ? 'Connected (Sim)'
-                                  : isInvalid
-                                      ? 'Invalid Data'
-                                      : isOnline
-                                          ? (sensorConnState == 'DISCONNECTED'
-                                              ? 'Sensor Disconnected'
-                                              : 'Connected')
-                                          : isStale
-                                              ? 'Stale'
-                                              : 'No Data',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: (readOnlyMode || isOnline)
-                                ? const Color(0xFF059669)
-                                : isStale
-                                    ? Colors.orange.shade700
-                                    : Colors.grey.shade600,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+                Icon(
+                  Icons.power_outlined,
+                  size: 14,
+                  color: (readOnlyMode || isOnline)
+                      ? const Color(0xFF059669)
+                      : Colors.grey.shade500,
                 ),
-                Expanded(
+                const SizedBox(width: 4),
+                Flexible(
                   child: Text(
-                    faultState == 'FAULT'
-                        ? 'Fault'
-                        : faultState == 'NO_FAULT'
-                            ? 'No Fault'
-                            : 'Unknown',
+                    readOnlyMode
+                        ? 'Connected'
+                        : isSimulated
+                            ? 'Connected (Sim)'
+                            : isInvalid
+                                ? 'Invalid Data'
+                                : isOnline
+                                    ? 'Connected'
+                                    : isStale
+                                        ? 'Stale'
+                                        : 'No Data',
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: faultState == 'FAULT'
-                          ? Colors.red.shade700
-                          : faultState == 'NO_FAULT'
-                              ? const Color(0xFF059669)
+                      color: (readOnlyMode || isOnline)
+                          ? const Color(0xFF059669)
+                          : isStale
+                              ? Colors.orange.shade700
                               : Colors.grey.shade600,
                     ),
                   ),

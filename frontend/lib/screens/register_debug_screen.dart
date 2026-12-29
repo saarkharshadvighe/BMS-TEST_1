@@ -136,6 +136,7 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
   Map<int, _RegDef> _regMap = Map<int, _RegDef>.from(_baseRegMap);
   List<Map<String, dynamic>> _customBank = [];
   static const List<String> _groups = [
+    'Live Queue',
     'All Named (DATA.h)',
     'Custom',
     'Hardware I/O',
@@ -153,13 +154,15 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
   bool _loading = true;
   bool _autoRefresh = true;
   bool _rangePollActive = false;
+  int _pollStart = 150;
+  int _pollCount = 100;
   int _rangeStart = 0;
   int _rangeCount = 200;
   int _rangeIntervalMs = 2000;
   int _rangeTotalChunks = 2;
   String? _rangeLastError;
   bool _simulationMode = false;
-  String _selectedGroup = 'All Named (DATA.h)';
+  String _selectedGroup = 'Live Queue';
   int _bankPage = 0; // 0..4 for 200-register slices in All 1000 view
   final TextEditingController _searchCtrl = TextEditingController();
   Timer? _timer;
@@ -189,7 +192,7 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
       });
     });
     _timer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (mounted && _autoRefresh && !RealtimeService.instance.isConnected) {
+      if (mounted && _autoRefresh) {
         _load(silent: true);
       }
     });
@@ -235,11 +238,20 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
           (c['dataType'] == 'int16') ? 'int16' : 'uint16',
         );
       }
+      final devMap = res['device'] as Map?;
+      final devStart = int.tryParse('${devMap?['dataAddress'] ?? ''}');
+      final devCount = (devMap?['registerCount'] as num?)?.toInt();
       setState(() {
         _prevRegisters = _registers;
         _registers = next;
         _customBank = customList;
         _regMap = merged;
+        if (devStart != null && devStart >= 0 && devStart < 1000) {
+          _pollStart = devStart;
+        }
+        if (devCount != null && devCount > 0) {
+          _pollCount = devCount.clamp(1, 1000 - _pollStart);
+        }
         _simulationMode = res['simulationMode'] == true;
         _updatedAt = res['updatedAt']?.toString();
         _loading = false;
@@ -795,6 +807,23 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
 
   List<_RegDef> _visibleRegisters() {
     final q = _searchCtrl.text.trim().toLowerCase();
+    if (_selectedGroup == 'Live Queue') {
+      final start = _pollStart.clamp(0, 999);
+      final count = _pollCount.clamp(1, 1000 - start);
+      final list = <_RegDef>[];
+      for (var i = 0; i < count; i++) {
+        final addr = start + i;
+        final def =
+            _regMap[addr] ?? _RegDef(addr, 'HOLDING_REG_$addr', 'Live Queue');
+        if (q.isEmpty ||
+            '${def.address}'.contains(q) ||
+            def.name.toLowerCase().contains(q) ||
+            'holding_reg[${def.address}]'.contains(q)) {
+          list.add(def);
+        }
+      }
+      return list;
+    }
     if (_selectedGroup == 'All 1000 (0–999)') {
       if (q.isNotEmpty) {
         final list = <_RegDef>[];
@@ -880,7 +909,7 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
                                 ?.copyWith(fontWeight: FontWeight.bold),
                           ),
                           Text(
-                            'Holding_Reg[0..999]${_updatedAt != null ? ' • Live' : ''}',
+                            'Queue: Reg $_pollStart–${_pollStart + _pollCount - 1} ($_pollCount)${_updatedAt != null ? ' • Live' : ''}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.bodySmall,
@@ -1010,10 +1039,13 @@ class _RegisterDebugScreenState extends State<RegisterDebugScreen> {
                 child: Row(
                   children: _groups.map((g) {
                     final selected = _selectedGroup == g;
+                    final chipLabel = g == 'Live Queue'
+                        ? 'Live Queue ($_pollStart–${_pollStart + _pollCount - 1})'
+                        : g;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(
-                        label: Text(g),
+                        label: Text(chipLabel),
                         selected: selected,
                         onSelected: (_) => setState(() => _selectedGroup = g),
                       ),
