@@ -584,13 +584,13 @@ export class SensorValidationEngine {
     const confRequired = profile.confirmationRequired ?? 2;
     const initRequired = profile.initSamplesRequired ?? 2;
 
-    // Layer A: Sensor Validity (independent of learned statistics)
+    // Layer A: Protocol & Physical Range Validity (FAULT and CONNECT flags are ignored per hardware config)
     const layerAReasons: string[] = [];
     if (sample.crcValid === false) layerAReasons.push('Invalid CRC');
     if (sample.freshnessVerified === false) layerAReasons.push('Freshness unverified');
-    if (sample.connect === 0) layerAReasons.push('Sensor disconnected (CONNECT=0)');
-    if (sample.fault !== 0) layerAReasons.push(`Sensor hardware fault flag (FAULT=${sample.fault})`);
-    if (sample.value1 === 65535) layerAReasons.push('Sentinel value1=65535');
+    if (sample.value1 === 65535 || sample.waterLevelCm === 65535) {
+      layerAReasons.push('Sentinel 65535');
+    }
     if (sample.waterLevelPct < 0 || sample.waterLevelPct > 100) {
       layerAReasons.push(`WaterLevelPct=${sample.waterLevelPct}% out of range [0,100]`);
     }
@@ -614,6 +614,17 @@ export class SensorValidationEngine {
         latestCandidate: sample,
         profileVersion: st.profileVersion,
       };
+    }
+
+    // Direct real-time mode (default): accept every valid-range Modbus response immediately
+    // without 30-min learning, cold-start holding, or statistical spike suppression.
+    if (process.env.ENABLE_SENSOR_LEARNING !== 'true') {
+      st.learningState = 'LEARNED';
+      st.relearningRequired = false;
+      if (st.learningCompletedAtMs === null) {
+        st.learningCompletedAtMs = sample.timestampMs;
+      }
+      return this.acceptSample(st, sample, windowSize, 'complete', [], learningDurMs, minSamples);
     }
 
     // Cold-start initialization (no trusted baseline yet)
