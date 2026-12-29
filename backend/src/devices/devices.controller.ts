@@ -103,8 +103,15 @@ export class DevicesController {
     @Param('id') id: string,
     @Param('slotNumber') slotNumber: string,
     @Body('tankName') tankName: string,
+    @Body('capacityLiters') capacityLiters?: number | string | null,
   ) {
-    return this.service.renameTank(user, id, Number(slotNumber), tankName);
+    return this.service.renameTank(
+      user,
+      id,
+      Number(slotNumber),
+      tankName,
+      capacityLiters,
+    );
   }
 
   @Get(':id/registers')

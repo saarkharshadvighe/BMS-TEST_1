@@ -1596,6 +1596,7 @@ export class DevicesService {
     deviceId: string,
     slotNumber: number,
     rawName: string,
+    rawCapacityLiters?: number | string | null,
   ) {
     const trimmed = String(rawName ?? '').trim();
     if (!trimmed || trimmed.length > 80) {
@@ -1603,6 +1604,15 @@ export class DevicesService {
     }
     if (!Number.isInteger(slotNumber) || slotNumber < 1 || slotNumber > 8) {
       throw new BadRequestException('Invalid sensor slot number (1..8)');
+    }
+
+    let parsedCapacity: number | undefined;
+    if (rawCapacityLiters !== undefined && rawCapacityLiters !== null && String(rawCapacityLiters).trim() !== '') {
+      const n = Number(rawCapacityLiters);
+      if (!Number.isFinite(n) || n <= 0 || n > 100000000) {
+        throw new BadRequestException('Tank capacity (Liters) must be between 1 and 100,000,000');
+      }
+      parsedCapacity = Math.round(n);
     }
 
     const dev = await this.findOne(user, deviceId);
@@ -1613,11 +1623,13 @@ export class DevicesService {
     }
 
     const prevName = slots[idx].tankName;
+    const prevCap = slots[idx].capacityLiters ?? null;
     const tankId = (slots[idx] as any).tankId ?? `${dev.id}::slot${slotNumber}`;
     slots[idx] = {
       ...slots[idx],
       tankId,
       tankName: trimmed,
+      ...(parsedCapacity !== undefined ? { capacityLiters: parsedCapacity } : {}),
     } as any;
 
     dev.sensorSlots = slots;
@@ -1643,8 +1655,8 @@ export class DevicesService {
       distributorId: soc?.distributorId,
       organisationId: soc?.organisationId,
       societyId: soc?.id,
-      previousValues: { tankName: prevName, deviceId: dev.id, sensorSlot: slotNumber },
-      updatedValues: { tankName: trimmed, deviceId: dev.id, sensorSlot: slotNumber },
+      previousValues: { tankName: prevName, capacityLiters: prevCap, deviceId: dev.id, sensorSlot: slotNumber },
+      updatedValues: { tankName: trimmed, capacityLiters: slots[idx].capacityLiters ?? null, deviceId: dev.id, sensorSlot: slotNumber },
     });
 
     return {
@@ -1653,6 +1665,7 @@ export class DevicesService {
       sensorSlot: slotNumber,
       tankId,
       tankName: trimmed,
+      capacityLiters: slots[idx].capacityLiters ?? null,
     };
   }
 }

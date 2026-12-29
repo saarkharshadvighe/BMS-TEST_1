@@ -490,6 +490,8 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                                 slot,
                                                 (t['tankName'] ?? 'Tank $slot')
                                                     .toString(),
+                                                (t['capacityLiters'] as num?)
+                                                    ?.toInt(),
                                               ),
                                     ),
                                   );
@@ -539,6 +541,8 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
                                             slot,
                                             (t['tankName'] ?? 'Tank $slot')
                                                 .toString(),
+                                            (t['capacityLiters'] as num?)
+                                                ?.toInt(),
                                           ),
                                   ),
                                 );
@@ -551,21 +555,46 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
     );
   }
 
-  Future<void> _renameTankDialog(int slot, String currentName) async {
+  Future<void> _renameTankDialog(
+    int slot,
+    String currentName,
+    int? currentCapacityLiters,
+  ) async {
     final ctrl = TextEditingController(text: currentName);
-    final newName = await showDialog<String>(
+    final capCtrl = TextEditingController(
+      text: currentCapacityLiters != null && currentCapacityLiters > 0
+          ? '$currentCapacityLiters'
+          : '',
+    );
+    final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Rename Tank (Slot #$slot)'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          maxLength: 80,
-          decoration: const InputDecoration(
-            labelText: 'Tank Display Name',
-            hintText: 'e.g. Drinking Water, Overhead Tank',
-            border: OutlineInputBorder(),
-          ),
+        title: Text('Edit Tank (Slot #$slot)'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              maxLength: 80,
+              decoration: const InputDecoration(
+                labelText: 'Tank Display Name',
+                hintText: 'e.g. Drinking Water, Overhead Tank',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: capCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Tank Capacity (Liters)',
+                hintText: 'e.g. 10000',
+                suffixText: 'L',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
@@ -575,7 +604,11 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
           ElevatedButton(
             onPressed: () {
               final v = ctrl.text.trim();
-              if (v.isNotEmpty) Navigator.pop(ctx, v);
+              final capText = capCtrl.text.trim();
+              final cap = capText.isEmpty ? null : int.tryParse(capText);
+              if (v.isNotEmpty) {
+                Navigator.pop(ctx, {'name': v, 'capacityLiters': cap});
+              }
             },
             child: const Text('Save'),
           ),
@@ -583,21 +616,34 @@ class _ControllerTankDashboardState extends State<ControllerTankDashboard> {
       ),
     );
     ctrl.dispose();
-    if (newName == null || newName == currentName || !mounted) return;
+    capCtrl.dispose();
+    if (result == null || !mounted) return;
+    final newName = result['name'] as String;
+    final newCap = result['capacityLiters'] as int?;
+    if (newName == currentName && newCap == currentCapacityLiters) return;
     try {
       await context.read<AuthProvider>().api.patch(
         '/devices/${widget.deviceId}/tanks/$slot/name',
-        {'tankName': newName},
+        {
+          'tankName': newName,
+          if (newCap != null && newCap > 0) 'capacityLiters': newCap,
+        },
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Tank renamed to "$newName"')),
+        SnackBar(
+          content: Text(
+            newCap != null
+                ? 'Saved "$newName" (${newCap} L)'
+                : 'Tank renamed to "$newName"',
+          ),
+        ),
       );
       _load(silent: true);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Rename failed: $e'), backgroundColor: Colors.red),
+        SnackBar(content: Text('Update failed: $e'), backgroundColor: Colors.red),
       );
     }
   }
@@ -805,42 +851,101 @@ class TankCardWidget extends StatelessWidget {
             const SizedBox(height: 10),
 
             // Telemetry Summary
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            Builder(
+              builder: (_) {
+                final capacityLiters =
+                    (tank['capacityLiters'] as num?)?.toInt();
+                final currentLiters =
+                    (tank['currentLiters'] as num?)?.toInt() ??
+                        (capacityLiters != null &&
+                                capacityLiters > 0 &&
+                                hasLevel
+                            ? ((capacityLiters * levelPercent) / 100).round()
+                            : null);
+                if (readOnlyMode) {
+                  return Row(
                     children: [
-                      Text('Water Level',
-                          style: TextStyle(
-                              fontSize: 11, color: Colors.grey.shade600)),
-                      const SizedBox(height: 2),
-                      Text(
-                        waterLevelCm != null ? '$waterLevelCm cm' : '-- cm',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Water Volume',
+                                style: TextStyle(
+                                    fontSize: 11, color: Colors.grey.shade600)),
+                            const SizedBox(height: 2),
+                            Text(
+                              currentLiters != null
+                                  ? (capacityLiters != null &&
+                                          capacityLiters > 0
+                                      ? '$currentLiters L / $capacityLiters L'
+                                      : '$currentLiters L')
+                                  : '-- L',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
-                  ),
-                ),
-                if (rightMetricTitle != 'Distance')
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(rightMetricTitle,
-                            style: TextStyle(
-                                fontSize: 11, color: Colors.grey.shade600)),
-                        const SizedBox(height: 2),
-                        Text(
-                          rightMetricValue,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                      ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Water Level',
+                              style: TextStyle(
+                                  fontSize: 11, color: Colors.grey.shade600)),
+                          const SizedBox(height: 2),
+                          Text(
+                            waterLevelCm != null ? '$waterLevelCm cm' : '-- cm',
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-              ],
+                    if (capacityLiters != null && capacityLiters > 0)
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Volume',
+                                style: TextStyle(
+                                    fontSize: 11, color: Colors.grey.shade600)),
+                            const SizedBox(height: 2),
+                            Text(
+                              currentLiters != null
+                                  ? '$currentLiters / $capacityLiters L'
+                                  : '-- / $capacityLiters L',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (rightMetricTitle != 'Distance')
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(rightMetricTitle,
+                                style: TextStyle(
+                                    fontSize: 11, color: Colors.grey.shade600)),
+                            const SizedBox(height: 2),
+                            Text(
+                              rightMetricValue,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
             const Divider(height: 18),
 
