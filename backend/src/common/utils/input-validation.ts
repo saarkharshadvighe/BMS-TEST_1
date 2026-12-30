@@ -116,7 +116,7 @@ export function normalizeUsername(raw: string): string {
 
 /**
  * Modern password policy:
- * - Minimum 10 characters, supports spaces and Unicode passphrases
+ * - Minimum 6 characters, supports spaces and Unicode passphrases
  * - Maximum 72 UTF-8 bytes (respects bcrypt's 72-byte limit without silent truncation)
  * - Rejects common/compromised passwords
  */
@@ -127,8 +127,8 @@ export function validatePasswordPolicy(raw: string): { valid: boolean; reason?: 
   if (CONTROL_CHARS_RE.test(raw)) {
     return { valid: false, reason: 'Password contains invalid control characters' };
   }
-  if (raw.trim().length < 10) {
-    return { valid: false, reason: 'Password must be at least 10 characters' };
+  if (raw.trim().length < 6) {
+    return { valid: false, reason: 'Password must be at least 6 characters' };
   }
   if (Buffer.byteLength(raw, 'utf8') > 72) {
     return { valid: false, reason: 'Password must not exceed 72 bytes' };

@@ -133,7 +133,7 @@ class _AppPasswordFieldState extends State<AppPasswordField> {
       decoration: InputDecoration(
         labelText: widget.label,
         helperText: widget.showPolicyHint
-            ? 'Minimum 10 characters (spaces & passphrases supported)'
+            ? 'Minimum 6 characters (spaces & passphrases supported)'
             : null,
         helperMaxLines: 2,
         prefixIcon: const Icon(Icons.lock_outline, size: 20),

@@ -330,7 +330,7 @@ Future<void> showAddUserWithScopeDialog(
             obscureText: true,
             decoration: const InputDecoration(
               labelText: 'Password *',
-              helperText: 'Minimum 10 characters',
+              helperText: 'Minimum 6 characters',
             ),
             validator: (v) => AppValidators.password(v),
           ),

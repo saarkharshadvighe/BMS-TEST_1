@@ -65,13 +65,14 @@ void main() {
 
   group('AppValidators.password & confirmPassword', () {
     test('accepts strong passphrases including spaces and Unicode', () {
+      expect(AppValidators.password('ab1234'), isNull);
       expect(AppValidators.password('correct horse battery'), isNull);
       expect(AppValidators.password('Saark@2026!Secure'), isNull);
       expect(AppValidators.confirmPassword('Saark@2026!Secure', 'Saark@2026!Secure'), isNull);
     });
 
     test('rejects short, common, >72 byte and mismatched passwords', () {
-      expect(AppValidators.password('short123'), isNotNull);
+      expect(AppValidators.password('12345'), isNotNull);
       expect(AppValidators.password('password123'), isNotNull);
       expect(AppValidators.password('a' * 73), isNotNull);
       expect(AppValidators.confirmPassword('mismatch123', 'Saark@2026!Secure'), isNotNull);

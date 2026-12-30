@@ -181,8 +181,8 @@ class AppValidators {
     if (_controlCharsRe.hasMatch(raw)) {
       return 'Password contains invalid characters';
     }
-    if (raw.trim().length < 10) {
-      return 'Password must be at least 10 characters';
+    if (raw.trim().length < 6) {
+      return 'Password must be at least 6 characters';
     }
     if (utf8.encode(raw).length > 72) {
       return 'Password must not exceed 72 bytes';
