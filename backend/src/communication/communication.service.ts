@@ -310,6 +310,7 @@ export class CommunicationService
   private mqttConnected = false;
   private mqttError: string | null = null;
   private wireMode: WireAddressingMode = 'zero-based';
+  private reconnectWatchdogTimer: NodeJS.Timeout | null = null;
 
   // Per-physical-bus half-duplex RS485 bus state (keyed by canonical physicalBusKey)
   private readonly busByDevice = new Map<string, DeviceBusState>();
@@ -543,16 +544,35 @@ export class CommunicationService
       settings?.autoConnectEnabled === true ||
       (settings?.autoConnectEnabled == null && hasEnabledAutoPollDevice);
     if (shouldAutoConnect) {
-      await this.connect().catch((e) =>
-        this.logger.warn(`Auto-connect skipped/failed: ${e.message}`),
-      );
+      await this.connect().catch((e) => {
+        this.logger.warn(`Auto-connect skipped/failed: ${e.message}`);
+        this.scheduleReconnect();
+      });
     }
+    this.ensureReconnectWatchdog();
+  }
+
+  private ensureReconnectWatchdog() {
+    if (this.isTestIsolationMode() || this.reconnectWatchdogTimer) return;
+    this.reconnectWatchdogTimer = setInterval(() => {
+      if (this.shuttingDown || this.explicitDisconnect) return;
+      if (!this.mqttConnected && !this.reconnectTimer && !this.client?.connected) {
+        this.logger.warn('MQTT client disconnected unexpectedly; triggering auto-reconnect');
+        this.scheduleReconnect();
+      }
+    }, 15000);
+    this.reconnectWatchdogTimer.unref?.();
   }
 
   async onModuleDestroy() {
     this.shuttingDown = true;
+    if (this.reconnectWatchdogTimer) {
+      clearInterval(this.reconnectWatchdogTimer);
+      this.reconnectWatchdogTimer = null;
+    }
     this.stopDiagnosticSession();
-    this.disconnect();
+    // Preserve persisted autoConnectEnabled across server restarts; only manual disconnect() clears it.
+    this.disconnectInternal(true);
     this.stateStore.clearTimers();
     this.singleEngineLock?.release();
     this.singleEngineLock = null;
@@ -1982,6 +2002,7 @@ export class CommunicationService
     this.disconnectInternal(false);
     this.explicitDisconnect = false;
     this.shuttingDown = false;
+    this.ensureReconnectWatchdog();
     if (!customClientFactory) {
       await this.setPersistedAutoConnect(true);
     }
@@ -2035,9 +2056,20 @@ export class CommunicationService
       this.scheduleReconnect();
     });
 
+    this.client.on('offline', () => {
+      this.mqttConnected = false;
+      this.scheduleReconnect();
+    });
+
+    this.client.on('end', () => {
+      this.mqttConnected = false;
+      this.scheduleReconnect();
+    });
+
     this.client.on('error', (err) => {
       this.mqttError = err.message;
       this.mqttConnected = false;
+      this.scheduleReconnect();
     });
 
     this.client.on('message', (topic, buf, packet) => {
