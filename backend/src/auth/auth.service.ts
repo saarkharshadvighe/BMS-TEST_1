@@ -160,7 +160,7 @@ export class AuthService {
     }
     const selected = assignmentId
       ? eligible.find((a) => a.id === assignmentId)
-      : eligible.length === 1
+      : eligible.length === 1 || portal === 'residential'
         ? eligible[0]
         : undefined;
     if (!selected) {

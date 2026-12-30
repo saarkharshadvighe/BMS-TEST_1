@@ -164,10 +164,15 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  void updateLocalUserProfile({String? fullName, String? username}) {
+  void updateLocalUserProfile({
+    String? fullName,
+    String? username,
+    String? contactNumber,
+  }) {
     if (_user == null) return;
     if (fullName != null) _user!['fullName'] = fullName;
     if (username != null) _user!['username'] = username;
+    if (contactNumber != null) _user!['contactNumber'] = contactNumber;
     notifyListeners();
   }
 

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../utils/form_validators.dart';
 import '../widgets/status_badge.dart';
 import 'devices_screen.dart';
 import 'tank_analytics_screen.dart';
@@ -327,18 +328,88 @@ class _ResidentialDashboardScreenState
                     ),
                   ],
                 ),
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Name: $name',
-                          style: const TextStyle(fontSize: 16)),
-                      Text('Email: ${auth.user?['email'] ?? '-'}'),
-                      const SizedBox(height: 16),
-                      FilledButton(
-                          onPressed: auth.logout, child: const Text('Logout')),
-                    ],
+                SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Card(
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const CircleAvatar(
+                                radius: 24,
+                                backgroundColor: Color(0xFF0D2432),
+                                child: Icon(Icons.person,
+                                    color: Color(0xFF5EEAD4)),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      name,
+                                      style: const TextStyle(
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.bold),
+                                    ),
+                                    Text(
+                                      '${auth.user?['email'] ?? '-'}',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          color: Colors.grey.shade600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 24),
+                          ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.phone_outlined),
+                            title: const Text('Mobile Number',
+                                style: TextStyle(fontSize: 12)),
+                            subtitle: Text(
+                              (auth.user?['contactNumber'] ?? '')
+                                      .toString()
+                                      .trim()
+                                      .isNotEmpty
+                                  ? '${auth.user?['contactNumber']}'
+                                  : 'Not set',
+                              style: const TextStyle(
+                                  fontSize: 15, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                    backgroundColor: teal),
+                                onPressed: _editProfileDialog,
+                                icon: const Icon(Icons.edit_outlined, size: 18),
+                                label: const Text('Edit Profile'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: auth.logout,
+                                icon: const Icon(Icons.logout, size: 18),
+                                label: const Text('Logout'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -359,6 +430,116 @@ class _ResidentialDashboardScreenState
         ],
       ),
     );
+  }
+
+  Future<void> _editProfileDialog() async {
+    final auth = context.read<AuthProvider>();
+    final nameCtrl = TextEditingController(
+      text: (auth.user?['fullName'] ?? '').toString(),
+    );
+    final phoneCtrl = TextEditingController(
+      text: (auth.user?['contactNumber'] ?? '').toString(),
+    );
+    final formKey = GlobalKey<FormState>();
+    bool saving = false;
+    String? err;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (dCtx, setDlg) => AlertDialog(
+          title: const Text('Edit Profile'),
+          content: SizedBox(
+            width: 360,
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Full Name',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (v) =>
+                        AppValidators.personName(v, label: 'Full name'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Mobile Number (10 digits)',
+                      hintText: 'e.g. 9876543210',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (v) {
+                      final trimmed = (v ?? '').trim();
+                      if (trimmed.isEmpty) return null;
+                      return AppValidators.indianMobile(trimmed);
+                    },
+                  ),
+                  if (err != null) ...[
+                    const SizedBox(height: 10),
+                    Text(err!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setDlg(() {
+                        saving = true;
+                        err = null;
+                      });
+                      try {
+                        final cleanName = nameCtrl.text.trim();
+                        final rawPhone = phoneCtrl.text.trim();
+                        final cleanPhone = rawPhone.isEmpty
+                            ? null
+                            : (AppValidators.normalizeIndianMobile(rawPhone) ??
+                                rawPhone);
+                        await auth.api.patch('/users/me', {
+                          'fullName': cleanName,
+                          if (cleanPhone != null) 'contactNumber': cleanPhone,
+                        });
+                        auth.updateLocalUserProfile(
+                          fullName: cleanName,
+                          contactNumber: cleanPhone,
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Profile updated successfully'),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        setDlg(() {
+                          saving = false;
+                          err = ApiErrorMapper.format(e);
+                        });
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameCtrl.dispose();
+    phoneCtrl.dispose();
   }
 
   Widget _tile(String label, String val, IconData icon, Color color) {

@@ -252,15 +252,43 @@ class _UsersScreenState extends State<UsersScreen> {
                   itemBuilder: (ctx, i) {
                     final u = Map<String, dynamic>.from(_users[i]);
                     final assignmentLines = formatAllUserAssignments(u);
+                    final rawAssignments = (u['assignments'] as List?) ?? const [];
+                    final isMultiAccount = rawAssignments.length > 1;
                     final isSelf = currentUserId != null &&
                         u['id']?.toString() == currentUserId;
                     return Card(
                       margin: const EdgeInsets.only(bottom: 10),
                       child: ListTile(
                         leading: const CircleAvatar(child: Icon(Icons.person)),
-                        title: Text(
-                          '${u['fullName'] ?? ''} (${u['username'] ?? ''})',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        title: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              '${u['fullName'] ?? ''} (${u['username'] ?? ''})',
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            if (isMultiAccount)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.amber.shade100,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                      color: Colors.amber.shade700, width: 0.8),
+                                ),
+                                child: Text(
+                                  '${rawAssignments.length} Accounts / Flats',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.amber.shade900,
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
