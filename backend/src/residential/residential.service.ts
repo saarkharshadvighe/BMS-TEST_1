@@ -175,6 +175,28 @@ export class ResidentialService implements OnModuleInit {
         .where('u.deleted_at IS NULL AND LOWER(TRIM(u.email)) = :email', { email })
         .getOne();
       if (!user) {
+        const legacyDeleted = await manager
+          .createQueryBuilder(User, 'u')
+          .withDeleted()
+          .where(
+            'u.deleted_at IS NOT NULL AND (LOWER(TRIM(u.email)) = :email OR LOWER(TRIM(u.username)) = :email)',
+            { email },
+          )
+          .getMany();
+        for (const del of legacyDeleted) {
+          const tag = `deleted_${del.id.slice(0, 8)}_${Date.now()}`;
+          await manager.update(
+            User,
+            { id: del.id },
+            {
+              email: del.email.startsWith('deleted_') ? del.email : `${tag}__${del.email}`,
+              username: del.username.startsWith('deleted_')
+                ? del.username
+                : `${tag}__${del.username}`,
+            },
+          );
+        }
+
         const passwordHash = await bcrypt.hash(dto.password, 10);
         user = await manager.save(
           manager.create(User, {

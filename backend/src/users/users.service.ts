@@ -10,6 +10,7 @@ import { DataSource, IsNull, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { User } from './entities/user.entity';
 import { UserRoleAssignment } from './entities/user-role-assignment.entity';
+import { ResidentMembership } from '../residential/entities/resident-membership.entity';
 import { AuthUser } from '../common/decorators/current-user.decorator';
 import { ScopeHelper } from '../common/helpers/scope.helper';
 import { RealtimeInvalidationBus } from '../common/helpers/realtime-invalidation.bus';
@@ -214,6 +215,28 @@ export class UsersService {
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
     const saved = await this.dataSource.transaction(async (manager) => {
+      const legacyDeleted = await manager
+        .createQueryBuilder(User, 'u')
+        .withDeleted()
+        .where(
+          'u.deleted_at IS NOT NULL AND (LOWER(TRIM(u.email)) = :email OR LOWER(TRIM(u.username)) = :username)',
+          { email: cleanEmail, username: cleanUsername },
+        )
+        .getMany();
+      for (const del of legacyDeleted) {
+        const tag = `deleted_${del.id.slice(0, 8)}_${Date.now()}`;
+        await manager.update(
+          User,
+          { id: del.id },
+          {
+            email: del.email.startsWith('deleted_') ? del.email : `${tag}__${del.email}`,
+            username: del.username.startsWith('deleted_')
+              ? del.username
+              : `${tag}__${del.username}`,
+          },
+        );
+      }
+
       const newUser = manager.create(User, {
         fullName: cleanName,
         email: cleanEmail,
@@ -530,9 +553,25 @@ export class UsersService {
         { deletedAt: now, isEnabled: false, updatedBy: user.username },
       );
       await manager.update(
+        ResidentMembership,
+        { userId: existing.id, deletedAt: IsNull() },
+        { deletedAt: now },
+      );
+      const tag = `deleted_${existing.id.slice(0, 8)}_${now.getTime()}`;
+      await manager.update(
         User,
         { id: existing.id, deletedAt: IsNull() },
-        { deletedAt: now, isEnabled: false, updatedBy: user.username },
+        {
+          deletedAt: now,
+          isEnabled: false,
+          email: existing.email.startsWith('deleted_')
+            ? existing.email
+            : `${tag}__${existing.email}`,
+          username: existing.username.startsWith('deleted_')
+            ? existing.username
+            : `${tag}__${existing.username}`,
+          updatedBy: user.username,
+        },
       );
     });
 
