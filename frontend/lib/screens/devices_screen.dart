@@ -39,11 +39,15 @@ class _DevicesScreenState extends State<DevicesScreen> {
       final st = RealtimeService.instance.getDeviceState(devId);
       if (st == null) return;
       final idx = _devices.indexWhere((d) => d is Map && d['id'] == devId);
-      if (idx != -1 && _devices[idx]['connectionStatus'] != st.connectionStatus) {
+      if (idx != -1) {
+        final devMap = Map<String, dynamic>.from(_devices[idx] as Map);
+        final statusChanged = devMap['connectionStatus'] != st.connectionStatus;
+        final nextLevels = _extractTankLevels(devMap, overrideRegs: st.registerValues);
         setState(() {
           _devices[idx] = {
-            ...Map<String, dynamic>.from(_devices[idx] as Map),
-            'connectionStatus': st.connectionStatus,
+            ...devMap,
+            if (statusChanged) 'connectionStatus': st.connectionStatus,
+            'tankLevels': nextLevels,
           };
         });
       }
@@ -82,6 +86,35 @@ class _DevicesScreenState extends State<DevicesScreen> {
     } finally {
       if (!silent && mounted) setState(() => _loading = false);
     }
+  }
+
+  List<Map<String, dynamic>> _extractTankLevels(
+    Map<String, dynamic> device, {
+    List<int>? overrideRegs,
+  }) {
+    final slots = _connectedSlotsOf(device);
+    if (overrideRegs == null && device['tankLevels'] is List) {
+      return (device['tankLevels'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    final regs = overrideRegs ??
+        ((device['holdingRegisters'] as List?)
+                ?.map((e) => (e as num?)?.toInt() ?? 0)
+                .toList() ??
+            const <int>[]);
+    return slots.map((s) {
+      final slotNum = (s['slotNumber'] as num?)?.toInt() ?? 1;
+      final pctAddr = 151 + (slotNum - 1) * 10 + 5;
+      final raw = regs.length > pctAddr ? regs[pctAddr] : -1;
+      final pct = (raw >= 0 && raw <= 100) ? raw : null;
+      return {
+        'slotNumber': slotNum,
+        'tankName': s['tankName'] ?? 'Tank $slotNum',
+        'levelPercent': pct,
+      };
+    }).toList();
   }
 
   List<Map<String, dynamic>> _connectedSlotsOf(Map<String, dynamic> device) {
@@ -422,7 +455,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                   crossAxisCount: cols,
                                   mainAxisSpacing: 12,
                                   crossAxisSpacing: 12,
-                                  childAspectRatio: 1.55,
+                                  mainAxisExtent: 210,
                                 ),
                                 itemCount: socTowers.length,
                                 itemBuilder: (ctx, tIdx) {
@@ -521,6 +554,82 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                                 ),
                                                 const Icon(Icons.chevron_right),
                                               ],
+                                            ),
+                                            Builder(
+                                              builder: (_) {
+                                                final ringItems = <Map<String, dynamic>>[];
+                                                for (final d in towerDevices) {
+                                                  ringItems.addAll(_extractTankLevels(d));
+                                                }
+                                                if (ringItems.isEmpty) {
+                                                  return const SizedBox.shrink();
+                                                }
+                                                return Center(
+                                                  child: Wrap(
+                                                    spacing: 14,
+                                                    runSpacing: 8,
+                                                    alignment: WrapAlignment.center,
+                                                    children: ringItems.take(4).map((t) {
+                                                      final pct = (t['levelPercent'] as num?)?.toInt();
+                                                      final slotNum = (t['slotNumber'] as num?)?.toInt() ?? 1;
+                                                      final Color ringColor;
+                                                      if (pct == null) {
+                                                        ringColor = Colors.grey.shade400;
+                                                      } else if (pct >= 70) {
+                                                        ringColor = const Color(0xFF16A34A);
+                                                      } else if (pct >= 40) {
+                                                        ringColor = const Color(0xFF0284C7);
+                                                      } else if (pct >= 20) {
+                                                        ringColor = const Color(0xFFEA580C);
+                                                      } else {
+                                                        ringColor = const Color(0xFFDC2626);
+                                                      }
+                                                      return Tooltip(
+                                                        message: '${t['tankName'] ?? 'Tank $slotNum'}: ${pct != null ? '$pct%' : 'No Data'}',
+                                                        child: Column(
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            SizedBox(
+                                                              width: 48,
+                                                              height: 48,
+                                                              child: Stack(
+                                                                alignment: Alignment.center,
+                                                                children: [
+                                                                  SizedBox(
+                                                                    width: 48,
+                                                                    height: 48,
+                                                                    child: CircularProgressIndicator(
+                                                                      value: pct != null ? (pct / 100.0).clamp(0.0, 1.0) : 0.0,
+                                                                      strokeWidth: 5.5,
+                                                                      backgroundColor: ringColor.withValues(alpha: 0.16),
+                                                                      valueColor: AlwaysStoppedAnimation<Color>(ringColor),
+                                                                    ),
+                                                                  ),
+                                                                  Text(
+                                                                    pct != null ? '$pct%' : '--',
+                                                                    style: const TextStyle(
+                                                                      fontSize: 12,
+                                                                      fontWeight: FontWeight.w800,
+                                                                    ),
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                            const SizedBox(height: 4),
+                                                            Text(
+                                                              '$slotNum',
+                                                              style: const TextStyle(
+                                                                fontSize: 11.5,
+                                                                fontWeight: FontWeight.w700,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      );
+                                                    }).toList(),
+                                                  ),
+                                                );
+                                              },
                                             ),
                                             Row(
                                               mainAxisAlignment:

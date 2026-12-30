@@ -246,11 +246,33 @@ export class DevicesService {
     return list.map((dev) => {
       const snap = this.communicationService?.getAuthoritativeSnapshot?.(dev);
       const effectiveTiming = resolveEffectiveDeviceTiming(dev);
-      if (!snap) return { ...dev, effectiveTiming };
+      const regs = Array.isArray(snap?.registers)
+        ? snap.registers
+        : Array.isArray(dev.holdingRegisters)
+          ? dev.holdingRegisters
+          : [];
+      const slots = this.normalizeSensorSlots(dev.sensorSlots);
+      const tankLevels = slots
+        .filter((s) => s.connected)
+        .map((s) => {
+          const pctAddr = 151 + (s.slotNumber - 1) * 10 + 5;
+          const raw = regs.length > pctAddr ? Number(regs[pctAddr]) : NaN;
+          const pct =
+            Number.isFinite(raw) && raw >= 0 && raw <= 100
+              ? Math.round(raw)
+              : null;
+          return {
+            slotNumber: s.slotNumber,
+            tankName: s.tankName || `Tank ${s.slotNumber}`,
+            levelPercent: pct,
+          };
+        });
+      if (!snap) return { ...dev, effectiveTiming, tankLevels };
       return {
         ...dev,
         connectionStatus: snap.connectionStatus ?? dev.connectionStatus,
         effectiveTiming,
+        tankLevels,
       };
     });
   }
